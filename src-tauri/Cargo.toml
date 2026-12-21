@@ -19,6 +19,11 @@ tauri = { version = "2", features = ["devtools"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 url = "2"
+libc = "0.2"
+sha2 = "0.10"
+flate2 = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "gzip"] }
+rfd = "0.15"
 
 [profile.release]
 codegen-units = 1

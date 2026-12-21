@@ -70,6 +70,9 @@ pub fn network_set_offline(app: AppHandle, state: State<AppState>, offline: Valu
     if state.network.set_offline(offline) {
         let _ = app.emit("network:changed", state.network.view());
     }
+    if let Some(runtime) = state.runtime.get() {
+        runtime.sync_offline(offline);
+    }
     ok(state.network.view())
 }
 
@@ -137,4 +140,184 @@ pub fn apply_theme(window: &WebviewWindow, choice: &str) {
         tauri::window::Color(0xf4, 0xf6, 0xf8, 0xff)
     };
     let _ = window.set_background_color(Some(color));
+}
+
+fn runtime(state: &AppState) -> Result<std::sync::Arc<crate::runtime::Runtime>, String> {
+    state
+        .runtime
+        .get()
+        .cloned()
+        .ok_or_else(|| "The server runtime is not ready.".to_string())
+}
+
+fn from_result<T: Serialize>(result: Result<T, String>) -> Value {
+    match result {
+        Ok(value) => ok(value),
+        Err(error) => err(error),
+    }
+}
+
+#[tauri::command]
+pub fn server_status(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.supervisor.status()))
+}
+
+#[tauri::command]
+pub fn server_start(state: State<AppState>, config: Value) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let config: crate::types::LaunchConfig =
+            serde_json::from_value(config).map_err(|e| e.to_string())?;
+        runtime.start(&state.settings, config)
+    })())
+}
+
+#[tauri::command]
+pub fn server_start_router(state: State<AppState>, launch: Value) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let launch: crate::types::RouterLaunch =
+            serde_json::from_value(launch).map_err(|e| e.to_string())?;
+        runtime.start_router(&state.settings, launch)
+    })())
+}
+
+#[tauri::command]
+pub fn server_ensure_model(state: State<AppState>, id: Option<String>) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.supervisor.ensure_loaded(id)))
+}
+
+#[tauri::command]
+pub fn server_stop(state: State<AppState>) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.supervisor.stop()))
+}
+
+#[tauri::command]
+pub fn logs_since(state: State<AppState>, after_seq: Option<f64>) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        let seq = after_seq.filter(|n| n.is_finite()).unwrap_or(0.0).max(0.0) as u64;
+        runtime.supervisor.logs_since(seq)
+    }))
+}
+
+#[tauri::command]
+pub fn binary_info(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.supervisor.binary_info()))
+}
+
+#[tauri::command]
+pub fn binary_list(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        runtime
+            .discovered
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }))
+}
+
+#[tauri::command]
+pub fn binary_select(state: State<AppState>, path: String) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.select_binary(&state.settings, &path)))
+}
+
+#[tauri::command]
+pub fn binary_health_check(state: State<AppState>, model_path: String, gpu_layers: i64) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.health_check(&model_path, gpu_layers)))
+}
+
+#[tauri::command]
+pub fn binary_devices(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| crate::runtime::binary_devices(&runtime)))
+}
+
+#[tauri::command]
+pub fn gpu_sensors() -> Value {
+    ok(crate::runtime::gpu_sensors())
+}
+
+#[tauri::command]
+pub fn official_managed(state: State<AppState>) -> Value {
+    ok(crate::llama_manage::managed_from_settings(&state.settings.current()))
+}
+
+#[tauri::command]
+pub fn official_install(app: AppHandle, state: State<AppState>, choice: Value) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let backend = choice
+            .get("backend")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Choose the Vulkan build or the CPU build.".to_string())?;
+        let channel = choice
+            .get("channel")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "Choose the pinned build or the newest build.".to_string())?;
+        runtime.install_official(&state.settings, &state.network, &app, backend, channel)
+    })())
+}
+
+#[tauri::command]
+pub fn official_cancel(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        runtime.cancel_download();
+        Value::Null
+    }))
+}
+
+#[tauri::command]
+pub fn official_open(state: State<AppState>) -> Value {
+    from_result(runtime(&state).and_then(|runtime| {
+        runtime.open_official(&state.settings)?;
+        Ok(Value::Null)
+    }))
+}
+
+#[tauri::command]
+pub fn official_remove(state: State<AppState>) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.remove_official(&state.settings)))
+}
+
+#[tauri::command]
+pub fn official_pick(state: State<AppState>) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.pick_binary(&state.settings)))
+}
+
+#[tauri::command]
+pub fn models_list(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.list_models(&state.settings, false)))
+}
+
+#[tauri::command]
+pub fn models_rescan(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.list_models(&state.settings, true)))
+}
+
+#[tauri::command]
+pub fn models_fit(state: State<AppState>, model_path: String) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.fit(&model_path)))
+}
+
+#[tauri::command]
+pub fn models_plan(state: State<AppState>, req: Value) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let req: crate::types::PlanRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
+        runtime.plan(&state.settings, req)
+    })())
+}
+
+#[tauri::command]
+pub fn models_plan_router(state: State<AppState>, launch: Value) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let launch: crate::types::RouterLaunch =
+            serde_json::from_value(launch).map_err(|e| e.to_string())?;
+        runtime.plan_router(&state.settings, launch)
+    })())
+}
+
+#[tauri::command]
+pub fn machine_profile(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.machine_profile(&state.settings)))
 }

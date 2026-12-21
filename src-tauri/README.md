@@ -4,7 +4,10 @@ Phase 0 put a Tauri v2 window around the real React renderer. Phase 1 gives
 Electron and Tauri the same `window.llama` contract. Phase 2 stores settings
 and profiles in `~/.config/Lowerbeam`, the same folder Electron uses, and
 wires theme, the offline switch, About, the application menu, and a single
-window. llama-server, downloads, MCP, and coding still answer from the mock.
+window. Phase 3 starts llama-server, probes this machine, plans VRAM from a
+GGUF header, and downloads the official llama.cpp build. Hugging Face
+downloads, chat streaming, MCP, coding, and the app updater still answer
+from the mock.
 
 `XDG_CONFIG_HOME` and `LOWERBEAM_DATA_DIR` move the data folder. Files are
 created 0600 and folders 0700. The Electron app is unchanged and remains the

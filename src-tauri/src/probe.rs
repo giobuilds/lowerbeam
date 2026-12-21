@@ -1,0 +1,331 @@
+//! Discover and probe llama.cpp, matching Electron's `probe.ts`.
+
+use crate::types::{BinaryInfo, FlagDoc, GpuDevice};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+pub struct Candidate {
+    pub path: String,
+    pub kind: String,
+}
+
+pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
+    let mut found = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    if let Some(path) = explicit.filter(|p| !p.is_empty()) {
+        if is_executable(path) {
+            found.push(Candidate {
+                path: path.to_string(),
+                kind: guess_kind(path),
+            });
+            seen.insert(path.to_string());
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dirs = [
+        format!("{home}/.local/bin"),
+        format!("{home}/bin"),
+        "/usr/local/bin".into(),
+        "/usr/bin".into(),
+        "/opt/llama.cpp/bin".into(),
+        format!("{home}/llama.cpp/build/bin"),
+    ];
+    for (name, kind) in [("llama", "unified"), ("llama-server", "llama-server")] {
+        for dir in &dirs {
+            let path = Path::new(dir).join(name);
+            let path = path.to_string_lossy().into_owned();
+            if !seen.contains(&path) && is_executable(&path) {
+                found.push(Candidate {
+                    path: path.clone(),
+                    kind: kind.into(),
+                });
+                seen.insert(path);
+            }
+        }
+    }
+    found
+}
+
+fn guess_kind(path: &str) -> String {
+    if Path::new(path).file_name().and_then(|s| s.to_str()) == Some("llama-server") {
+        "llama-server".into()
+    } else {
+        "unified".into()
+    }
+}
+
+fn is_executable(path: &str) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+pub fn capture(bin: &str, args: &[String]) -> Result<String, String> {
+    let mut cmd = Command::new(bin);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => {
+                let output = child.wait_with_output().map_err(|e| e.to_string())?;
+                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+                text.push_str(&String::from_utf8_lossy(&output.stderr));
+                return Ok(text);
+            }
+            Ok(None) if start.elapsed() > Duration::from_secs(30) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("The binary did not answer in time.".into());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(err) => return Err(err.to_string()),
+        }
+    }
+}
+
+pub fn parse_flags(help: &str) -> Vec<String> {
+    let mut flags = std::collections::BTreeSet::new();
+    let bytes = help.as_bytes();
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        if bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            let start = i;
+            i += 2;
+            if i < bytes.len() && (bytes[i] as char).is_ascii_alphanumeric() {
+                i += 1;
+                while i < bytes.len() {
+                    let c = bytes[i] as char;
+                    if c.is_ascii_alphanumeric() || c == '-' {
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                flags.insert(help[start..i].to_string());
+                continue;
+            }
+        }
+        i += 1;
+    }
+    flags.into_iter().collect()
+}
+
+pub fn parse_devices(text: &str) -> Vec<GpuDevice> {
+    let mut devices = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        let Some((id, rest)) = line.split_once(':') else { continue };
+        let id = id.trim();
+        if id.is_empty() || id.contains(' ') {
+            continue;
+        }
+        let Some(open) = rest.rfind('(') else { continue };
+        let Some(close) = rest.rfind(')') else { continue };
+        if close <= open {
+            continue;
+        }
+        let name = rest[..open].trim();
+        let inside = &rest[open + 1..close];
+        let parts: Vec<&str> = inside.split(',').collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let total = parts[0].split_whitespace().next().and_then(|n| n.parse::<f64>().ok());
+        let free = parts[1].split_whitespace().next().and_then(|n| n.parse::<f64>().ok());
+        if let (Some(total_mi_b), Some(free_mi_b)) = (total, free) {
+            devices.push(GpuDevice {
+                id: id.to_string(),
+                name: name.to_string(),
+                total_mi_b,
+                free_mi_b,
+            });
+        }
+    }
+    devices
+}
+
+pub fn parse_version(text: &str) -> String {
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("version:") {
+            return rest.trim().to_string();
+        }
+    }
+    "unknown".into()
+}
+
+pub fn parse_build_number(version: &str) -> Option<i64> {
+    let lower = version.to_ascii_lowercase();
+    let idx = lower.find("build ")?;
+    let rest = &version[idx + 6..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+pub fn parse_flash_attn_style(help: &str) -> String {
+    let lower = help.to_ascii_lowercase();
+    if lower.contains("--flash-attn") && (lower.contains("on|off") || lower.contains("on | off") || lower.contains("[on|off")) {
+        "value".into()
+    } else {
+        "bare".into()
+    }
+}
+
+pub fn detect_kind(bare_help: &str, fallback: &str) -> String {
+    let has_commands = bare_help.lines().any(|l| l.to_ascii_lowercase().contains("available commands:"));
+    let has_serve = bare_help.lines().any(|l| l.trim_start().starts_with("serve"));
+    if has_commands && has_serve {
+        "unified".into()
+    } else {
+        fallback.to_string()
+    }
+}
+
+pub fn argv_prefix_for(kind: &str) -> Vec<String> {
+    if kind == "unified" {
+        vec!["serve".into()]
+    } else {
+        Vec::new()
+    }
+}
+
+pub fn parse_flag_docs(help: &str) -> Vec<FlagDoc> {
+    let mut docs = Vec::new();
+    let mut section = "general".to_string();
+    let mut current: Option<FlagDoc> = None;
+    let push = |current: &mut Option<FlagDoc>, docs: &mut Vec<FlagDoc>| {
+        if let Some(mut doc) = current.take() {
+            doc.description = doc.description.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some(start) = doc.description.find("(env:") {
+                if let Some(end) = doc.description[start..].find(')') {
+                    let env = doc.description[start + 5..start + end].trim().to_string();
+                    doc.env = Some(env);
+                    doc.description = format!("{}{}", &doc.description[..start], &doc.description[start + end + 1..])
+                        .trim()
+                        .to_string();
+                }
+            }
+            if !doc.names.is_empty() {
+                docs.push(doc);
+            }
+        }
+    };
+    for raw in help.lines() {
+        let trimmed = raw.trim();
+        if trimmed.starts_with("--") && trimmed.ends_with("--") && trimmed.len() > 4 {
+            push(&mut current, &mut docs);
+            section = trimmed.trim_matches('-').trim().to_string();
+            continue;
+        }
+        if raw.starts_with('-') {
+            push(&mut current, &mut docs);
+            current = Some(FlagDoc {
+                names: trimmed.to_string(),
+                argument: String::new(),
+                description: String::new(),
+                section: section.clone(),
+                env: None,
+            });
+            continue;
+        }
+        if let Some(doc) = current.as_mut() {
+            if raw.starts_with(' ') && !trimmed.is_empty() {
+                if !doc.description.is_empty() {
+                    doc.description.push(' ');
+                }
+                doc.description.push_str(trimmed);
+            }
+        }
+    }
+    push(&mut current, &mut docs);
+    docs
+}
+
+pub fn probe_binary(candidate: &Candidate) -> Result<BinaryInfo, String> {
+    let bare_help = capture(&candidate.path, &["--help".into()])?;
+    let kind = detect_kind(&bare_help, &candidate.kind);
+    let prefix = argv_prefix_for(&kind);
+    let version_text = capture(&candidate.path, &["--version".into()]).unwrap_or_default();
+    let help_text = if prefix.is_empty() {
+        bare_help
+    } else {
+        let mut args = prefix.clone();
+        args.push("--help".into());
+        capture(&candidate.path, &args).unwrap_or_default()
+    };
+    let mut list_args = prefix.clone();
+    list_args.push("--list-devices".into());
+    let list_text = capture(&candidate.path, &list_args).unwrap_or_default();
+    let version = parse_version(&version_text);
+    Ok(BinaryInfo {
+        path: candidate.path.clone(),
+        kind: kind.clone(),
+        argv_prefix: prefix,
+        version: version.clone(),
+        flags: parse_flags(&help_text),
+        flag_docs: parse_flag_docs(&help_text),
+        flash_attn_style: parse_flash_attn_style(&help_text),
+        devices: parse_devices(&list_text),
+        label: format!(
+            "{} — {version}",
+            if kind == "unified" { "llama serve" } else { "llama-server" }
+        ),
+    })
+}
+
+pub fn probe_all(explicit: Option<&str>) -> Vec<BinaryInfo> {
+    discover_binaries(explicit)
+        .into_iter()
+        .filter_map(|candidate| probe_binary(&candidate).ok())
+        .collect()
+}
+
+pub fn read_devices(binary: &BinaryInfo) -> Vec<GpuDevice> {
+    if binary.path.is_empty() {
+        return Vec::new();
+    }
+    let mut args = binary.argv_prefix.clone();
+    args.push("--list-devices".into());
+    capture(&binary.path, &args)
+        .map(|text| parse_devices(&text))
+        .unwrap_or_default()
+}
+
+pub fn missing_binary() -> BinaryInfo {
+    BinaryInfo::missing()
+}
+
+#[allow(dead_code)]
+fn _p(p: PathBuf) -> PathBuf {
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_devices_version_and_flags() {
+        let devices = parse_devices("  ROCm0: AMD Radeon RX 6600 (8176 MiB, 8142 MiB free)\n");
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].id, "ROCm0");
+        assert_eq!(devices[0].total_mi_b, 8176.0);
+        assert_eq!(parse_version("version: 0.6.0-dev (build 11429, commit d81235049)\n"), "0.6.0-dev (build 11429, commit d81235049)");
+        assert_eq!(parse_build_number("0.6.0-dev (build 11429, commit d81235049)"), Some(11429));
+        let flags = parse_flags("  -c, --ctx-size N\n  --flash-attn [on|off|auto]\n");
+        assert!(flags.iter().any(|f| f == "--ctx-size"));
+        assert_eq!(parse_flash_attn_style("--flash-attn [on|off|auto]"), "value");
+        assert_eq!(detect_kind("Available commands:\n  serve\n", "llama-server"), "unified");
+    }
+}

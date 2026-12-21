@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The window may call shell_info and the Phase 2 settings, profile, theme, network, and About commands. Every other bridge method is still answered in the page.",
+  "description": "The window may call shell_info, Phase 2 settings commands, and Phase 3 llama-server, hardware, GGUF planner, and official-build commands. Later phases stay on the mock.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -17,6 +17,30 @@
     "allow-profiles-put",
     "allow-profiles-forget",
     "allow-profiles-forget-key",
-    "allow-app-about"
+    "allow-app-about",
+    "allow-server-status",
+    "allow-server-start",
+    "allow-server-start-router",
+    "allow-server-ensure-model",
+    "allow-server-stop",
+    "allow-logs-since",
+    "allow-binary-info",
+    "allow-binary-list",
+    "allow-binary-select",
+    "allow-binary-health-check",
+    "allow-binary-devices",
+    "allow-gpu-sensors",
+    "allow-official-managed",
+    "allow-official-install",
+    "allow-official-cancel",
+    "allow-official-open",
+    "allow-official-remove",
+    "allow-official-pick",
+    "allow-models-list",
+    "allow-models-rescan",
+    "allow-models-fit",
+    "allow-models-plan",
+    "allow-models-plan-router",
+    "allow-machine-profile"
   ]
 }
