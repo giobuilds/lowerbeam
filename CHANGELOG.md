@@ -26,6 +26,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A badge in the window says when Lowerbeam is reaching the internet and why, and one switch turns those requests off. A link you open, and an MCP server you enable, are unchanged. PRIVACY.md describes the switch.
 - A shared profile for this GPU and model can fill in the launch. A short run on this machine checks the speed, and a measurement from this machine always wins. Share opens a pre-filled issue; nothing is sent until you submit it.
 
+### Security
+
+- DOMPurify 3.5.2, for published advisories in the version this build was using.
+
 ## [0.18.0] - 2026-11-08
 
 ### Added
