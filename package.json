@@ -20,10 +20,16 @@
     "release:suggest": "node scripts/release.mjs suggest",
     "release:prepare": "node scripts/release.mjs prepare",
     "release:notes": "node scripts/release.mjs notes",
-    "audit:deps": "node scripts/audit.mjs"
+    "audit:deps": "node scripts/audit.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "tauri:frontend": "vite build --config vite.tauri.config.ts",
+    "tauri:frontend:dev": "vite --config vite.tauri.config.ts"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/diff": "^7.0.2",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",

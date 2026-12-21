@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A Tauri v2 window can load the same interface as the Electron app, with a mock backend, so the shell can be tried on Linux without changing the Electron release.
+
 ## [0.19.0] - 2026-12-21
 
 ### Added
