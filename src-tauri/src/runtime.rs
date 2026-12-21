@@ -10,6 +10,10 @@ use crate::llama_manage::{
 };
 use crate::llama_release::ReleaseClient;
 use crate::memory::total_ram_bytes;
+use crate::chat_stream::StreamHub;
+use crate::conversations::{conversations_dir, ConversationStore};
+use crate::hf::{download_dir, history_from_settings, DownloadManager, HfClient};
+use crate::library::{remove_model_and_projector, RemovableModel};
 use crate::models::{library_roots, meta_from_view, scan_models};
 use crate::network::NetworkGate;
 use crate::probe::{missing_binary, probe_all, probe_binary, read_devices, Candidate};
@@ -36,6 +40,9 @@ pub struct Runtime {
     pub offline: Arc<AtomicBool>,
     pub download_cancel: Arc<AtomicBool>,
     pub download_running: AtomicBool,
+    pub conversations: ConversationStore,
+    pub downloads: Arc<DownloadManager>,
+    pub streams: StreamHub,
 }
 
 impl Runtime {
@@ -68,6 +75,16 @@ impl Runtime {
         );
         supervisor.adopt_or_reap();
         let offline = Arc::new(AtomicBool::new(network.is_offline()));
+        let conversations = ConversationStore::open(conversations_dir(&data_dir)).unwrap_or_else(|err| {
+            eprintln!("could not open the conversation folder: {err}");
+            ConversationStore::open(std::env::temp_dir().join("lowerbeam-conversations")).expect("conversation folder")
+        });
+        let downloads = Arc::new(DownloadManager::new(
+            download_dir(settings),
+            HfClient::production(offline.clone()),
+            history_from_settings(settings),
+            crate::paths::settings_path(&data_dir),
+        ));
         Self {
             supervisor,
             discovered: Mutex::new(discovered),
@@ -77,6 +94,9 @@ impl Runtime {
             offline,
             download_cancel: Arc::new(AtomicBool::new(false)),
             download_running: AtomicBool::new(false),
+            conversations,
+            downloads,
+            streams: StreamHub::new(),
         }
     }
 
@@ -138,6 +158,57 @@ impl Runtime {
             *cache = Some(scan_models(&library_roots(&dirs)));
         }
         cache.clone().unwrap_or_default()
+    }
+
+    pub fn invalidate_models(&self) {
+        *self.models.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    pub fn remove_model(&self, settings: &SettingsStore, profiles: &crate::profiles::ProfileStore, path: &str) -> Result<u64, String> {
+        let models = self.list_models(settings, false);
+        if !models.iter().any(|model| model.path == path) {
+            return Err("That file is not in the model library. Rescan and try again.".into());
+        }
+        let phase = self.supervisor.status().phase;
+        let busy = matches!(phase.as_str(), "starting" | "loading" | "ready" | "degraded" | "stopping");
+        let status = self.supervisor.status();
+        if busy
+            && (status.config.as_ref().map(|c| c.model_path.as_str()) == Some(path)
+                || status.config.as_ref().and_then(|c| c.draft_model_path.as_deref()) == Some(path))
+        {
+            return Err("Stop the server before deleting a model it is using.".into());
+        }
+        let model = models.iter().find(|entry| entry.path == path).unwrap();
+        let projector_in_use = busy
+            && model.projector_path.as_ref().is_some_and(|projector| {
+                status.config.as_ref().and_then(|c| c.mmproj_path.as_deref()) == Some(projector.as_str())
+            });
+        let key = crate::profiles::model_key(path);
+        let dirs = settings
+            .current()
+            .get("modelDirs")
+            .and_then(Value::as_array)
+            .map(|rows| rows.iter().filter_map(|v| v.as_str().map(str::to_string)).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let roots = library_roots(&dirs);
+        let freed = remove_model_and_projector(
+            path,
+            &models
+                .iter()
+                .map(|entry| RemovableModel {
+                    path: entry.path.clone(),
+                    projector_path: if entry.path == path && projector_in_use {
+                        None
+                    } else {
+                        entry.projector_path.clone()
+                    },
+                })
+                .collect::<Vec<_>>(),
+            &roots,
+        )?;
+        profiles.forget_key(&key)?;
+        self.invalidate_models();
+        Ok(freed)
     }
 
     pub fn plan(&self, settings: &SettingsStore, req: PlanRequest) -> Result<crate::types::VramPlanView, String> {
@@ -377,6 +448,7 @@ impl Runtime {
 
     pub fn sync_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
+        self.downloads.set_offline(offline);
         if offline {
             self.cancel_download();
         }

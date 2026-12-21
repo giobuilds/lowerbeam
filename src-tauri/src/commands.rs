@@ -285,12 +285,25 @@ pub fn official_pick(state: State<AppState>) -> Value {
 
 #[tauri::command]
 pub fn models_list(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.list_models(&state.settings, false)))
+    from_result(runtime(&state).map(|runtime| present_models(&runtime, &state, false)))
 }
 
 #[tauri::command]
 pub fn models_rescan(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.list_models(&state.settings, true)))
+    from_result(runtime(&state).map(|runtime| present_models(&runtime, &state, true)))
+}
+
+fn present_models(runtime: &crate::runtime::Runtime, state: &AppState, force: bool) -> Vec<crate::types::ModelEntryView> {
+    let mut models = runtime.list_models(&state.settings, force);
+    for model in &mut models {
+        model.last_used_at = state
+            .profiles
+            .get(&model.path)
+            .and_then(|profile| profile.get("lastUsedAt").and_then(Value::as_u64).or_else(|| {
+                profile.get("lastUsedAt").and_then(Value::as_f64).map(|n| n as u64)
+            }));
+    }
+    models
 }
 
 #[tauri::command]
@@ -320,4 +333,178 @@ pub fn models_plan_router(state: State<AppState>, launch: Value) -> Value {
 #[tauri::command]
 pub fn machine_profile(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.machine_profile(&state.settings)))
+}
+
+#[tauri::command]
+pub fn models_remove(state: State<AppState>, path: String) -> Value {
+    from_result(runtime(&state).and_then(|runtime| {
+        runtime
+            .remove_model(&state.settings, &state.profiles, &path)
+            .map(|freed_bytes| json!({ "freedBytes": freed_bytes }))
+    }))
+}
+
+#[tauri::command]
+pub fn downloads_search(state: State<AppState>, query: Option<String>, chat_only: Option<bool>) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let _hold = state.network.hold(crate::network::NetReason::Models)?;
+        let (query, chat_only) = crate::hf::model_search_request(query.as_deref(), chat_only);
+        let client = crate::hf::HfClient::production(runtime.offline.clone());
+        client.search(&query, chat_only)
+    })())
+}
+
+#[tauri::command]
+pub fn downloads_files(state: State<AppState>, repo: String) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let _hold = state.network.hold(crate::network::NetReason::Models)?;
+        crate::hf::HfClient::production(runtime.offline.clone()).list_files(&repo)
+    })())
+}
+
+#[tauri::command]
+pub fn downloads_fit(state: State<AppState>, repo: String) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let _hold = state.network.hold(crate::network::NetReason::Models)?;
+        let client = crate::hf::HfClient::production(runtime.offline.clone());
+        let files = client.list_files(&repo)?;
+        client.estimate_fit(&repo, &files, &runtime.supervisor.binary_info())
+    })())
+}
+
+#[tauri::command]
+pub fn downloads_start(app: AppHandle, state: State<AppState>, repo: String, file: String, expected_bytes: Option<f64>) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        if state.network.is_offline() {
+            return Err(crate::network::OFFLINE_MESSAGE.to_string());
+        }
+        runtime.downloads.set_dest(crate::hf::download_dir(&state.settings));
+        let job = runtime.downloads.start(
+            Some(app.clone()),
+            &repo,
+            &file,
+            expected_bytes.filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0) as u64,
+        )?;
+        if !crate::hf::is_projector_name(&file) {
+            if let Ok(files) = crate::hf::HfClient::production(runtime.offline.clone()).list_files(&repo) {
+                if let Some(projector) = crate::hf::projector_for(&file, &files) {
+                    let _ = runtime.downloads.start(Some(app), &repo, &projector.path, projector.size);
+                }
+            }
+        }
+        Ok(job)
+    })())
+}
+
+#[tauri::command]
+pub fn downloads_cancel(state: State<AppState>, id: String) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        runtime.downloads.cancel(&id);
+        Value::Null
+    }))
+}
+
+#[tauri::command]
+pub fn downloads_forget(state: State<AppState>, id: String) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        runtime.downloads.forget(&id);
+        Value::Null
+    }))
+}
+
+#[tauri::command]
+pub fn downloads_clear_finished(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        runtime.downloads.clear_finished();
+        Value::Null
+    }))
+}
+
+#[tauri::command]
+pub fn downloads_list(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.downloads.list()))
+}
+
+#[tauri::command]
+pub fn chat_list(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.conversations.list()))
+}
+
+#[tauri::command]
+pub fn chat_get(state: State<AppState>, id: String) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.conversations.get(&id)))
+}
+
+#[tauri::command]
+pub fn chat_create(state: State<AppState>, system_prompt: Option<String>, tools: Option<Vec<String>>) -> Value {
+    from_result(runtime(&state).and_then(|runtime| {
+        runtime
+            .conversations
+            .create(system_prompt.as_deref().unwrap_or(""), tools.unwrap_or_default())
+    }))
+}
+
+#[tauri::command]
+pub fn chat_save(state: State<AppState>, conversation: Value) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.conversations.save(&conversation)))
+}
+
+#[tauri::command]
+pub fn chat_remove(state: State<AppState>, id: String) -> Value {
+    from_result(runtime(&state).and_then(|runtime| {
+        runtime.conversations.remove(&id)?;
+        Ok(Value::Null)
+    }))
+}
+
+#[tauri::command]
+pub fn chat_search(state: State<AppState>, query: String) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        let clipped: String = query.chars().take(200).collect();
+        runtime.conversations.search(&clipped)
+    }))
+}
+
+#[tauri::command]
+pub fn chat_export(state: State<AppState>, id: String, format: String) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let conversation = runtime
+            .conversations
+            .get(&id)
+            .ok_or_else(|| "That conversation no longer exists.".to_string())?;
+        let ext = if format == "json" { "json" } else { "md" };
+        let title = conversation.get("title").and_then(Value::as_str).unwrap_or("conversation");
+        let picked = rfd::FileDialog::new()
+            .set_title("Export conversation")
+            .set_file_name(&crate::conversations::export_file_name(title, ext))
+            .save_file();
+        let Some(path) = picked else { return Ok(Value::Null) };
+        let body = if ext == "json" {
+            serde_json::to_string_pretty(&conversation).map_err(|e| e.to_string())?
+        } else {
+            crate::conversations::conversation_markdown(&conversation)
+        };
+        std::fs::write(&path, body).map_err(|e| e.to_string())?;
+        Ok(json!(path.to_string_lossy()))
+    })())
+}
+
+#[tauri::command]
+pub fn chat_stream_start(app: AppHandle, state: State<AppState>, request: Value) -> Value {
+    from_result(runtime(&state).and_then(|runtime| {
+        runtime.streams.start(app, request).map(|stream_id| json!({ "streamId": stream_id }))
+    }))
+}
+
+#[tauri::command]
+pub fn chat_stream_abort(state: State<AppState>, stream_id: String) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        runtime.streams.abort(&stream_id);
+        Value::Null
+    }))
 }

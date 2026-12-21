@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The window may call shell_info, Phase 2 settings commands, and Phase 3 llama-server, hardware, GGUF planner, and official-build commands. Later phases stay on the mock.",
+  "description": "The window may call shell_info, Phase 2 settings commands, Phase 3 llama-server commands, and Phase 4 model-library, Hugging Face, chat, and conversation commands. Later phases stay on the mock.",
   "windows": ["main"],
   "permissions": [
     "core:default",
@@ -41,6 +41,24 @@
     "allow-models-fit",
     "allow-models-plan",
     "allow-models-plan-router",
-    "allow-machine-profile"
+    "allow-machine-profile",
+    "allow-models-remove",
+    "allow-downloads-search",
+    "allow-downloads-files",
+    "allow-downloads-fit",
+    "allow-downloads-start",
+    "allow-downloads-cancel",
+    "allow-downloads-forget",
+    "allow-downloads-clear-finished",
+    "allow-downloads-list",
+    "allow-chat-list",
+    "allow-chat-get",
+    "allow-chat-create",
+    "allow-chat-save",
+    "allow-chat-remove",
+    "allow-chat-search",
+    "allow-chat-export",
+    "allow-chat-stream-start",
+    "allow-chat-stream-abort"
   ]
 }

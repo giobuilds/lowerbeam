@@ -167,6 +167,19 @@ export async function streamChat(
   options?: StreamOptions
 ): Promise<void> {
   const { url: baseUrl, apiKey, model: requestModel, slot } = typeof endpoint === 'string' ? { url: endpoint, apiKey: null, model: null, slot: null } : endpoint
+  if (inTauriShell()) {
+    await streamChatViaTauri(
+      { url: baseUrl, apiKey, model: requestModel, slot },
+      messages,
+      settings,
+      signal,
+      cb,
+      tools,
+      constraint,
+      options
+    )
+    return
+  }
   let res: Response
   try {
     res = await fetch(`${baseUrl}/v1/chat/completions`, {
@@ -289,6 +302,110 @@ export async function streamChat(
   } finally {
     reader.cancel().catch(() => {})
   }
+}
+
+function inTauriShell(): boolean {
+  const root = globalThis as { window?: { __TAURI_INTERNALS__?: unknown } }
+  return Boolean(root.window && '__TAURI_INTERNALS__' in root.window)
+}
+
+async function streamChatViaTauri(
+  endpoint: ServerEndpoint,
+  messages: ChatTurn[],
+  settings: ChatSettingsView,
+  signal: AbortSignal,
+  cb: StreamCallbacks,
+  tools?: unknown[],
+  constraint?: OutputConstraint | null,
+  options?: StreamOptions
+): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  const { listen } = await import('@tauri-apps/api/event')
+  let streamId = ''
+  let settled = false
+  let resolveDone: () => void = () => {}
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve
+  })
+  const finish = (): void => {
+    if (settled) return
+    settled = true
+    resolveDone()
+  }
+  const pending: Array<{ streamId: string; kind: 'delta' | 'reasoning' | 'done' | 'error'; payload: unknown }> = []
+  const apply = (kind: 'delta' | 'reasoning' | 'done' | 'error', payload: { streamId?: string; text?: string; message?: string; tokensPerSecond?: number | null; model?: string | null; toolCalls?: StreamedToolCall[]; usage?: TokenUsage | null; finishReason?: string | null }): void => {
+    if (!streamId) {
+      pending.push({ streamId: payload.streamId ?? '', kind, payload })
+      return
+    }
+    if (payload.streamId !== streamId) return
+    if (kind === 'delta' && payload.text) cb.onDelta(payload.text)
+    if (kind === 'reasoning' && payload.text) cb.onReasoning?.(payload.text)
+    if (kind === 'done') {
+      cb.onDone({
+        tokensPerSecond: payload.tokensPerSecond ?? null,
+        model: payload.model ?? null,
+        toolCalls: payload.toolCalls ?? [],
+        usage: payload.usage ?? null,
+        finishReason: payload.finishReason ?? null
+      })
+      finish()
+    }
+    if (kind === 'error') {
+      cb.onError(payload.message ?? 'Stream interrupted')
+      finish()
+    }
+  }
+  const offDelta = await listen<{ streamId: string; text: string }>('chat:stream-delta', (event) => apply('delta', event.payload))
+  const offReasoning = await listen<{ streamId: string; text: string }>('chat:stream-reasoning', (event) => apply('reasoning', event.payload))
+  const offDone = await listen<{
+    streamId: string
+    tokensPerSecond: number | null
+    model: string | null
+    toolCalls: StreamedToolCall[]
+    usage: TokenUsage | null
+    finishReason: string | null
+  }>('chat:stream-done', (event) => apply('done', event.payload))
+  const offError = await listen<{ streamId: string; message: string }>('chat:stream-error', (event) => apply('error', event.payload))
+  try {
+    const started = unwrapTauri(await invoke<unknown>('chat_stream_start', {
+      request: {
+        url: endpoint.url,
+        apiKey: endpoint.apiKey ?? null,
+        model: endpoint.model ?? null,
+        slot: endpoint.slot ?? null,
+        messages: messages.map(encodeTurn),
+        settings,
+        tools: tools ?? [],
+        constraint: constraint ?? null,
+        thinking: options?.thinking ?? null
+      }
+    })) as { streamId: string }
+    streamId = started.streamId
+    for (const item of pending) apply(item.kind, item.payload as { streamId?: string })
+    const abort = (): void => {
+      void invoke('chat_stream_abort', { streamId }).catch(() => {})
+    }
+    if (signal.aborted) abort()
+    else signal.addEventListener('abort', abort, { once: true })
+    await done
+  } catch (err) {
+    if (!signal.aborted) cb.onError(`Could not reach the server: ${(err as Error).message}`)
+  } finally {
+    offDelta()
+    offReasoning()
+    offDone()
+    offError()
+  }
+}
+
+function unwrapTauri(res: unknown): unknown {
+  if (res && typeof res === 'object' && 'ok' in res) {
+    const record = res as { ok: unknown; value?: unknown; error?: unknown }
+    if (record.ok === true) return record.value
+    if (record.ok === false && typeof record.error === 'string') throw new Error(record.error)
+  }
+  throw new Error('Bridge response is missing the ok envelope.')
 }
 
 async function describeHttpError(res: Response): Promise<string> {

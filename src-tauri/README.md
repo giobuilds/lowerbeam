@@ -5,9 +5,10 @@ Electron and Tauri the same `window.llama` contract. Phase 2 stores settings
 and profiles in `~/.config/Lowerbeam`, the same folder Electron uses, and
 wires theme, the offline switch, About, the application menu, and a single
 window. Phase 3 starts llama-server, probes this machine, plans VRAM from a
-GGUF header, and downloads the official llama.cpp build. Hugging Face
-downloads, chat streaming, MCP, coding, and the app updater still answer
-from the mock.
+GGUF header, and downloads the official llama.cpp build. Phase 4 lists and
+deletes local models, searches and downloads from Hugging Face, streams Chat
+replies through the Rust backend, and saves conversations in the same data
+folder. MCP, coding, and the app updater still answer from the mock.
 
 `XDG_CONFIG_HOME` and `LOWERBEAM_DATA_DIR` move the data folder. Files are
 created 0600 and folders 0700. The Electron app is unchanged and remains the
