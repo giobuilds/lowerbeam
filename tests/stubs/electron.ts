@@ -31,3 +31,16 @@ export const session = {
 }
 
 export const shell = { openExternal: (): void => {} }
+
+export const contextBridge = {
+  exposeInMainWorld(_key: string, _api: unknown): void {}
+}
+
+export const ipcRenderer = {
+  on(): void {},
+  removeListener(): void {},
+  send(): void {},
+  invoke: async (): Promise<never> => {
+    throw new Error('ipcRenderer.invoke is not available in this stub')
+  }
+}

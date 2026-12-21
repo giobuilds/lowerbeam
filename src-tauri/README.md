@@ -1,11 +1,13 @@
-# Lowerbeam Tauri v2 shell (Phase 0)
+# Lowerbeam Tauri v2 shell
 
-This directory is a go/no-go spike: a Tauri v2 window that loads the real
-React renderer, with a mock `window.llama` so every tab can paint. The
-Electron app is unchanged and remains the shippable build.
+Phase 0 put a Tauri v2 window around the real React renderer. Phase 1 gives
+Electron and Tauri the same `window.llama` contract. The page picks the
+Electron preload when it is already there, the Tauri adapter inside Tauri,
+and the Phase 0 mock otherwise. Rust registers `shell_info`; every other
+method still returns the mock, so the tabs paint while the Node backend
+(settings, llama-server, downloads, MCP, coding) is ported.
 
-The Node backend (settings, llama-server, downloads, MCP, coding) is not
-ported yet.
+The Electron app is unchanged and remains the shippable build.
 
 ## Fedora (GNOME on Wayland)
 

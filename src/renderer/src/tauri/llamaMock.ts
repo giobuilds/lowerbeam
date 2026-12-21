@@ -51,16 +51,15 @@ import type {
 import { DEFAULT_TERMS } from '@shared/coding.js'
 import type { CapabilityStatus, MeasureProgress } from '@shared/capability.js'
 import type { Evidence } from '@shared/evidence.js'
-
-type LlamaGuiApi = Window['llama']
+import { unwrapBridge, type LlamaGuiApi } from '@shared/llamaApi.js'
 
 /**
- * Phase 0 stand-in for Electron's preload bridge.
+ * Stand-in for a shell method Rust has not registered yet.
  *
- * The renderer always talks to `window.llama`. Inside Tauri that object is
- * missing, so this adapter answers every call with a canned success and a
- * no-op unsubscribe, which is enough for every tab to paint. Nothing here
- * starts llama-server, touches disk, or reaches the network.
+ * The page always talks to `window.llama`. Electron's preload and the Tauri
+ * adapter both implement that object; this one answers with a canned success
+ * and a no-op unsubscribe so every tab can still paint. Nothing here starts
+ * llama-server, touches disk, or reaches the network.
  */
 
 const DEFAULT_CHAT_SETTINGS = {
@@ -208,10 +207,10 @@ const EMPTY_SPEC: SpeculationMeasure = {
   measuredAt: 0
 }
 
-/** Unwrap a canned IPC success the same way the Electron preload does. */
+/** Build the success envelope, then unwrap it the same way the Electron preload does. */
 function canned<T>(value: T): T {
   const res: IpcResponse<T> = { ok: true, value }
-  return res.value
+  return unwrapBridge(res)
 }
 
 function unsubscribe(): () => void {
@@ -574,9 +573,3 @@ export function createLlamaMock(): LlamaGuiApi {
   }
 }
 
-/** Install the mock only when Electron's preload did not already expose the bridge. */
-export function installLlamaBridge(): void {
-  if (typeof window === 'undefined') return
-  if (window.llama) return
-  window.llama = createLlamaMock()
-}
