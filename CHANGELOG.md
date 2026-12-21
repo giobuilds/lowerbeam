@@ -20,6 +20,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-21
+
 ### Added
 
 - The Server panel shows a GPU's temperature, power and graphics clock, and says when that card is at its power or temperature limit.
