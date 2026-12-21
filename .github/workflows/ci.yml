@@ -1,8 +1,11 @@
 # Every push to main and every pull request: types, the unit tier, a build,
 # and an audit of what ships, on the oldest Node the tooling supports and on
 # the one it is developed on. Weekly as well, so a new advisory surfaces
-# without waiting for a change. Integration suites need a llama.cpp binary, a
-# model or the network, and stay manual (`npm run test:all`).
+# without waiting for a change. The Tauri shell is checked the same way:
+# WebKitGTK 4.1, a Rust toolchain at or above src-tauri/Cargo.toml's
+# rust-version, the renderer build, then cargo check and cargo test.
+# Integration suites need a llama.cpp binary, a model or the network, and
+# stay manual (`npm run test:all`).
 name: CI
 
 on:
@@ -58,3 +61,48 @@ jobs:
       # Both trees: --omit=dev alone never sees Electron, which ships. See the script for what blocks.
       - run: npm run audit:deps
         if: matrix.node == '24'
+
+  # Phase 0 shell. Does not replace the Electron jobs above, and does not
+  # bundle an AppImage: that stays a local check. Cargo.toml's rust-version
+  # is the floor (1.92); stable is always newer than that floor.
+  tauri:
+    name: tauri
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install WebKitGTK 4.1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - run: npm ci
+      - run: npm run tauri:frontend
+
+      - name: Check and test the Tauri shell
+        working-directory: src-tauri
+        run: |
+          rustc --version
+          python3 -c 'import subprocess; v=subprocess.check_output(["rustc","--version"],text=True).split()[1]; parts=tuple(int(x) for x in v.split(".")[:2]); assert parts>=(1,92), v; print("rustc", v, "meets Cargo.toml rust-version 1.92")'
+          cargo check
+          cargo test
