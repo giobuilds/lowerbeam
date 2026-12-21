@@ -24,6 +24,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - The Tauri window and the Electron app share one bridge. The Tauri shell answers a live check from the page; the rest of the window still uses the stand-in backend.
 - A Tauri v2 window can load the same interface as the Electron app, with a mock backend, so the shell can be tried on Linux without changing the Electron release.
+- The Tauri shell reads and writes the same `~/.config/Lowerbeam` settings and profiles as the Electron app, and has the application menu, the offline switch, and a single window.
 
 ## [0.19.0] - 2026-12-21
 

@@ -1,13 +1,14 @@
 # Lowerbeam Tauri v2 shell
 
 Phase 0 put a Tauri v2 window around the real React renderer. Phase 1 gives
-Electron and Tauri the same `window.llama` contract. The page picks the
-Electron preload when it is already there, the Tauri adapter inside Tauri,
-and the Phase 0 mock otherwise. Rust registers `shell_info`; every other
-method still returns the mock, so the tabs paint while the Node backend
-(settings, llama-server, downloads, MCP, coding) is ported.
+Electron and Tauri the same `window.llama` contract. Phase 2 stores settings
+and profiles in `~/.config/Lowerbeam`, the same folder Electron uses, and
+wires theme, the offline switch, About, the application menu, and a single
+window. llama-server, downloads, MCP, and coding still answer from the mock.
 
-The Electron app is unchanged and remains the shippable build.
+`XDG_CONFIG_HOME` and `LOWERBEAM_DATA_DIR` move the data folder. Files are
+created 0600 and folders 0700. The Electron app is unchanged and remains the
+shippable build.
 
 ## Fedora (GNOME on Wayland)
 

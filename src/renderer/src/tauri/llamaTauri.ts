@@ -17,14 +17,24 @@ import { createLlamaMock } from './llamaMock.js'
  * `window.llama` when the page is running inside Tauri.
  *
  * Every method has a command name and every `on…` subscription has an event
- * name, both from `llamaApi.ts`. Rust only registers `shell_info` in this
- * phase. Anything else is answered by the Phase 0 mock, without calling
- * `invoke`, so a missing command never shows up as a console or stderr error.
- * `app.about` still calls `shell_info`, which is the live round-trip.
+ * name, both from `llamaApi.ts`. Rust registers `shell_info` and the Phase 2
+ * settings, profile, theme, network, and About commands. Anything else is
+ * answered by the mock, without calling `invoke`, so a missing command never
+ * shows up as a console or stderr error. `app.about` also calls `shell_info`.
  */
 
-/** Commands the running shell has registered. The default is the Phase 1 probe. */
-export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([SHELL_INFO_COMMAND])
+/** Commands the running shell has registered. */
+export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
+  SHELL_INFO_COMMAND,
+  'settings_theme',
+  'settings_set_theme',
+  'network_get',
+  'network_set_offline',
+  'profiles_get',
+  'profiles_list',
+  'profiles_forget',
+  'app_about'
+])
 
 export interface BridgeTransport {
   invoke: <T>(command: string, args: Record<string, unknown>) => Promise<T>
@@ -33,7 +43,7 @@ export interface BridgeTransport {
 
 export interface TauriLlamaOptions {
   transport?: BridgeTransport
-  /** When omitted, only `shell_info` is invoked; every other call uses the mock. */
+  /** When omitted, the commands in `LIVE_TAURI_COMMANDS` are invoked; every other call uses the mock. */
   live?: ReadonlySet<string>
   fallback?: LlamaGuiApi
 }

@@ -343,6 +343,7 @@ let stray = 0
 const quiet = createTauriLlama({
   transport: transport(async (command) => {
     stray++
+    if (command === 'app_about') return { ok: true, value: await createLlamaMock().app.about() }
     assert.equal(command, SHELL_INFO_COMMAND)
     return { ok: true, value: SHELL }
   })
@@ -355,7 +356,7 @@ assert.equal(probed.version, SHELL.version)
 assert.equal(probed.electron, 'Tauri 2')
 assert.equal(probed.chrome, 'WebKitGTK')
 assert.equal(probed.name, 'Lowerbeam')
-assert.equal(stray, 1)
+assert.equal(stray, 2)
 ok('unimplemented commands stay on the mock, and about() performs the live shell_info invoke')
 
 const missing = createTauriLlama({
@@ -396,6 +397,7 @@ assert.equal((await chooseLlamaBridge({ inTauri: false }).app.about()).version.i
 const chosen = chooseLlamaBridge({
   inTauri: true,
   transport: transport(async (command) => {
+    if (command === 'app_about') return { ok: true, value: await createLlamaMock().app.about() }
     assert.equal(command, SHELL_INFO_COMMAND)
     return { ok: true, value: SHELL }
   })
