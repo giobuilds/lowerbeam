@@ -1,0 +1,107 @@
+#!/bin/sh
+# Stand-in for llama.cpp: --help/--version/--list-devices, and a tiny HTTP server.
+set -eu
+
+if [ "${1:-}" = "--help" ]; then
+  echo "Available commands:"
+  echo "  serve"
+  echo "  --ctx-size N"
+  echo "  --flash-attn [on|off|auto]"
+  echo "  --fit [on|off]"
+  exit 0
+fi
+if [ "${1:-}" = "--version" ]; then
+  echo "version: 0.6.0-dev (build 1, commit abc)" >&2
+  exit 0
+fi
+if [ "${1:-}" = "serve" ] && [ "${2:-}" = "--help" ]; then
+  echo "  --ctx-size N"
+  echo "  --gpu-layers N"
+  echo "  --flash-attn [on|off|auto]"
+  echo "  --fit [on|off]"
+  echo "  --cpu-moe"
+  echo "  --n-cpu-moe N"
+  exit 0
+fi
+if [ "${1:-}" = "serve" ] && [ "${2:-}" = "--list-devices" ]; then
+  echo "Vulkan0: Test GPU (8192 MiB, 7000 MiB free)"
+  exit 0
+fi
+if [ "${1:-}" = "--list-devices" ]; then
+  echo "Vulkan0: Test GPU (8192 MiB, 7000 MiB free)"
+  exit 0
+fi
+
+# Drop a leading `serve` so both CLI shapes work.
+if [ "${1:-}" = "serve" ]; then
+  shift
+fi
+
+port=""
+host="127.0.0.1"
+model=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --port) port="$2"; shift 2 ;;
+    --host) host="$2"; shift 2 ;;
+    --model) model="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+
+if [ -z "$port" ]; then
+  exit 0
+fi
+
+echo "srv    load_model: loading model '$model'" >&2
+
+python3 - "$host" "$port" <<'PY'
+import json, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+host, port = sys.argv[1], int(sys.argv[2])
+ready_at = time.time() + float(__import__("os").environ.get("FAKE_LOAD_MS", "200")) / 1000.0
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        return
+    def do_GET(self):
+        ready = time.time() >= ready_at
+        if self.path == "/health":
+            if ready:
+                body = b'{"status":"ok"}'
+                self.send_response(200)
+            else:
+                body = b'{"error":{"code":503,"message":"Loading model"}}'
+                self.send_response(503)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path.startswith("/props") and ready:
+            body = b'{"default_generation_settings":{"n_ctx":4096}}'
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
+    def do_POST(self):
+        length = int(self.headers.get("content-length", "0"))
+        self.rfile.read(length)
+        body = json.dumps({"choices":[{"message":{"content":"ok"}}],"usage":{"completion_tokens":8},"timings":{"predicted_per_second":30}}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+httpd = HTTPServer((host, port), H)
+print("main: model loaded", file=sys.stderr, flush=True)
+print(f"main: HTTP server is listening, hostname: 127.0.0.1, port: {port}, http threads: 4", file=sys.stderr, flush=True)
+print(f"main: server is listening on http://127.0.0.1:{port} - starting the main loop", file=sys.stderr, flush=True)
+httpd.serve_forever()
+PY

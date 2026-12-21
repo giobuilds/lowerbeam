@@ -1,17 +1,36 @@
 mod atomic;
 mod bridge;
 mod commands;
+mod fit;
+mod gguf;
+mod gpu;
+mod health;
 mod instance;
+mod llama_manage;
+mod llama_release;
+mod local;
+mod logs;
+mod memory;
 mod menu;
 mod migrate;
+mod models;
+mod moe_fit;
 mod nav;
 mod network;
 mod paths;
+mod probe;
 mod profiles;
 mod quit;
+mod runtime;
 mod settings;
+mod supervisor;
+mod types;
+mod vram_planner;
 
-use std::sync::Mutex;
+#[cfg(test)]
+mod lifecycle_it;
+
+use std::sync::{Mutex, OnceLock};
 
 use bridge::shell_info;
 use commands::apply_theme;
@@ -19,6 +38,7 @@ use nav::allow_navigation;
 use network::NetworkGate;
 use profiles::ProfileStore;
 use quit::QuitHooks;
+use runtime::Runtime;
 use settings::SettingsStore;
 use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
 use tauri::{Manager, RunEvent};
@@ -28,10 +48,10 @@ pub struct AppState {
     pub profiles: ProfileStore,
     pub network: NetworkGate,
     pub quit: QuitHooks,
-    /// Set by a later phase once llama-server is listening. The Server menu
-    /// opens this URL, the way Electron opens the supervisor's base URL.
+    /// Set once llama-server is listening. The Server menu opens this URL.
     pub server_url: Mutex<Option<String>>,
     pub zoom: Mutex<f64>,
+    pub runtime: OnceLock<std::sync::Arc<Runtime>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -68,6 +88,7 @@ pub fn run() {
         quit: QuitHooks::new(),
         server_url: Mutex::new(None),
         zoom: Mutex::new(1.0),
+        runtime: OnceLock::new(),
     };
 
     let app = tauri::Builder::default()
@@ -86,6 +107,30 @@ pub fn run() {
             commands::profiles_forget,
             commands::profiles_forget_key,
             commands::app_about,
+            commands::server_status,
+            commands::server_start,
+            commands::server_start_router,
+            commands::server_ensure_model,
+            commands::server_stop,
+            commands::logs_since,
+            commands::binary_info,
+            commands::binary_list,
+            commands::binary_select,
+            commands::binary_health_check,
+            commands::binary_devices,
+            commands::gpu_sensors,
+            commands::official_managed,
+            commands::official_install,
+            commands::official_cancel,
+            commands::official_open,
+            commands::official_remove,
+            commands::official_pick,
+            commands::models_list,
+            commands::models_rescan,
+            commands::models_fit,
+            commands::models_plan,
+            commands::models_plan_router,
+            commands::machine_profile,
         ])
         .setup(move |app| {
             instance::bind_app(app.handle().clone());
@@ -110,11 +155,24 @@ pub fn run() {
                 .build()?;
             apply_theme(&window, &theme);
 
-            // Later phases register child cleanup on this hook. Quit itself
-            // runs every hook once, the way Electron's before-quit does.
+            let runtime = std::sync::Arc::new(Runtime::boot(
+                paths::data_dir(),
+                &app.state::<AppState>().settings,
+                app.handle().clone(),
+                &app.state::<AppState>().network,
+            ));
+            let _ = app.state::<AppState>().runtime.set(runtime.clone());
+
             let handle = app.handle().clone();
             app.state::<AppState>().quit.register(move || {
-                let _ = handle;
+                if let Some(runtime) = handle.try_state::<AppState>().and_then(|state| state.runtime.get().cloned()) {
+                    runtime.shutdown();
+                    if let Some(url) = runtime.supervisor.base_url() {
+                        if let Ok(mut slot) = handle.state::<AppState>().server_url.lock() {
+                            *slot = Some(url);
+                        }
+                    }
+                }
                 instance::release();
             });
             Ok(())
@@ -123,8 +181,11 @@ pub fn run() {
         .expect("error while running Lowerbeam");
 
     app.run(|app, event| {
-        if let RunEvent::ExitRequested { .. } = event {
-            app.state::<AppState>().quit.run_once();
+        match event {
+            RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+                app.state::<AppState>().quit.run_once();
+            }
+            _ => {}
         }
     });
 }

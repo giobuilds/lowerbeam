@@ -17,10 +17,11 @@ import { createLlamaMock } from './llamaMock.js'
  * `window.llama` when the page is running inside Tauri.
  *
  * Every method has a command name and every `on…` subscription has an event
- * name, both from `llamaApi.ts`. Rust registers `shell_info` and the Phase 2
- * settings, profile, theme, network, and About commands. Anything else is
- * answered by the mock, without calling `invoke`, so a missing command never
- * shows up as a console or stderr error. `app.about` also calls `shell_info`.
+ * name, both from `llamaApi.ts`. Rust registers `shell_info`, the Phase 2
+ * settings commands, and the Phase 3 server, hardware, planner, and official
+ * llama.cpp commands. Anything else is answered by the mock, without calling
+ * `invoke`, so a missing command never shows up as a console or stderr error.
+ * `app.about` also calls `shell_info`.
  */
 
 /** Commands the running shell has registered. */
@@ -33,7 +34,31 @@ export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
   'profiles_get',
   'profiles_list',
   'profiles_forget',
-  'app_about'
+  'app_about',
+  'server_status',
+  'server_start',
+  'server_start_router',
+  'server_ensure_model',
+  'server_stop',
+  'logs_since',
+  'binary_info',
+  'binary_list',
+  'binary_select',
+  'binary_health_check',
+  'binary_devices',
+  'gpu_sensors',
+  'official_managed',
+  'official_install',
+  'official_cancel',
+  'official_open',
+  'official_remove',
+  'official_pick',
+  'models_list',
+  'models_rescan',
+  'models_fit',
+  'models_plan',
+  'models_plan_router',
+  'machine_profile'
 ])
 
 export interface BridgeTransport {
