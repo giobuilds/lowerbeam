@@ -20,3 +20,7 @@ tests/harness/engines/dl/
 
 # Design notes and drafts, kept on the maintainer's machine
 docs/
+
+# Tauri Phase 0 shell: Cargo output and the standalone renderer build
+src-tauri/target/
+dist-tauri/
