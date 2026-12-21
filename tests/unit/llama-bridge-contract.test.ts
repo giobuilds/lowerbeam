@@ -397,6 +397,7 @@ assert.equal((await chooseLlamaBridge({ inTauri: false }).app.about()).version.i
 const chosen = chooseLlamaBridge({
   inTauri: true,
   transport: transport(async (command) => {
+    if (command === 'app_about') return { ok: true, value: await createLlamaMock().app.about() }
     assert.equal(command, SHELL_INFO_COMMAND)
     return { ok: true, value: SHELL }
   })
