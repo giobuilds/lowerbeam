@@ -49,6 +49,7 @@
     "esbuild@0.28.2": true
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "diff": "^8.0.4",
     "dompurify": "^3.5.2",
     "electron-updater": "^6.8.9",
