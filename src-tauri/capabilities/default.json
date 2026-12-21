@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The Phase 0 window. The renderer talks to a mock bridge; no extra IPC is granted.",
+  "description": "The window may call shell_info. Every other bridge method is still answered in the page.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-shell-info"]
 }

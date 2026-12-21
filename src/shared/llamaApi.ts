@@ -1,0 +1,343 @@
+import type { ThemeChoice } from './theme.js'
+import type { NetworkView } from './network.js'
+import type { SharedProfileOffer } from './sharedProfile.js'
+import type {
+  ApplyOptions,
+  ApplyResult,
+  ChangeSet,
+  CodingRunSummary,
+  CodingStartRequest,
+  GitState,
+  JournalEvent
+} from './coding.js'
+import type { CapabilityStatus, MeasureProgress } from './capability.js'
+import type { Evidence } from './evidence.js'
+import type {
+  AboutView,
+  BenchRequest,
+  BenchRunView,
+  BinaryInfo,
+  BinarySelection,
+  ContextMenuCommand,
+  ContextMenuRequest,
+  ConversationSearchHitView,
+  ConversationSummaryView,
+  ConversationView,
+  DataUsage,
+  DownloadJob,
+  FitSuggestion,
+  GpuDevice,
+  GpuSensor,
+  HealthCheckResult,
+  HfFile,
+  HfModel,
+  IpcResponse,
+  LaunchConfig,
+  LaunchProfileView,
+  LlamaDownloadProgress,
+  LlamaUpdateView,
+  LocalApiSettings,
+  LogLine,
+  MachineProfileView,
+  ManagedBuild,
+  McpServerConfig,
+  McpSnapshot,
+  ModelEntryView,
+  PromptPreset,
+  ReaderState,
+  RemoteFit,
+  RouterLaunch,
+  RouterPlanView,
+  ServedModel,
+  ServerStatus,
+  SpeculationMeasure,
+  ToolDefinition,
+  ToolResult,
+  UpdateState,
+  VramPlanView
+} from './types.js'
+
+/**
+ * What the page can ask the shell to do.
+ *
+ * The same object is `window.llama` in Electron and in Tauri. The page never
+ * imports `electron` or `@tauri-apps/api`; it calls this and gets a value
+ * back, or a thrown `Error` whose message is the shell's `error` string.
+ *
+ * On the wire every call is an `IpcResponse`: `{ ok: true, value }` or
+ * `{ ok: false, error }`. Each shell adapter unwraps that envelope, so a
+ * failure still arrives as a rejection and a success as the value itself.
+ * A subscription returns a function that removes the listener.
+ */
+
+export type Unsubscribe = () => void
+
+/** The one Tauri command Phase 1 actually registers. Later phases add the rest. */
+export const SHELL_INFO_COMMAND = 'shell_info'
+
+/**
+ * Answer to `shell_info`. The page uses it to show which shell is running;
+ * the fields are the proof the invoke went to Rust and came back.
+ */
+export interface ShellInfo {
+  shell: string
+  version: string
+  tauri: string
+  webview: string
+  runtime: string
+  ping: string
+}
+
+/** VRAM plan inputs. The shell picks the launch; the page does not invent flags. */
+export interface ModelPlanRequest {
+  modelPath: string
+  gpuLayers: number
+  contextSize: number
+  cacheTypeK: string
+  cacheTypeV: string
+  parallel: number
+  cpuMoeLayers?: number
+  speculative?: string
+  draftModelPath?: string | null
+  mmprojPath?: string | null
+  mmprojOffload?: boolean
+}
+
+export interface LlamaGuiApi {
+  server: {
+    status: () => Promise<ServerStatus>
+    start: (config: LaunchConfig) => Promise<ServerStatus>
+    startRouter: (launch: RouterLaunch) => Promise<ServerStatus>
+    ensureModel: (id: string | null) => Promise<ServedModel>
+    stop: () => Promise<ServerStatus>
+    onStatus: (cb: (status: ServerStatus) => void) => Unsubscribe
+  }
+  logs: {
+    since: (afterSeq: number) => Promise<LogLine[]>
+    onChanged: (cb: () => void) => Unsubscribe
+  }
+  binary: {
+    info: () => Promise<BinaryInfo>
+    list: () => Promise<BinaryInfo[]>
+    select: (path: string) => Promise<BinaryInfo>
+    healthCheck: (modelPath: string, gpuLayers: number) => Promise<HealthCheckResult>
+    devices: () => Promise<GpuDevice[]>
+  }
+  gpu: {
+    sensors: () => Promise<GpuSensor[]>
+  }
+  official: {
+    managed: () => Promise<ManagedBuild | null>
+    install: (choice: { backend: 'vulkan' | 'cpu'; channel: 'pinned' | 'newest' }) => Promise<BinarySelection>
+    cancel: () => Promise<null>
+    open: () => Promise<null>
+    remove: () => Promise<BinarySelection>
+    pick: () => Promise<BinarySelection | null>
+    onProgress: (cb: (progress: LlamaDownloadProgress) => void) => Unsubscribe
+    update: () => Promise<LlamaUpdateView>
+    setUpdate: (choice: 'on' | 'off') => Promise<LlamaUpdateView>
+    installUpdate: () => Promise<BinarySelection>
+    restoreUpdate: () => Promise<BinarySelection>
+    onUpdate: (cb: (view: LlamaUpdateView) => void) => Unsubscribe
+  }
+  models: {
+    list: () => Promise<ModelEntryView[]>
+    rescan: () => Promise<ModelEntryView[]>
+    remove: (path: string) => Promise<{ freedBytes: number }>
+    fit: (modelPath: string) => Promise<FitSuggestion | null>
+    plan: (req: ModelPlanRequest) => Promise<VramPlanView>
+    planRouter: (launch: RouterLaunch) => Promise<RouterPlanView>
+    measureSpeculation: (config: LaunchConfig) => Promise<SpeculationMeasure>
+    onMeasureSpeculationProgress: (cb: (step: string) => void) => Unsubscribe
+  }
+  downloads: {
+    search: (query: string, chatOnly?: boolean) => Promise<HfModel[]>
+    files: (repo: string) => Promise<HfFile[]>
+    fit: (repo: string) => Promise<RemoteFit[]>
+    start: (repo: string, file: string, expectedBytes: number) => Promise<DownloadJob>
+    cancel: (id: string) => Promise<null>
+    forget: (id: string) => Promise<null>
+    clearFinished: () => Promise<null>
+    list: () => Promise<DownloadJob[]>
+    onChanged: (cb: (job: DownloadJob) => void) => Unsubscribe
+  }
+  contextMenu: {
+    onShow: (cb: (request: ContextMenuRequest) => void) => Unsubscribe
+    send: (command: ContextMenuCommand) => void
+  }
+  menu: {
+    onAction: (cb: (action: string) => void) => Unsubscribe
+  }
+  machine: {
+    profile: () => Promise<MachineProfileView>
+  }
+  bench: {
+    start: (request: BenchRequest) => Promise<BenchRunView>
+    cancel: () => Promise<null>
+    state: () => Promise<BenchRunView | null>
+    onChanged: (cb: (run: BenchRunView) => void) => Unsubscribe
+  }
+  profiles: {
+    get: (modelPath: string) => Promise<LaunchProfileView | null>
+    list: () => Promise<LaunchProfileView[]>
+    forget: (modelPath: string) => Promise<null>
+    shared: (modelPath: string) => Promise<SharedProfileOffer | null>
+    share: (modelPath: string, tokPerSec: number | null) => Promise<null>
+    confirm: () => Promise<number | null>
+  }
+  app: {
+    about: () => Promise<AboutView>
+  }
+  update: {
+    state: () => Promise<UpdateState>
+    check: () => Promise<UpdateState>
+    restart: () => Promise<null>
+    setEnabled: (on: boolean) => Promise<UpdateState>
+    onChanged: (cb: (state: UpdateState) => void) => Unsubscribe
+  }
+  slots: {
+    prepare: (conversationId: string) => Promise<{ slot: number; restored: number | null } | null>
+    leave: (conversationId: string, tokens: number) => Promise<boolean>
+    report: (conversationId: string, cacheTokens: number) => Promise<null>
+  }
+  data: {
+    usage: () => Promise<DataUsage>
+    deleteRuns: () => Promise<DataUsage>
+    deleteConversations: () => Promise<DataUsage>
+    deleteAll: () => Promise<null>
+    setRetention: (days: number | null) => Promise<DataUsage>
+  }
+  coding: {
+    pickProject: () => Promise<string | null>
+    pickReadRoot: () => Promise<string | null>
+    start: (req: CodingStartRequest) => Promise<CodingRunSummary>
+    cancel: (runId: string) => Promise<null>
+    list: () => Promise<{ runs: CodingRunSummary[]; lastProject: string | null }>
+    get: (runId: string) => Promise<JournalEvent[]>
+    changes: (runId: string) => Promise<ChangeSet | null>
+    apply: (runId: string, options?: ApplyOptions) => Promise<ApplyResult>
+    git: (runId: string) => Promise<GitState | null>
+    undo: (runId: string) => Promise<ApplyResult>
+    discard: (runId: string) => Promise<null>
+    remove: (runId: string) => Promise<null>
+    sandbox: () => Promise<{ ok: boolean; reason: string | null; toolchain: string }>
+    capability: (model?: string | null) => Promise<CapabilityStatus>
+    capabilityOf: (modelPath: string) => Promise<CapabilityStatus>
+    evidence: (runId: string) => Promise<Evidence | null>
+    checkBaseline: (runId: string) => Promise<Evidence | null>
+    measure: (model?: string | null) => Promise<MeasureProgress>
+    cancelMeasure: () => Promise<null>
+    measureState: () => Promise<MeasureProgress | null>
+    onMeasure: (cb: (progress: MeasureProgress) => void) => Unsubscribe
+    onEvent: (cb: (event: JournalEvent) => void) => Unsubscribe
+    onRunsChanged: (cb: (runs: CodingRunSummary[]) => void) => Unsubscribe
+  }
+  reader: {
+    open: (url: string) => Promise<ReaderState | null>
+    close: () => Promise<ReaderState | null>
+    back: () => Promise<null>
+    setBounds: (bounds: { x: number; y: number; width: number; height: number } | null) => Promise<null>
+    openExternal: (url: string) => Promise<null>
+    decideHeld: (open: boolean) => Promise<ReaderState | null>
+    onChanged: (cb: (state: ReaderState) => void) => Unsubscribe
+  }
+  mcp: {
+    list: () => Promise<McpSnapshot>
+    save: (servers: McpServerConfig[]) => Promise<McpSnapshot>
+    onChanged: (cb: (snap: McpSnapshot) => void) => Unsubscribe
+  }
+  search: {
+    getBackend: () => Promise<string>
+    setBackend: (url: string) => Promise<string>
+  }
+  tools: {
+    list: () => Promise<ToolDefinition[]>
+    run: (name: string, args: Record<string, unknown>, confirmed?: boolean) => Promise<ToolResult>
+  }
+  chat: {
+    list: () => Promise<ConversationSummaryView[]>
+    get: (id: string) => Promise<ConversationView | null>
+    create: (systemPrompt?: string, tools?: string[]) => Promise<ConversationView>
+    save: (conversation: ConversationView) => Promise<ConversationView>
+    remove: (id: string) => Promise<null>
+    search: (query: string) => Promise<ConversationSearchHitView[]>
+    export: (id: string, format: 'md' | 'json') => Promise<string | null>
+  }
+  localApi: {
+    get: () => Promise<LocalApiSettings>
+    set: (api: LocalApiSettings) => Promise<LocalApiSettings>
+    lanAddresses: () => Promise<string[]>
+  }
+  presets: {
+    list: () => Promise<PromptPreset[]>
+    save: (presets: PromptPreset[]) => Promise<PromptPreset[]>
+  }
+  settings: {
+    theme: () => Promise<ThemeChoice>
+    setTheme: (theme: ThemeChoice) => Promise<ThemeChoice>
+  }
+  network: {
+    get: () => Promise<NetworkView>
+    setOffline: (offline: boolean) => Promise<NetworkView>
+    onChanged: (cb: (view: NetworkView) => void) => Unsubscribe
+  }
+  dialog: {
+    pickModelFile: () => Promise<string | null>
+    pickModelDir: () => Promise<string | null>
+  }
+}
+
+/**
+ * Turn a wire envelope into the value the page sees.
+ * `{ ok: false, error }` becomes `throw new Error(error)`, matching the Electron preload.
+ */
+export function unwrapBridge<T>(res: IpcResponse<T>): T {
+  if (res.ok) return res.value
+  throw new Error(res.error)
+}
+
+/** True when a transport rejected because that command is not registered yet. */
+export function isUnimplementedCommand(err: unknown): boolean {
+  const text = commandErrorText(err)
+  return (
+    /command\s+[\w:|-]+\s+not found/i.test(text) ||
+    /^command not found\b/i.test(text) ||
+    /not allowed\b/i.test(text)
+  )
+}
+
+function commandErrorText(err: unknown): string {
+  if (typeof err === 'string') return err
+  if (err instanceof Error) return err.message
+  if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') return err.message
+  return ''
+}
+
+/**
+ * Tauri command for a page method.
+ *
+ * `server.startRouter` is `server_start_router`. `localApi.lanAddresses` is
+ * `local_api_lan_addresses`. One rule, so the Rust name can be read off the call.
+ */
+export function bridgeCommand(group: string, method: string): string {
+  return `${camelToSnake(group)}_${camelToSnake(method)}`
+}
+
+/**
+ * Tauri event for a subscription.
+ *
+ * `server.onStatus` is `server:status`. `models.onMeasureSpeculationProgress`
+ * is `models:measure-speculation-progress`. `contextMenu.onShow` is
+ * `context-menu:show`. Names stay inside the set `listen` accepts.
+ */
+export function bridgeEvent(group: string, method: string): string {
+  const body = /^on[A-Z]/.test(method) ? method.slice(2) : method
+  return `${camelToSnake(group).replaceAll('_', '-')}:${camelToSnake(body).replaceAll('_', '-')}`
+}
+
+function camelToSnake(name: string): string {
+  return name
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+}

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { unwrapBridge, type LlamaGuiApi } from '@shared/llamaApi.js'
 import { IPC } from '@shared/ipc.js'
 import type { ThemeChoice } from '@shared/theme.js'
 import type { NetworkView } from '@shared/network.js'
@@ -58,8 +59,7 @@ import type {
  */
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
   const res = (await ipcRenderer.invoke(channel, ...args)) as IpcResponse<T>
-  if (!res.ok) throw new Error(res.error)
-  return res.value
+  return unwrapBridge(res)
 }
 
 /** Returns an unsubscribe function so React effects can clean up properly. */
@@ -333,6 +333,10 @@ const api = {
   }
 }
 
-export type LlamaGuiApi = typeof api
+/** Checked against the shared contract. Electron's object is the one the page already calls. */
+const llamaPreloadApi = api satisfies LlamaGuiApi
 
-contextBridge.exposeInMainWorld('llama', api)
+export type { LlamaGuiApi }
+export { llamaPreloadApi }
+
+contextBridge.exposeInMainWorld('llama', llamaPreloadApi)
