@@ -18,8 +18,9 @@ import { createLlamaMock } from './llamaMock.js'
  *
  * Every method has a command name and every `on…` subscription has an event
  * name, both from `llamaApi.ts`. Rust registers `shell_info`, the Phase 2
- * settings commands, and the Phase 3 server, hardware, planner, and official
- * llama.cpp commands. Anything else is answered by the mock, without calling
+ * settings commands, the Phase 3 server, hardware, planner, and official
+ * llama.cpp commands, and the Phase 4 model-library, Hugging Face, and
+ * conversation commands. Anything else is answered by the mock, without calling
  * `invoke`, so a missing command never shows up as a console or stderr error.
  * `app.about` also calls `shell_info`.
  */
@@ -58,7 +59,23 @@ export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
   'models_fit',
   'models_plan',
   'models_plan_router',
-  'machine_profile'
+  'models_remove',
+  'machine_profile',
+  'downloads_search',
+  'downloads_files',
+  'downloads_fit',
+  'downloads_start',
+  'downloads_cancel',
+  'downloads_forget',
+  'downloads_clear_finished',
+  'downloads_list',
+  'chat_list',
+  'chat_get',
+  'chat_create',
+  'chat_save',
+  'chat_remove',
+  'chat_search',
+  'chat_export'
 ])
 
 export interface BridgeTransport {

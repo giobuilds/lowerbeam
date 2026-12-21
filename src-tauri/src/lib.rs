@@ -1,12 +1,16 @@
 mod atomic;
 mod bridge;
+mod chat_stream;
 mod commands;
+mod conversations;
 mod fit;
 mod gguf;
 mod gpu;
 mod health;
+mod hf;
 mod instance;
 mod llama_manage;
+mod library;
 mod llama_release;
 mod local;
 mod logs;
@@ -131,6 +135,24 @@ pub fn run() {
             commands::models_plan,
             commands::models_plan_router,
             commands::machine_profile,
+            commands::models_remove,
+            commands::downloads_search,
+            commands::downloads_files,
+            commands::downloads_fit,
+            commands::downloads_start,
+            commands::downloads_cancel,
+            commands::downloads_forget,
+            commands::downloads_clear_finished,
+            commands::downloads_list,
+            commands::chat_list,
+            commands::chat_get,
+            commands::chat_create,
+            commands::chat_save,
+            commands::chat_remove,
+            commands::chat_search,
+            commands::chat_export,
+            commands::chat_stream_start,
+            commands::chat_stream_abort,
         ])
         .setup(move |app| {
             instance::bind_app(app.handle().clone());

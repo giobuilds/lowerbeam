@@ -91,7 +91,27 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
     def do_POST(self):
         length = int(self.headers.get("content-length", "0"))
-        self.rfile.read(length)
+        raw = self.rfile.read(length)
+        try:
+            req = json.loads(raw.decode() or "{}")
+        except Exception:
+            req = {}
+        if req.get("stream"):
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("cache-control", "no-cache")
+            self.end_headers()
+            chunks = [
+                {"model": "fake", "choices": [{"delta": {"reasoning_content": "plan"}}]},
+                {"choices": [{"delta": {"content": "Hello from mock"}}]},
+                {"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": {"predicted_per_second": 30, "prompt_n": 4, "predicted_n": 3, "cache_n": 0}},
+            ]
+            for chunk in chunks:
+                self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return
         body = json.dumps({"choices":[{"message":{"content":"ok"}}],"usage":{"completion_tokens":8},"timings":{"predicted_per_second":30}}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")

@@ -345,20 +345,21 @@ const quiet = createTauriLlama({
     stray++
     if (command === 'app_about') return { ok: true, value: await createLlamaMock().app.about() }
     if (command === 'server_status') return { ok: true, value: await createLlamaMock().server.status() }
+    if (command === 'chat_list') return { ok: true, value: [] }
     assert.equal(command, SHELL_INFO_COMMAND)
     return { ok: true, value: SHELL }
   })
 })
 assert.equal((await quiet.server.status()).phase, 'stopped')
 assert.equal((await quiet.chat.list()).length, 0)
-assert.equal(stray, 1)
+assert.equal(stray, 2)
 const probed = await quiet.app.about()
 assert.equal(probed.version, SHELL.version)
 assert.equal(probed.electron, 'Tauri 2')
 assert.equal(probed.chrome, 'WebKitGTK')
 assert.equal(probed.name, 'Lowerbeam')
-assert.equal(stray, 3)
-ok('unimplemented commands stay on the mock, live Phase 3 commands invoke, and about() performs the live shell_info invoke')
+assert.equal(stray, 4)
+ok('unimplemented commands stay on the mock, live Phase 3 and Phase 4 commands invoke, and about() performs the live shell_info invoke')
 
 const missing = createTauriLlama({
   live: new Set(['server_status', SHELL_INFO_COMMAND]),

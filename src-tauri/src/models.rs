@@ -191,6 +191,9 @@ fn stripped_name(file_name: &str) -> String {
             break;
         }
     }
+    if let Some((stem, _)) = crate::gguf::split_shard_parts(&format!("{name}.gguf")) {
+        name = stem;
+    }
     name
 }
 
@@ -206,4 +209,70 @@ pub fn library_roots(settings_dirs: &[String]) -> Vec<PathBuf> {
     let mut dirs = default_model_dirs();
     dirs.extend(settings_dirs.iter().map(PathBuf::from));
     dirs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gguf::{write_fixture, FixtureKv};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_root(label: &str) -> PathBuf {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("lb-scan-{label}-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_model(path: &Path, name: &'static str) {
+        write_fixture(
+            path,
+            &[
+                ("general.architecture", FixtureKv::Str("llama")),
+                ("general.name", FixtureKv::Str(name)),
+                ("llama.block_count", FixtureKv::U32(2)),
+                ("llama.context_length", FixtureKv::U32(128)),
+                ("llama.embedding_length", FixtureKv::U32(32)),
+                ("llama.attention.head_count", FixtureKv::U32(4)),
+            ],
+            &[("token_embd.weight", 16)],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn scan_lists_first_shard_only_and_reads_header_summary() {
+        let root = temp_root("shards");
+        let nested = root.join("repo");
+        fs::create_dir_all(&nested).unwrap();
+        write_model(&nested.join("solo.gguf"), "Solo");
+        write_model(&root.join("pack-00001-of-00002.gguf"), "Pack");
+        write_model(&root.join("pack-00002-of-00002.gguf"), "Pack");
+        let found = scan_models(&[root.clone()]);
+        let names: Vec<_> = found.iter().map(|m| m.file_name.clone()).collect();
+        assert!(names.iter().any(|n| n == "solo.gguf"));
+        assert!(names.iter().any(|n| n == "pack-00001-of-00002.gguf"));
+        assert!(!names.iter().any(|n| n == "pack-00002-of-00002.gguf"));
+        let solo = found.iter().find(|m| m.file_name == "solo.gguf").unwrap();
+        assert_eq!(solo.name, "Solo");
+        assert_eq!(solo.architecture, "llama");
+        assert!(solo.file_size > 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_does_not_walk_past_the_depth_limit() {
+        let root = temp_root("depth");
+        let mut dir = root.clone();
+        for i in 0..6 {
+            dir = dir.join(format!("d{i}"));
+            fs::create_dir_all(&dir).unwrap();
+        }
+        write_model(&dir.join("deep.gguf"), "Deep");
+        write_model(&root.join("near.gguf"), "Near");
+        let found = scan_models(&[root.clone()]);
+        assert!(found.iter().any(|m| m.file_name == "near.gguf"));
+        assert!(!found.iter().any(|m| m.file_name == "deep.gguf"));
+        let _ = fs::remove_dir_all(&root);
+    }
 }
