@@ -51,6 +51,38 @@ pub struct CodingStartRequest {
     pub model: Option<String>,
     #[serde(default)]
     pub grant: Option<GrantTerms>,
+    /// A ranked map of the project, with the task and as a tool. Off unless asked.
+    #[serde(default)]
+    pub repo_map: bool,
+    #[serde(default)]
+    pub repo_map_tool: bool,
+    /// Checked snapshot compaction, and the shares of the window it uses.
+    #[serde(default)]
+    pub snapshot: bool,
+    #[serde(default)]
+    pub snapshot_trigger_share: Option<f64>,
+    #[serde(default)]
+    pub snapshot_keep_share: Option<f64>,
+}
+
+/// What this build cannot do yet, said out loud. The Coding view sends these
+/// switches; accepting one and running without it would look like it worked.
+pub const COMMANDS_NOT_READY: &str =
+    "Running commands is not available in this build yet. Use Edit, which changes a copy and shows the diff.";
+
+pub fn check_supported(req: &CodingStartRequest) -> Result<(), String> {
+    match req.mode.as_str() {
+        "inspect" | "edit" => {}
+        "run" => return Err(COMMANDS_NOT_READY.into()),
+        other => return Err(format!("Unknown mode: {other}.")),
+    }
+    if req.repo_map || req.repo_map_tool {
+        return Err("The repo map is not available in this build yet.".into());
+    }
+    if req.snapshot {
+        return Err("Snapshot compaction is not available in this build yet.".into());
+    }
+    Ok(())
 }
 
 fn inspect() -> String {
@@ -123,7 +155,8 @@ impl CodingSupervisor {
             if !name.ends_with(".jsonl") || name.ends_with(".words.jsonl") {
                 continue;
             }
-            if let Some(summary) = summarise(&read_journal(&entry.path())) {
+            // Nothing is running at startup, so a journal with no end was cut off.
+            if let Some(summary) = summarise(&read_journal(&entry.path()), true) {
                 self.issue(&summary.id);
                 self.runs.lock().unwrap_or_else(|e| e.into_inner()).insert(summary.id.clone(), summary);
             }
@@ -169,15 +202,7 @@ impl CodingSupervisor {
                 return Err(format!("Not a folder: {extra}"));
             }
         }
-        if req.mode == "run" {
-            let probe = probe_sandbox();
-            if probe.get("ok") != Some(&Value::Bool(true)) {
-                return Err(format!(
-                    "Commands cannot be run on this machine: {}",
-                    probe.get("reason").and_then(Value::as_str).unwrap_or("sandbox unavailable")
-                ));
-            }
-        }
+        check_supported(&req)?;
         let id = uuid_v4();
         let mut grant_root = req.project_root.clone();
         if req.mode == "edit" || req.mode == "run" {
@@ -266,6 +291,9 @@ impl CodingSupervisor {
         let mut answer = String::new();
         let mut outcome = "answered";
         let mut rounds = 0u32;
+        let run_started = now_ms();
+        let mut prompt_tokens = 0u64;
+        let mut predicted_tokens = 0u64;
         for round in 1..=MAX_ROUNDS {
             if abort.load(Ordering::SeqCst) {
                 outcome = "cancelled";
@@ -285,16 +313,12 @@ impl CodingSupervisor {
             let choice = response.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
             let content = choice.get("content").and_then(Value::as_str).unwrap_or("").to_string();
             let tool_calls = choice.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default();
-            emit(json!({
-                "type":"model.response",
-                "round": round,
-                "contentChars": content.len(),
-                "reasoningChars": 0,
-                "toolCalls": tool_calls.len(),
-                "usage": null,
-                "finishReason": response.pointer("/choices/0/finish_reason"),
-                "ms": now_ms().saturating_sub(started)
-            }));
+            let usage = usage_of(&response);
+            if let Some((prompt, predicted)) = usage {
+                prompt_tokens += prompt;
+                predicted_tokens += predicted;
+            }
+            emit(model_response_event(round, &content, tool_calls.len(), usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
             if tool_calls.is_empty() {
                 answer = content;
                 break;
@@ -312,16 +336,23 @@ impl CodingSupervisor {
                 let result = run_agent_tool(&grant, &name, &args, &mode);
                 if result.denied {
                     denials += 1;
-                    emit(json!({"type":"grant.denied","callId": call_id, "path": args.get("path").cloned().unwrap_or(json!("")), "reason": result.content}));
                 }
-                emit(json!({"type":"tool.result","callId": call_id, "ok": result.ok, "chars": result.content.len()}));
+                emit(tool_result_event(&call_id, &result));
                 messages.push(json!({"role":"tool","tool_call_id": call_id, "content": result.content}));
             }
             if round == MAX_ROUNDS {
-                outcome = "max_rounds";
+                outcome = "rounds";
             }
         }
-        emit(json!({"type":"run.finished","outcome": outcome, "answer": answer, "rounds": rounds, "denials": denials}));
+        emit(json!({
+            "type": "run.finished",
+            "outcome": outcome,
+            "answer": answer,
+            "rounds": rounds,
+            "ms": now_ms().saturating_sub(run_started),
+            "tokens": { "promptTokens": prompt_tokens, "predictedTokens": predicted_tokens },
+            "denials": denials
+        }));
         self.finish(&id, outcome, &answer, rounds, denials);
         self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     }
@@ -422,8 +453,13 @@ impl CodingSupervisor {
         Ok(())
     }
 
+    /// Reports the machine, but `ok` stays false until `run_command` and its
+    /// sandbox are ported, so the Coding view offers no "Edit and run".
     pub fn sandbox(&self) -> Value {
-        probe_sandbox()
+        let mut probe = probe_sandbox();
+        probe["ok"] = json!(false);
+        probe["reason"] = json!(COMMANDS_NOT_READY);
+        probe
     }
 
     pub fn capability(&self, _model: Option<&str>) -> Value {
@@ -503,6 +539,48 @@ struct ToolOut {
     ok: bool,
     denied: bool,
     content: String,
+}
+
+/// The journal never holds a result in full, only its first line.
+fn tool_result_event(call_id: &str, result: &ToolOut) -> Value {
+    let summary: String = result.content.lines().next().unwrap_or("").chars().take(120).collect();
+    json!({
+        "type": "tool.result",
+        "callId": call_id,
+        "ok": result.ok,
+        "denied": result.denied,
+        "summary": summary,
+        "chars": result.content.chars().count()
+    })
+}
+
+/// Prose beside tool calls is the only thing the model says in its own words.
+const SAY_CHARS: usize = 400;
+
+fn model_response_event(round: u32, content: &str, tool_calls: usize, usage: Option<(u64, u64)>, finish_reason: Option<&Value>, ms: u64) -> Value {
+    let mut event = json!({
+        "type": "model.response",
+        "round": round,
+        "contentChars": content.chars().count(),
+        "reasoningChars": 0,
+        "toolCalls": tool_calls,
+        "usage": usage.map(|(prompt, predicted)| json!({ "promptTokens": prompt, "predictedTokens": predicted })),
+        "finishReason": finish_reason.cloned().unwrap_or(Value::Null),
+        "ms": ms
+    });
+    let said = content.trim();
+    if tool_calls > 0 && !said.is_empty() {
+        event["say"] = json!(said.chars().take(SAY_CHARS).collect::<String>());
+    }
+    event
+}
+
+fn usage_of(response: &Value) -> Option<(u64, u64)> {
+    let usage = response.get("usage")?;
+    Some((
+        usage.get("prompt_tokens").and_then(Value::as_u64)?,
+        usage.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0),
+    ))
 }
 
 fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str) -> ToolOut {
@@ -843,7 +921,9 @@ fn read_journal(path: &Path) -> Vec<Value> {
     text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
 }
 
-fn summarise(events: &[Value]) -> Option<CodingRunSummary> {
+/// `cut_off` says no run is live, so a journal with no `run.finished` ended
+/// when the app did, and is an error instead of "running" forever.
+fn summarise(events: &[Value], cut_off: bool) -> Option<CodingRunSummary> {
     let started = events.iter().find(|event| event.get("type").and_then(Value::as_str) == Some("run.started"))?;
     let finished = events.iter().rev().find(|event| event.get("type").and_then(Value::as_str) == Some("run.finished"));
     Some(CodingRunSummary {
@@ -854,24 +934,126 @@ fn summarise(events: &[Value]) -> Option<CodingRunSummary> {
         applied_at: None,
         model: started.get("model").and_then(Value::as_str).unwrap_or("").into(),
         started_at: started.get("ts").and_then(Value::as_u64).unwrap_or(0),
-        finished_at: finished.and_then(|event| event.get("ts").and_then(Value::as_u64)),
-        outcome: finished
-            .and_then(|event| event.get("outcome").and_then(Value::as_str))
-            .unwrap_or("running")
-            .into(),
-        answer: finished
-            .and_then(|event| event.get("answer").and_then(Value::as_str))
-            .unwrap_or("")
-            .into(),
+        finished_at: match finished {
+            Some(event) => event.get("ts").and_then(Value::as_u64),
+            None if cut_off => events.iter().rev().find_map(|event| event.get("ts").and_then(Value::as_u64)),
+            None => None,
+        },
+        outcome: match finished {
+            Some(event) => event.get("outcome").and_then(Value::as_str).unwrap_or("running").into(),
+            None if cut_off => "error".into(),
+            None => "running".into(),
+        },
+        answer: match finished {
+            Some(event) => event.get("answer").and_then(Value::as_str).unwrap_or("").into(),
+            None if cut_off => CUT_OFF_MESSAGE.into(),
+            None => String::new(),
+        },
         rounds: finished.and_then(|event| event.get("rounds").and_then(Value::as_u64)).unwrap_or(0) as u32,
         denials: finished.and_then(|event| event.get("denials").and_then(Value::as_u64)).unwrap_or(0) as u32,
-        grant: GrantTerms::default(),
+        grant: started
+            .get("grant")
+            .and_then(|terms| serde_json::from_value(terms.clone()).ok())
+            .unwrap_or_default(),
     })
 }
+
+const CUT_OFF_MESSAGE: &str = "Lowerbeam was closed while this run was in progress.";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn request(mode: &str) -> CodingStartRequest {
+        serde_json::from_value(json!({ "projectRoot": "/p", "task": "t", "mode": mode })).unwrap()
+    }
+
+    /// The Coding view reads every one of these fields; a missing one throws.
+    #[test]
+    fn tool_results_carry_what_the_run_view_reads() {
+        let ok = tool_result_event("c1", &ToolOut { ok: true, denied: false, content: "Read a.txt\nsecond line".into() });
+        assert_eq!(ok["summary"], "Read a.txt");
+        assert_eq!(ok["denied"], false);
+        assert_eq!(ok["chars"], 22);
+        let refused = tool_result_event("c2", &ToolOut { ok: false, denied: true, content: "x".repeat(300) });
+        assert_eq!(refused["denied"], true);
+        assert_eq!(refused["summary"].as_str().unwrap().chars().count(), 120);
+        let empty = tool_result_event("c3", &ToolOut { ok: true, denied: false, content: String::new() });
+        assert_eq!(empty["summary"], "");
+    }
+
+    #[test]
+    fn model_responses_report_usage_and_what_was_said() {
+        let response = json!({ "usage": { "prompt_tokens": 120, "completion_tokens": 30 } });
+        assert_eq!(usage_of(&response), Some((120, 30)));
+        assert_eq!(usage_of(&json!({})), None);
+        let with_tools = model_response_event(2, "  Looking at the config.  ", 1, Some((120, 30)), None, 900);
+        assert_eq!(with_tools["say"], "Looking at the config.");
+        assert_eq!(with_tools["usage"]["promptTokens"], 120);
+        assert_eq!(with_tools["usage"]["predictedTokens"], 30);
+        let answered = model_response_event(3, "Done.", 0, None, None, 10);
+        assert!(answered.get("say").is_none());
+        assert!(answered["usage"].is_null());
+    }
+
+    #[test]
+    fn this_build_refuses_what_it_cannot_do_instead_of_ignoring_it() {
+        assert!(check_supported(&request("inspect")).is_ok());
+        assert!(check_supported(&request("edit")).is_ok());
+        assert_eq!(check_supported(&request("run")).unwrap_err(), COMMANDS_NOT_READY);
+        assert!(check_supported(&request("nonsense")).is_err());
+        let mut map = request("inspect");
+        map.repo_map = true;
+        assert!(check_supported(&map).unwrap_err().contains("repo map"));
+        let mut tool = request("inspect");
+        tool.repo_map_tool = true;
+        assert!(check_supported(&tool).is_err());
+        let mut snapshot = request("edit");
+        snapshot.snapshot = true;
+        assert!(check_supported(&snapshot).unwrap_err().contains("Snapshot"));
+    }
+
+    #[test]
+    fn the_start_request_keeps_the_harness_switches_the_view_sends() {
+        let req: CodingStartRequest = serde_json::from_value(json!({
+            "projectRoot": "/p", "task": "t", "repoMap": true, "repoMapTool": true,
+            "snapshot": true, "snapshotTriggerShare": 0.5, "snapshotKeepShare": 0.3
+        }))
+        .unwrap();
+        assert!(req.repo_map && req.repo_map_tool && req.snapshot);
+        assert_eq!(req.snapshot_trigger_share, Some(0.5));
+        assert_eq!(req.snapshot_keep_share, Some(0.3));
+    }
+
+    fn started_only() -> Vec<Value> {
+        vec![
+            json!({"type":"run.started","run":"r1","task":"t","model":"m","grantRoot":"/p","mode":"edit","ts":1000,
+                   "grant":{"alsoRead":["/docs"],"network":false,"install":false}}),
+            json!({"type":"model.request","round":1,"ts":2000}),
+        ]
+    }
+
+    #[test]
+    fn a_run_cut_off_by_closing_the_app_is_an_error_not_running_forever() {
+        let cut = summarise(&started_only(), true).unwrap();
+        assert_eq!(cut.outcome, "error");
+        assert_eq!(cut.answer, CUT_OFF_MESSAGE);
+        assert_eq!(cut.finished_at, Some(2000));
+        let live = summarise(&started_only(), false).unwrap();
+        assert_eq!(live.outcome, "running");
+        assert_eq!(live.finished_at, None);
+    }
+
+    #[test]
+    fn a_finished_run_keeps_its_outcome_and_its_grant() {
+        let mut events = started_only();
+        events.push(json!({"type":"run.finished","outcome":"rounds","answer":"","rounds":12,"denials":2,"ts":3000}));
+        let run = summarise(&events, true).unwrap();
+        assert_eq!(run.outcome, "rounds");
+        assert_eq!(run.rounds, 12);
+        assert_eq!(run.denials, 2);
+        assert_eq!(run.grant.also_read, vec!["/docs".to_string()]);
+    }
 
     #[test]
     fn agent_read_uses_the_grant() {
