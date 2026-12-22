@@ -24,6 +24,14 @@ pub enum Mode {
 }
 
 impl Mode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Mode::Inspect => "inspect",
+            Mode::Edit => "edit",
+            Mode::Run => "run",
+        }
+    }
+
     fn parse(value: &str) -> Option<Self> {
         match value {
             "inspect" => Some(Mode::Inspect),
@@ -239,6 +247,78 @@ fn parse_serve(rest: &[String]) -> Cli {
     Cli::Serve(ServeCommand { model })
 }
 
+/// One line for the terminal. The answer itself is printed once, at the end.
+pub fn format_event(event: &Value) -> Option<String> {
+    let kind = event.get("type").and_then(Value::as_str)?;
+    let field = |name: &str| event.get(name).and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "run.started" => Some(format!(
+            "started {} on {}",
+            event.get("mode").and_then(Value::as_str).unwrap_or("inspect"),
+            field("model")
+        )),
+        "project.facts" => {
+            let files: Vec<&str> = event
+                .get("files")
+                .and_then(Value::as_array)
+                .map(|files| files.iter().filter_map(|f| f.get("path").and_then(Value::as_str)).collect())
+                .unwrap_or_default();
+            (!files.is_empty()).then(|| format!("notes {}", files.join(", ")))
+        }
+        "model.request" => Some(format!("round {}", event.get("round").and_then(Value::as_u64).unwrap_or(0))),
+        "model.response" => {
+            let say = field("say");
+            (!say.is_empty()).then(|| format!("say {}", one_line(say)))
+        }
+        "tool.call" => Some(format!("tool {}", field("name"))),
+        "tool.result" => {
+            let verdict = if event.get("denied").and_then(Value::as_bool).unwrap_or(false) {
+                "denied"
+            } else if event.get("ok").and_then(Value::as_bool).unwrap_or(false) {
+                "ok"
+            } else {
+                "failed"
+            };
+            Some(format!("{verdict} {}", one_line(field("summary"))))
+        }
+        "command.finished" => {
+            let code = event.get("exitCode").and_then(Value::as_i64).map(|c| c.to_string());
+            Some(format!("command {} {}", code.as_deref().unwrap_or("no exit"), one_line(field("command"))))
+        }
+        "checkpoint" => Some(format!("checkpoint {}", field("reason"))),
+        "reminder" => Some(format!("reminder before round {}", event.get("round").and_then(Value::as_u64).unwrap_or(0))),
+        "repeat_guard" => Some(if field("action") == "stop" {
+            format!("stopped: {}", field("rule"))
+        } else {
+            format!("repeat {}", field("rule"))
+        }),
+        "snapshot" => Some(if event.get("accepted").and_then(Value::as_bool).unwrap_or(false) {
+            "snapshot kept".to_string()
+        } else {
+            format!("snapshot refused: {}", field("reason"))
+        }),
+        _ => None,
+    }
+}
+
+/// 0 only when the run answered.
+pub fn exit_code_for(outcome: &str) -> i32 {
+    if outcome == "answered" {
+        0
+    } else {
+        1
+    }
+}
+
+fn one_line(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > 160 {
+        format!("{}...", line.chars().take(157).collect::<String>())
+    } else {
+        line
+    }
+}
+
 /// The saved launch to start when nothing is already running: the latest one,
 /// unless a name is given. A name matches the model's file name, its full
 /// path, or the end of its path.
@@ -393,6 +473,40 @@ mod tests {
         assert!(!open.to_lowercase().contains("only this machine"));
         assert!(serve_status_lines(&api(false, "")).join("\n").contains("Only this machine can reach it"));
         assert!(serve_status_lines(&api(false, "k")).join("\n").contains("Requests need the API key"));
+    }
+
+    #[test]
+    fn a_tool_call_is_one_line_and_only_an_answer_exits_zero() {
+        assert_eq!(
+            format_event(&json!({"type": "tool.call", "name": "read_file", "args": {"path": "a.ts"}})),
+            Some("tool read_file".into())
+        );
+        assert_eq!(
+            format_event(&json!({"type": "tool.result", "ok": false, "denied": true, "summary": "outside\nthe grant"})),
+            Some("denied outside the grant".into())
+        );
+        assert_eq!(format_event(&json!({"type": "tool.result", "ok": true, "denied": false, "summary": "3 files"})), Some("ok 3 files".into()));
+        assert_eq!(format_event(&json!({"type": "tool.result", "ok": false, "denied": false, "summary": "no such file"})), Some("failed no such file".into()));
+        assert_eq!(
+            format_event(&json!({"type": "run.started", "mode": "edit", "model": "Ornith.gguf"})),
+            Some("started edit on Ornith.gguf".into())
+        );
+        assert_eq!(format_event(&json!({"type": "model.request", "round": 2})), Some("round 2".into()));
+        assert_eq!(format_event(&json!({"type": "model.response", "say": ""})), None);
+        assert_eq!(format_event(&json!({"type": "model.response", "say": "looking\n  now"})), Some("say looking now".into()));
+        assert_eq!(format_event(&json!({"type": "repeat_guard", "action": "stop", "rule": "same call"})), Some("stopped: same call".into()));
+        assert_eq!(
+            format_event(&json!({"type": "run.finished", "outcome": "answered", "answer": "done"})),
+            None
+        );
+        assert_eq!(format_event(&json!({"no": "type"})), None);
+        let long = "x".repeat(400);
+        assert_eq!(format_event(&json!({"type": "tool.result", "ok": true, "summary": long})).unwrap().chars().count(), 3 + 160);
+        assert_eq!(exit_code_for("answered"), 0);
+        assert_eq!(exit_code_for("error"), 1);
+        assert_eq!(exit_code_for("rounds"), 1);
+        assert_eq!(exit_code_for("cancelled"), 1);
+        assert_eq!(exit_code_for("running"), 1);
     }
 
     #[test]
