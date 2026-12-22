@@ -24,6 +24,7 @@ mod network;
 mod paths;
 mod probe;
 mod profiles;
+mod recorder;
 mod quit;
 mod runtime;
 mod settings;
@@ -56,7 +57,7 @@ use tauri::{Manager, RunEvent};
 
 pub struct AppState {
     pub settings: SettingsStore,
-    pub profiles: ProfileStore,
+    pub profiles: std::sync::Arc<ProfileStore>,
     pub network: NetworkGate,
     pub quit: QuitHooks,
     /// Set once llama-server is listening. The Server menu opens this URL.
@@ -94,7 +95,7 @@ pub fn run() {
 
     let state = AppState {
         settings,
-        profiles,
+        profiles: std::sync::Arc::new(profiles),
         network,
         quit: QuitHooks::new(),
         server_url: Mutex::new(None),
@@ -252,6 +253,7 @@ pub fn run() {
                 &app.state::<AppState>().settings,
                 app.handle().clone(),
                 &app.state::<AppState>().network,
+                app.state::<AppState>().profiles.clone(),
             ));
             let _ = app.state::<AppState>().runtime.set(runtime.clone());
 
