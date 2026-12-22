@@ -57,6 +57,7 @@ impl Runtime {
         settings: &SettingsStore,
         app: AppHandle,
         network: &NetworkGate,
+        profiles: Arc<crate::profiles::ProfileStore>,
     ) -> Self {
         let current = settings.current();
         let env_path = std::env::var("LLAMA_SERVER_PATH").ok();
@@ -69,10 +70,13 @@ impl Runtime {
             .unwrap_or_else(missing_binary);
         let app_status = app.clone();
         let app_log = app.clone();
+        // A launch is worth keeping once it reaches ready, not before.
+        let recorder = crate::recorder::Recorder::new(profiles);
         let supervisor = Supervisor::new(
             chosen,
             data_dir.join("server.json"),
             Arc::new(move |status| {
+                recorder.observe(&status);
                 let _ = app_status.emit("server:status", &status);
             }),
             Arc::new(move || {

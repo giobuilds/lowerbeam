@@ -26,6 +26,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A launch is saved as a profile again once the server is ready, with the context size llama.cpp chose and how long it took to load. The Tauri build had stopped recording them, so the Models list had no "last used" and a server started from the command line had nothing to resume from.
 - Chat replies set to a JSON schema or a grammar are constrained again, and a reasoning model no longer answers inside its thinking. The Tauri build was dropping both from the request, and also the "no thinking" switch that chat summaries use. An error the server sends in chunks now shows its own message instead of a bare status line.
 - Coding mode no longer crashes when a run shows a tool result. The run record carries each result's summary, whether it was refused, the model's token use and how long the run took.
 - A Coding run that was cut off when Lowerbeam closed now shows as an error with that reason, instead of "running" for ever.
