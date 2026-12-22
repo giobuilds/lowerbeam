@@ -26,6 +26,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Coding mode no longer crashes when a run shows a tool result. The run record carries each result's summary, whether it was refused, the model's token use and how long the run took.
+- A Coding run that was cut off when Lowerbeam closed now shows as an error with that reason, instead of "running" for ever.
+- Coding mode says plainly that Edit and run, the repo map and snapshot compaction are not in this build yet. Before, those switches looked on and did nothing, and Edit and run quietly became Edit.
 - Choosing Light in Settings now changes the colours at once, and Dark and Follow the system do too. Buttons and menus no longer turn white with unreadable text.
 - The window no longer freezes while a local model is selected or loaded. Slow work such as measuring a model's fit, the health check and file pickers runs off the thread that draws the window.
 

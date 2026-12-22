@@ -268,8 +268,14 @@ function TermsRow({ disabled }: { disabled: boolean }): React.JSX.Element {
   )
 }
 
+/** Flip when the repo map and snapshot compaction run in the Rust backend. */
+const HARNESS_IN_THIS_BUILD = false
+
 /** Repo map and snapshot compaction. Both off unless this run is asked to use them. */
-function HarnessRow({ disabled }: { disabled: boolean }): React.JSX.Element {
+function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Element {
+  // The backend refuses both until they are ported, so the switches say so
+  // instead of looking like they work.
+  const disabled = busy || !HARNESS_IN_THIS_BUILD
   const repoMap = useCodingStore((s) => s.repoMap)
   const snapshot = useCodingStore((s) => s.snapshot)
   const trigger = useCodingStore((s) => s.snapshotTriggerShare)
@@ -283,7 +289,7 @@ function HarnessRow({ disabled }: { disabled: boolean }): React.JSX.Element {
     setShare(which, next)
   }
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-muted">
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-muted" title={HARNESS_IN_THIS_BUILD ? undefined : 'Not in this build yet.'}>
       <label className="flex items-center gap-1" title="A ranked map of the project with the task, and a repo_map tool.">
         <input type="checkbox" disabled={disabled} checked={repoMap} onChange={(e) => setRepoMap(e.target.checked)} className="accent-emerald-300" />
         Repo map
@@ -292,6 +298,7 @@ function HarnessRow({ disabled }: { disabled: boolean }): React.JSX.Element {
         <input type="checkbox" disabled={disabled} checked={snapshot} onChange={(e) => setSnapshot(e.target.checked)} className="accent-emerald-300" />
         Snapshot
       </label>
+      {!HARNESS_IN_THIS_BUILD && <span>Not in this build yet.</span>}
       {snapshot && (
         <>
           <label className="flex items-center gap-1" title="Compact once the next request would use this much of the window.">
