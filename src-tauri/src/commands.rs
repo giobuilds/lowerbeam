@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State, Theme, WebviewWindow};
+use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
 
 use crate::AppState;
 
@@ -61,15 +61,14 @@ pub fn network_get(state: State<AppState>) -> Value {
 }
 
 #[tauri::command(async)]
-pub fn network_set_offline(app: AppHandle, state: State<AppState>, offline: Value) -> Value {
+pub fn network_set_offline(state: State<AppState>, offline: Value) -> Value {
     // Only an explicit true turns requests off. Anything else leaves them on.
     let offline = offline == Value::Bool(true);
     if let Err(error) = state.settings.patch(&json!({ "offline": offline })) {
         return err(error);
     }
-    if state.network.set_offline(offline) {
-        let _ = app.emit("network:changed", state.network.view());
-    }
+    // The gate tells the window itself when the switch moves.
+    state.network.set_offline(offline);
     if let Some(runtime) = state.runtime.get() {
         runtime.sync_offline(offline);
     }

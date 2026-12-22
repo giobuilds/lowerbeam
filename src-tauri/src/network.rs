@@ -5,7 +5,7 @@
 //! call `hold` while a request of their own is in flight.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
@@ -48,8 +48,13 @@ struct GateState {
     stops: Vec<Box<dyn Fn() + Send>>,
 }
 
+pub type ChangeHook = Arc<dyn Fn(NetworkView) + Send + Sync>;
+
 pub struct NetworkGate {
     state: Mutex<GateState>,
+    /// Told whenever what the badge shows changes: the switch moves, or a
+    /// reason for reaching the internet starts or stops.
+    on_change: Mutex<Option<ChangeHook>>,
 }
 
 impl NetworkGate {
@@ -61,6 +66,19 @@ impl NetworkGate {
                 order: Vec::new(),
                 stops: Vec::new(),
             }),
+            on_change: Mutex::new(None),
+        }
+    }
+
+    pub fn set_listener(&self, hook: ChangeHook) {
+        *self.on_change.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
+    }
+
+    /// Never called with the state locked, since `view` takes that lock.
+    fn notify(&self) {
+        let hook = self.on_change.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(hook) = hook {
+            hook(self.view());
         }
     }
 
@@ -93,6 +111,7 @@ impl NetworkGate {
         for stop in stops {
             stop();
         }
+        self.notify();
         true
     }
 
@@ -120,22 +139,36 @@ impl NetworkGate {
     }
 
     fn add(&self, reason: NetReason) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let count = state.counts.entry(reason).or_insert(0);
-        *count += 1;
-        if *count == 1 {
-            state.order.push(reason);
+        let first = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let count = state.counts.entry(reason).or_insert(0);
+            *count += 1;
+            let first = *count == 1;
+            if first {
+                state.order.push(reason);
+            }
+            first
+        };
+        if first {
+            self.notify();
         }
     }
 
     fn remove(&self, reason: NetReason) {
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let count = state.counts.get(&reason).copied().unwrap_or(0);
-        if count <= 1 {
-            state.counts.remove(&reason);
-            state.order.retain(|item| *item != reason);
-        } else {
-            state.counts.insert(reason, count - 1);
+        let last = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let count = state.counts.get(&reason).copied().unwrap_or(0);
+            if count <= 1 {
+                state.counts.remove(&reason);
+                state.order.retain(|item| *item != reason);
+                true
+            } else {
+                state.counts.insert(reason, count - 1);
+                false
+            }
+        };
+        if last {
+            self.notify();
         }
     }
 }
@@ -178,6 +211,54 @@ mod tests {
         assert!(!gate.set_offline(true));
         assert!(gate.hold(NetReason::Search).is_err());
         assert!(gate.view().offline);
+    }
+
+    fn recorded(gate: &NetworkGate) -> Arc<Mutex<Vec<NetworkView>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        gate.set_listener(Arc::new(move |view| sink.lock().unwrap().push(view)));
+        seen
+    }
+
+    /// The badge only learned of a request when something else made it
+    /// look, so "Fetching a page" never showed while a page was fetched.
+    #[test]
+    fn the_badge_is_told_when_a_request_starts_and_when_it_ends() {
+        let gate = NetworkGate::new(false);
+        let seen = recorded(&gate);
+        let first = gate.hold(NetReason::Page).unwrap();
+        let second = gate.hold(NetReason::Page).unwrap();
+        let other = gate.hold(NetReason::Search).unwrap();
+        drop(first);
+        drop(other);
+        drop(second);
+        let actives: Vec<Vec<String>> = seen.lock().unwrap().iter().map(|view| view.active.clone()).collect();
+        assert_eq!(
+            actives,
+            vec![
+                vec!["Fetching a page".to_string()],
+                vec!["Fetching a page".to_string(), "Web search".to_string()],
+                vec!["Fetching a page".to_string()],
+                vec![],
+            ],
+            "a second request for the same reason changes nothing the badge shows"
+        );
+    }
+
+    #[test]
+    fn the_badge_is_told_when_the_switch_moves_and_not_when_it_does_not() {
+        let gate = NetworkGate::new(false);
+        let seen = recorded(&gate);
+        gate.set_offline(true);
+        gate.set_offline(true);
+        gate.set_offline(false);
+        let flags: Vec<bool> = seen.lock().unwrap().iter().map(|view| view.offline).collect();
+        assert_eq!(flags, vec![true, false]);
+        // A hold that is refused shows nothing.
+        gate.set_offline(true);
+        let before = seen.lock().unwrap().len();
+        assert!(gate.hold(NetReason::Models).is_err());
+        assert_eq!(seen.lock().unwrap().len(), before);
     }
 
     #[test]

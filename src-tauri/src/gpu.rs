@@ -7,12 +7,78 @@ use crate::types::GpuSensor;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 const DRM: &str = "/sys/class/drm";
 
-static PENDING: Mutex<bool> = Mutex::new(false);
+/// One read at a time. The panel polls every couple of seconds, and
+/// nvidia-smi is a process: a second call while the first is still running
+/// would stack. A caller that arrives mid-read waits for it and shares its
+/// result instead of starting another.
+struct Flight<T> {
+    current: Mutex<Option<Arc<Slot<T>>>>,
+}
+
+struct Slot<T> {
+    value: Mutex<Option<T>>,
+    done: Condvar,
+}
+
+/// Wakes the waiters and clears the flight even if the read panics.
+struct Landing<'a, T> {
+    flight: &'a Flight<T>,
+    slot: Arc<Slot<T>>,
+}
+
+impl<T> Drop for Landing<'_, T> {
+    fn drop(&mut self) {
+        *self.flight.current.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // Waiters wake to a missing value if the read failed to produce one.
+        let _guard = self.slot.value.lock().unwrap_or_else(|e| e.into_inner());
+        self.slot.done.notify_all();
+    }
+}
+
+impl<T: Clone + Default> Flight<T> {
+    const fn new() -> Self {
+        Self { current: Mutex::new(None) }
+    }
+
+    fn run(&self, read: impl FnOnce() -> T) -> T {
+        let joined = {
+            let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
+            match current.as_ref() {
+                Some(slot) => Some(slot.clone()),
+                None => {
+                    *current = Some(Arc::new(Slot { value: Mutex::new(None), done: Condvar::new() }));
+                    None
+                }
+            }
+        };
+        if let Some(slot) = joined {
+            let mut value = slot.value.lock().unwrap_or_else(|e| e.into_inner());
+            // `current` is cleared by the reader's landing, so a read that
+            // finished before this lock is seen as a stored value or a cleared flight.
+            while value.is_none() && Self::still_flying(self, &slot) {
+                value = slot.done.wait(value).unwrap_or_else(|e| e.into_inner());
+            }
+            return value.clone().unwrap_or_default();
+        }
+        let slot = self.current.lock().unwrap_or_else(|e| e.into_inner()).clone().expect("flight was just started");
+        let landing = Landing { flight: self, slot: slot.clone() };
+        let result = read();
+        *slot.value.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
+        drop(landing);
+        result
+    }
+
+    fn still_flying(&self, slot: &Arc<Slot<T>>) -> bool {
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|now| Arc::ptr_eq(now, slot))
+    }
+}
+
+static SENSOR_FLIGHT: Flight<Vec<GpuSensor>> = Flight::new();
 
 pub trait SensorIo {
     fn read(&self, path: &str) -> Option<String>;
@@ -89,16 +155,7 @@ fn wait_timeout(mut cmd: Command, timeout: Duration) -> std::io::Result<std::pro
 }
 
 pub fn read_host_gpu_sensors() -> Vec<GpuSensor> {
-    {
-        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-        if *pending {
-            // A second caller while nvidia-smi is running waits rather than stacking.
-        }
-        *pending = true;
-    }
-    let sensors = read_gpu_sensors(&HostSensorIo);
-    *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = false;
-    sensors
+    SENSOR_FLIGHT.run(|| read_gpu_sensors(&HostSensorIo))
 }
 
 pub fn read_gpu_sensors(io: &dyn SensorIo) -> Vec<GpuSensor> {
@@ -463,6 +520,55 @@ fn _path(p: &Path) -> &Path {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    /// The old guard set a flag and ignored it, so overlapping polls each
+    /// ran their own nvidia-smi.
+    #[test]
+    fn a_read_that_overlaps_another_shares_its_result() {
+        static FLIGHT: Flight<Vec<u32>> = Flight::new();
+        static READS: AtomicUsize = AtomicUsize::new(0);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let leader = std::thread::spawn(move || {
+            FLIGHT.run(|| {
+                READS.fetch_add(1, Ordering::SeqCst);
+                started_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                vec![7]
+            })
+        });
+        started_rx.recv().unwrap();
+        let waiters: Vec<_> = (0..3)
+            .map(|_| {
+                std::thread::spawn(|| {
+                    FLIGHT.run(|| {
+                        READS.fetch_add(1, Ordering::SeqCst);
+                        vec![99]
+                    })
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_millis(150));
+        release_tx.send(()).unwrap();
+        assert_eq!(leader.join().unwrap(), vec![7]);
+        for waiter in waiters {
+            assert_eq!(waiter.join().unwrap(), vec![7]);
+        }
+        assert_eq!(READS.load(Ordering::SeqCst), 1);
+        // Once it has landed, the next read is a fresh one.
+        assert_eq!(FLIGHT.run(|| vec![8]), vec![8]);
+    }
+
+    #[test]
+    fn a_read_that_panics_does_not_leave_the_next_one_waiting() {
+        static FLIGHT: Flight<Vec<u32>> = Flight::new();
+        let crashed = std::thread::spawn(|| FLIGHT.run(|| panic!("sensor blew up"))).join();
+        assert!(crashed.is_err());
+        assert_eq!(FLIGHT.run(|| vec![1]), vec![1]);
+    }
+
     use super::*;
     use std::collections::HashMap;
 

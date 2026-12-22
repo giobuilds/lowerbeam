@@ -392,11 +392,13 @@ pub struct DownloadManager {
     cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
     dest_dir: Mutex<PathBuf>,
     client: Mutex<HfClient>,
-    settings_path: PathBuf,
+    /// The app's own settings store. Writing the file through a second store
+    /// would leave this one's cache stale, and its next save would undo it.
+    settings: Option<Arc<SettingsStore>>,
 }
 
 impl DownloadManager {
-    pub fn new(dest_dir: PathBuf, client: HfClient, history: Vec<DownloadJob>, settings_path: PathBuf) -> Self {
+    pub fn new(dest_dir: PathBuf, client: HfClient, history: Vec<DownloadJob>, settings: Option<Arc<SettingsStore>>) -> Self {
         Self {
             jobs: Mutex::new(HashMap::new()),
             queued: Mutex::new(Vec::new()),
@@ -404,7 +406,16 @@ impl DownloadManager {
             cancels: Mutex::new(HashMap::new()),
             dest_dir: Mutex::new(dest_dir),
             client: Mutex::new(client),
-            settings_path,
+            settings,
+        }
+    }
+
+    /// Save the history as it stands. Called with the list locked, so two
+    /// downloads finishing together are written in the order they were
+    /// recorded, each from the list that holds both.
+    fn persist(&self, history: &[DownloadJob]) {
+        if let Some(settings) = &self.settings {
+            let _ = settings.patch(&json!({ "downloadHistory": history }));
         }
     }
 
@@ -441,17 +452,15 @@ impl DownloadManager {
     }
 
     pub fn forget(&self, id: &str) {
-        let history = {
-            let mut finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
-            finished.retain(|job| job.id != id);
-            finished.clone()
-        };
-        persist_history_list(&self.settings_path, &history);
+        let mut finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
+        finished.retain(|job| job.id != id);
+        self.persist(&finished);
     }
 
     pub fn clear_finished(&self) {
-        self.finished.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        persist_history_list(&self.settings_path, &[]);
+        let mut finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
+        finished.clear();
+        self.persist(&finished);
     }
 
     pub fn cancel(&self, id: &str) {
@@ -605,8 +614,8 @@ impl DownloadManager {
             let mut finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
             finished.insert(0, job.clone());
             finished.truncate(20);
+            self.persist(&finished);
         }
-        persist_history_file(&self.settings_path, &job);
         emit_job(app.as_ref(), &job);
         self.start_next(app, &job.repo);
     }
@@ -721,26 +730,6 @@ pub fn history_from_settings(settings: &SettingsStore) -> Vec<DownloadJob> {
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default()
-}
-
-fn persist_history_file(path: &Path, job: &DownloadJob) {
-    if path.as_os_str().is_empty() {
-        return;
-    }
-    let store = SettingsStore::open(path.to_path_buf());
-    let mut history = history_from_settings(&store);
-    history.retain(|item| item.id != job.id);
-    history.insert(0, job.clone());
-    history.truncate(20);
-    persist_history_list(path, &history);
-}
-
-fn persist_history_list(path: &Path, history: &[DownloadJob]) {
-    if path.as_os_str().is_empty() {
-        return;
-    }
-    let store = SettingsStore::open(path.to_path_buf());
-    let _ = store.patch(&json!({ "downloadHistory": history }));
 }
 
 fn emit_job(app: Option<&AppHandle>, job: &DownloadJob) {
@@ -1114,6 +1103,51 @@ mod tests {
         assert_eq!(dest, dir.join("model-Q4_K_M.gguf"));
     }
 
+    fn finished_job(id: &str) -> DownloadJob {
+        DownloadJob {
+            id: id.into(),
+            repo: "org/model".into(),
+            file: format!("{id}.gguf"),
+            expected_bytes: 4,
+            received_bytes: 4,
+            state: "done".into(),
+            error: None,
+            model_path: Some(format!("/models/{id}.gguf")),
+            started_at: 1,
+            finished_at: Some(2),
+            partial_bytes: None,
+            on_disk: None,
+        }
+    }
+
+    /// Download history was written through a second settings store on the
+    /// same file, so the app's own store kept the old list in its cache and
+    /// the next save of any setting wrote it back over the change.
+    #[test]
+    fn forgetting_a_download_survives_the_next_settings_change() {
+        let root = temp_root("history");
+        let settings = Arc::new(SettingsStore::open(root.join("settings.json")));
+        settings
+            .patch(&json!({ "downloadHistory": [finished_job("a"), finished_job("b")] }))
+            .unwrap();
+        let manager = DownloadManager::new(
+            root.join("models"),
+            HfClient { api_origin: "http://127.0.0.1:9".into(), allow_private: true, offline: Arc::new(AtomicBool::new(false)) },
+            history_from_settings(&settings),
+            Some(settings.clone()),
+        );
+        manager.forget("a");
+        settings.patch(&json!({ "theme": "light" })).unwrap();
+        let on_disk: Value = serde_json::from_str(&fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
+        let ids: Vec<&str> = on_disk["downloadHistory"].as_array().unwrap().iter().map(|j| j["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, vec!["b"]);
+        manager.clear_finished();
+        settings.patch(&json!({ "theme": "dark" })).unwrap();
+        let on_disk: Value = serde_json::from_str(&fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(on_disk["downloadHistory"], json!([]));
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_symlink_destination_is_not_followed() {
         let root = temp_root("symlink");
@@ -1130,7 +1164,7 @@ mod tests {
                 offline: Arc::new(AtomicBool::new(false)),
             },
             Vec::new(),
-            PathBuf::new(),
+            None,
         ));
         let mut job = DownloadJob {
             id: "j".into(),

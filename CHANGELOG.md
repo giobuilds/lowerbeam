@@ -26,6 +26,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Download history and the MCP server list now save through the one settings store the app uses. They were written through a second store on the same file, so the next unrelated save (a theme change, say) wrote the old list back and a forgotten download or an added server could come back.
+- The network badge updates when a request starts and ends. Only the offline switch used to tell the window, so "Fetching a page" and "Web search" never showed while they ran.
+- Searching conversations no longer panics on text with accented or non-Latin letters. The snippet is cut on character boundaries, and a letter that lowercases to a longer form no longer shifts it.
+- The GPU readout shares one `nvidia-smi` or `rocm-smi` read between overlapping polls. The guard that was meant to do this set a flag and never looked at it.
 - `lowerbeam serve` works again. The Tauri build had no command line at all: it opened the window whatever you typed. `serve` now starts the model last launched, or one named with `--model`, keeps it up as the local API until Ctrl+C or SIGTERM, refuses a launch that will not fit or a network listener with no API key, and puts a mixture of experts that does not fit in VRAM in system RAM. `--help` exits 0, a bad invocation exits 2, and a failure exits 1.
 - `lowerbeam run --task TEXT` works again: one coding run from the command line with no window, on the model last launched or a server that launch left running. It prints each step, then the answer, and exits 0 only when the run answered; an edit run leaves its copy for you to apply from the Coding tab. `--mode run` (commands) and a router launch are refused with a reason, as they are in the Coding tab.
 - Help and a mistyped option no longer need the app to be closed, and a second launch of the window while `serve` is running exits quietly instead of waiting for a window that does not exist.
