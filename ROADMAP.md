@@ -30,7 +30,7 @@ This page shows what we're working on and roughly in what order. Releases come o
 - The Server panel's Use hybrid offload puts the experts in system RAM. `lowerbeam serve` does the same when the saved launch left them on the GPU. A long trained context warns when its KV cache would erase that speed.
 - The Models search hides MTP heads and speculative draft GGUFs unless Chat-runnable only is turned off. A vision projector is still downloaded with the model it belongs to.
 
-## 0.19 "Profiles v0" (next)
+## 0.19 "Profiles v0" (released 21 Dec)
 
 - A shared, public database of GPU and model profiles: launch settings and speeds people have measured on real cards.
 - When there's a match for your GPU and model, Lowerbeam uses it as a starting point, then confirms it with a quick run on your machine.
@@ -39,15 +39,21 @@ This page shows what we're working on and roughly in what order. Releases come o
 - **GPU readout.** Live power, temperature and clock speed for AMD and NVIDIA cards, so you can see when a small card is throttling and why a run got slower.
 - **Network badge and offline switch.** A badge shows when Lowerbeam is reaching the internet and why, and one switch turns all of it off. Running locally should be easy to check, not just a claim.
 
-## 0.20 "Easier for everyone"
+## 0.20 "Easier for everyone" (next)
 
+- **Rust + Tauri v2 desktop app (landed on `main`).** Replaced Electron with a native Rust + Tauri v2 backend for much smaller packages, faster startup and lower idle memory, while keeping the same UI and local-first architecture.
 - **Accessibility pass.** Labels for screen readers, keyboard focus you can see, and checked contrast in both themes, so the app works for more people.
 - **"Try the next quant up".** After a launch, if there's VRAM to spare, Lowerbeam suggests the next higher-quality version of the same model that would still fit. A free quality gain on a card where every gigabyte counts.
+
+## 0.21 "Codex-style Chat & Coding"
+
+- **File creation and editing tools.** Give local models reliable tools to create, read and edit files in a workspace, with clear diffs and tool-call feedback, so Chat and Coding mode feel like a focused coding agent rather than plain text chat.
+- **Better tool and MCP reliability for small models.** Stricter tool-call handling and recovery when a smaller model mangles a tool call or MCP server schema, so local models actually complete multi-step tasks instead of promising to do them.
 
 ## Later
 
 - **Windows support.** First a trial run to check what works, then a proper port. Running code from Coding mode stays off on Windows until it has a safe sandbox.
-- **Voice.** Push-to-talk speech-to-text into the Coding mode prompt, running locally.
+- **Voice.** Local speech-to-text and text-to-speech for Chat and Coding mode, starting with push-to-talk input and spoken replies running fully on your machine.
 - **Compaction research.** Keep long chats useful on small cards by keeping facts rather than a vague summary, and publish the results with their limits.
 - **Memory across chats.** Keep the important facts outside the context window so small models stop losing track. Built in this order, and each step has to beat plain compaction before the next one starts:
   1. **Task journal.** The goal, decisions, files changed, test results and next step, saved as records that survive compaction and restarts.
