@@ -24,6 +24,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Lowerbeam is a Rust and Tauri v2 desktop app. The Electron shell is gone; the same Chat, Server, Models, Coding and Tuning window now runs on the Tauri packages.
 
+### Fixed
+
+- Choosing Light in Settings now changes the colours at once, and Dark and Follow the system do too. Buttons and menus no longer turn white with unreadable text.
+- The window no longer freezes while a local model is selected or loaded. Slow work such as measuring a model's fit, the health check and file pickers runs off the thread that draws the window.
+
 ### Added
 
 - The Tauri shell runs MCP servers, coding workspace tools, Chat tools, and the app update check from the Rust backend, so every window method is a live command.

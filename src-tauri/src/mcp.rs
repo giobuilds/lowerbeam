@@ -146,6 +146,8 @@ impl McpServer {
         }
     }
 
+    /// Test helper: the child process id, to prove it is gone after a stop.
+    #[cfg(test)]
     pub fn pid(&self) -> Option<u32> {
         self.stdio
             .lock()

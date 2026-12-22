@@ -3,7 +3,7 @@
 use crate::atomic::{ensure_private_dir, PRIVATE_FILE};
 use crate::conversations::{now_ms, uuid_v4};
 use crate::grant::{visible_at, Grant, Resolved};
-use crate::workspace::{read_confined, Workspace};
+use crate::workspace::Workspace;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -505,7 +505,7 @@ struct ToolOut {
     content: String,
 }
 
-pub fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str) -> ToolOut {
+fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str) -> ToolOut {
     match name {
         "list_files" => list_files(grant, args.get("path").and_then(Value::as_str).unwrap_or(".")),
         "search" => search(
@@ -867,11 +867,6 @@ fn summarise(events: &[Value]) -> Option<CodingRunSummary> {
         denials: finished.and_then(|event| event.get("denials").and_then(Value::as_u64)).unwrap_or(0) as u32,
         grant: GrantTerms::default(),
     })
-}
-
-/// Used by tests and the smoke path: confined read against a project root.
-pub fn workspace_read(root: &Path, path: &str) -> Result<String, String> {
-    read_confined(root, path)
 }
 
 #[cfg(test)]

@@ -29,18 +29,6 @@ pub fn total_ram_bytes() -> u64 {
     fallback_sysconf()
 }
 
-/// Available RAM in bytes, when the OS reports it. Linux uses MemAvailable.
-pub fn available_ram_bytes() -> Option<u64> {
-    #[cfg(target_os = "linux")]
-    {
-        return linux_meminfo_kib("MemAvailable").map(|kib| kib.saturating_mul(1024));
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        None
-    }
-}
-
 fn linux_meminfo_kib(key: &str) -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     parse_meminfo_kib(&text, key)

@@ -39,6 +39,7 @@ pub struct PlanInput {
     pub projector_bytes: Option<u64>,
 }
 
+#[cfg(test)]
 impl PlanInput {
     pub fn simple(meta: GgufMetadata, gpu_layers: i64, context_size: i64, k: &str, v: &str) -> Self {
         Self {
@@ -60,7 +61,6 @@ impl PlanInput {
 
 #[derive(Debug, Clone)]
 pub struct ActiveParams {
-    pub active: f64,
     pub total: f64,
     pub moe: bool,
     pub expert: f64,
@@ -178,16 +178,13 @@ pub fn active_parameters(meta: &GgufMetadata) -> Option<ActiveParams> {
     let dense_ff = meta.feed_forward_length.unwrap_or(0) as f64;
     let moe = experts_total > 1.0 && experts_used > 0.0 && expert_ff > 0.0;
     let experts_per_layer = if moe { 3.0 * embd * expert_ff * experts_total } else { 0.0 };
-    let active_experts = if moe { 3.0 * embd * expert_ff * experts_used } else { 0.0 };
     let dense_per_layer = if moe { 0.0 } else { 3.0 * embd * dense_ff };
     let output = meta.vocab_size.unwrap_or(0) as f64 * embd;
     let total = block_count * (attn + dense_per_layer + experts_per_layer) + output;
-    let active = block_count * (attn + dense_per_layer + active_experts) + output;
     if total <= 0.0 {
         return None;
     }
     Some(ActiveParams {
-        active,
         total,
         moe,
         expert: block_count * experts_per_layer,
@@ -417,6 +414,10 @@ pub fn plan_vram(input: &PlanInput, free_mib: Option<f64>) -> VramPlanView {
     }
 }
 
+/// Refuses a launch that cannot fit. The Electron app used it for headless
+/// `lowerbeam serve`, which is not ported yet; it is kept, with its test, for
+/// when that comes back.
+#[allow(dead_code)]
 pub fn unfit_reason(plan: &VramPlanView, model_name: &str) -> Option<String> {
     if plan.fits != Some(false) || plan.free_mi_b.is_none() {
         return None;

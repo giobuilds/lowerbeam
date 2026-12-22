@@ -443,19 +443,9 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// Read a file only when it stays inside `root` after resolving links.
-pub fn read_confined(root: &Path, requested: &str) -> Result<String, String> {
-    let grant = crate::grant::Grant::open(root, "inspect", &[])?;
-    match grant.resolve(requested) {
-        crate::grant::Resolved::Ok { path, .. } => fs::read_to_string(path).map_err(|e| e.to_string()),
-        crate::grant::Resolved::Err { reason, .. } => Err(reason),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
 
     #[test]
     fn workspace_copies_and_apply_stays_inside_the_project() {
@@ -477,25 +467,6 @@ mod tests {
         let applied = ws.apply().unwrap();
         assert_eq!(applied.applied, vec!["src/a.ts".to_string()]);
         assert_eq!(fs::read_to_string(project.join("src/a.ts")).unwrap(), "export const a = 2\n");
-        let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn confined_read_rejects_dotdot_and_symlink_escape() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let base = std::env::temp_dir().join(format!("lb-ws-read-{}-{nanos}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let project = base.join("project");
-        fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("note.txt"), "inside\n").unwrap();
-        fs::write(base.join("secret.txt"), "outside\n").unwrap();
-        symlink(base.join("secret.txt"), project.join("leak.txt")).unwrap();
-        assert_eq!(read_confined(&project, "note.txt").unwrap(), "inside\n");
-        assert!(read_confined(&project, "../secret.txt").unwrap_err().contains("Outside"));
-        assert!(read_confined(&project, "leak.txt").unwrap_err().contains("link"));
         let _ = fs::remove_dir_all(&base);
     }
 }

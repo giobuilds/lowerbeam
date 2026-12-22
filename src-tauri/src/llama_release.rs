@@ -38,10 +38,8 @@ pub struct ResolvedAsset {
 pub struct InstalledBuild {
     pub tag: String,
     pub backend: String,
-    pub dir: PathBuf,
     pub llama_path: PathBuf,
     pub digest: String,
-    pub size: u64,
     pub binary: BinaryInfo,
 }
 
@@ -143,10 +141,8 @@ impl ReleaseClient {
             return Ok(InstalledBuild {
                 tag: asset.tag.clone(),
                 backend: asset.backend.clone(),
-                dir: dest,
                 llama_path: llama,
                 digest: asset.digest.clone(),
-                size: asset.size,
                 binary,
             });
         }
@@ -164,10 +160,8 @@ impl ReleaseClient {
                 Ok(InstalledBuild {
                     tag: asset.tag.clone(),
                     backend: asset.backend.clone(),
-                    dir,
                     llama_path: llama,
                     digest: asset.digest.clone(),
-                    size: asset.size,
                     binary,
                 })
             }
@@ -872,6 +866,7 @@ fn managed_build_number(name: &str) -> Option<u32> {
 }
 
 /// Test helper: a GNU ustar header.
+#[cfg(test)]
 pub fn tar_header(name: &str, mode: u32, size: u64, ty: char, linkname: &str) -> Vec<u8> {
     let mut buf = vec![0u8; 512];
     let name_bytes = name.as_bytes();
@@ -898,6 +893,7 @@ pub fn tar_header(name: &str, mode: u32, size: u64, ty: char, linkname: &str) ->
     buf
 }
 
+#[cfg(test)]
 fn write_octal(field: &mut [u8], value: u64) {
     let digits = field.len().saturating_sub(1);
     let text = format!("{value:0digits$o}");
@@ -907,6 +903,7 @@ fn write_octal(field: &mut [u8], value: u64) {
     field[field.len() - 1] = 0;
 }
 
+#[cfg(test)]
 pub fn tar_gz_from_items(items: &[TarItem]) -> Vec<u8> {
     let mut raw = Vec::new();
     for item in items {
@@ -926,6 +923,7 @@ pub fn tar_gz_from_items(items: &[TarItem]) -> Vec<u8> {
     encoder.finish().unwrap()
 }
 
+#[cfg(test)]
 pub struct TarItem {
     pub name: String,
     pub ty: char,

@@ -86,86 +86,110 @@ body {
 .hljs-strong { font-weight: 600; }
 
 /*
- * Light when the desktop, or Settings → Appearance, says so.
- * Dark is the values above, unchanged.
+ * Dark is the default. Light applies when <html data-theme="light"> is set,
+ * which src/theme.ts does from Settings → Appearance (or the desktop, for
+ * "Follow the system"). Keying off the attribute rather than the
+ * prefers-color-scheme media query is what lets the choice work: the webview
+ * only reports what the desktop says, and cannot be told otherwise.
+ *
+ * color-scheme is declared for both so native controls (buttons, selects,
+ * checkboxes, scrollbars) are drawn for the same scheme as the page, whatever
+ * theme the window frame is using.
+ *
  * Components mostly use the theme colours. The slate, rose, amber and
  * emerald utilities are fixed Tailwind colours, so they are remapped here
  * rather than rewritten in every view.
  */
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --color-ink: #f4f6f8;
-    --color-panel: #ffffff;
-    --color-edge: #d5dbe3;
-    --color-muted: #526070;
-    --color-accent: #1d4f91;
-  }
-
-  body {
-    color: #1c2430;
-  }
-
-  .text-slate-100,
-  .text-slate-200 { color: #1c2430; }
-  .text-slate-300,
-  .text-slate-400 { color: #243044; }
-  .hover\:text-slate-200:hover { color: #1c2430; }
-
-  /* Pale text that was tuned for a dark page. The /80 forms are separate
-     classes, so they have to be named or the yellow and lavender stay. */
-  .text-rose-100,
-  .text-rose-200,
-  .text-rose-300,
-  .hover\:text-rose-100:hover,
-  .hover\:text-rose-200:hover,
-  .hover\:text-rose-300:hover { color: #9f1239; }
-  .bg-rose-900,
-  .bg-rose-950\/40,
-  .bg-rose-950\/50 { background-color: #fff1f2; }
-  .border-rose-800,
-  .border-rose-900,
-  .border-rose-900\/60,
-  .hover\:border-rose-500:hover { border-color: #fecdd3; }
-
-  .text-amber-100,
-  .text-amber-200,
-  .text-amber-200\/80,
-  .text-amber-300 { color: #92400e; }
-  .bg-amber-900\/50,
-  .bg-amber-950\/20,
-  .bg-amber-950\/30,
-  .bg-amber-950\/40 { background-color: #fffbeb; }
-  .border-amber-800,
-  .border-amber-900\/60 { border-color: #fcd34d; }
-
-  .text-emerald-200,
-  .text-emerald-300,
-  .text-emerald-300\/80 { color: #047857; }
-  .bg-emerald-900\/40,
-  .bg-emerald-900\/50,
-  .bg-emerald-950\/25,
-  .bg-emerald-950\/40 { background-color: #ecfdf5; }
-  .border-emerald-900\/70 { border-color: #a7f3d0; }
-
-  .text-violet-200,
-  .text-violet-200\/80,
-  .text-violet-300 { color: #5b21b6; }
-  .bg-violet-900\/50,
-  .bg-violet-950\/20 { background-color: #f5f3ff; }
-  .border-violet-900\/70 { border-color: #ddd6fe; }
-
-  .text-sky-200,
-  .text-sky-300 { color: #075985; }
-  .bg-sky-950\/40 { background-color: #f0f9ff; }
-  .border-sky-800 { border-color: #bae6fd; }
-
-  .hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type { color: #6d28d9; }
-  .hljs-string, .hljs-attr, .hljs-addition { color: #047857; }
-  .hljs-number, .hljs-symbol, .hljs-bullet { color: #b45309; }
-  .hljs-title, .hljs-section, .hljs-name { color: #1d4f91; }
-  .hljs-built_in, .hljs-class .hljs-title { color: #b45309; }
-  .hljs-variable, .hljs-template-variable, .hljs-params { color: #1c2430; }
-  .hljs-meta, .hljs-deletion { color: #be123c; }
-  .hljs-comment, .hljs-quote { color: #5c6b7a; }
+:root {
+  color-scheme: dark;
 }
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-ink: #f4f6f8;
+  --color-panel: #ffffff;
+  --color-edge: #d5dbe3;
+  --color-muted: #526070;
+  --color-accent: #1d4f91;
+}
+
+:root[data-theme='light'] body {
+  color: #1c2430;
+}
+
+:root[data-theme='light'] .text-slate-100,
+:root[data-theme='light'] .text-slate-200 { color: #1c2430; }
+:root[data-theme='light'] .text-slate-300,
+:root[data-theme='light'] .text-slate-400 { color: #243044; }
+:root[data-theme='light'] .hover\:text-slate-200:hover { color: #1c2430; }
+
+/* Pale text that was tuned for a dark page. The /80 forms are separate
+   classes, so they have to be named or the yellow and lavender stay. */
+:root[data-theme='light'] .text-rose-100,
+:root[data-theme='light'] .text-rose-200,
+:root[data-theme='light'] .text-rose-300,
+:root[data-theme='light'] .hover\:text-rose-100:hover,
+:root[data-theme='light'] .hover\:text-rose-200:hover,
+:root[data-theme='light'] .hover\:text-rose-300:hover { color: #9f1239; }
+:root[data-theme='light'] .bg-rose-900,
+:root[data-theme='light'] .bg-rose-950\/40,
+:root[data-theme='light'] .bg-rose-950\/50 { background-color: #fff1f2; }
+:root[data-theme='light'] .border-rose-800,
+:root[data-theme='light'] .border-rose-900,
+:root[data-theme='light'] .border-rose-900\/60,
+:root[data-theme='light'] .hover\:border-rose-500:hover { border-color: #fecdd3; }
+
+:root[data-theme='light'] .text-amber-100,
+:root[data-theme='light'] .text-amber-200,
+:root[data-theme='light'] .text-amber-200\/80,
+:root[data-theme='light'] .text-amber-300 { color: #92400e; }
+:root[data-theme='light'] .bg-amber-900\/50,
+:root[data-theme='light'] .bg-amber-950\/20,
+:root[data-theme='light'] .bg-amber-950\/30,
+:root[data-theme='light'] .bg-amber-950\/40 { background-color: #fffbeb; }
+:root[data-theme='light'] .border-amber-800,
+:root[data-theme='light'] .border-amber-900\/60 { border-color: #fcd34d; }
+
+:root[data-theme='light'] .text-emerald-200,
+:root[data-theme='light'] .text-emerald-300,
+:root[data-theme='light'] .text-emerald-300\/80 { color: #047857; }
+:root[data-theme='light'] .bg-emerald-900\/40,
+:root[data-theme='light'] .bg-emerald-900\/50,
+:root[data-theme='light'] .bg-emerald-950\/25,
+:root[data-theme='light'] .bg-emerald-950\/40 { background-color: #ecfdf5; }
+:root[data-theme='light'] .border-emerald-900\/70 { border-color: #a7f3d0; }
+
+:root[data-theme='light'] .text-violet-200,
+:root[data-theme='light'] .text-violet-200\/80,
+:root[data-theme='light'] .text-violet-300 { color: #5b21b6; }
+:root[data-theme='light'] .bg-violet-900\/50,
+:root[data-theme='light'] .bg-violet-950\/20 { background-color: #f5f3ff; }
+:root[data-theme='light'] .border-violet-900\/70 { border-color: #ddd6fe; }
+
+:root[data-theme='light'] .text-sky-200,
+:root[data-theme='light'] .text-sky-300 { color: #075985; }
+:root[data-theme='light'] .bg-sky-950\/40 { background-color: #f0f9ff; }
+:root[data-theme='light'] .border-sky-800 { border-color: #bae6fd; }
+
+:root[data-theme='light'] .hljs-keyword,
+:root[data-theme='light'] .hljs-selector-tag,
+:root[data-theme='light'] .hljs-literal,
+:root[data-theme='light'] .hljs-type { color: #6d28d9; }
+:root[data-theme='light'] .hljs-string,
+:root[data-theme='light'] .hljs-attr,
+:root[data-theme='light'] .hljs-addition { color: #047857; }
+:root[data-theme='light'] .hljs-number,
+:root[data-theme='light'] .hljs-symbol,
+:root[data-theme='light'] .hljs-bullet { color: #b45309; }
+:root[data-theme='light'] .hljs-title,
+:root[data-theme='light'] .hljs-section,
+:root[data-theme='light'] .hljs-name { color: #1d4f91; }
+:root[data-theme='light'] .hljs-built_in,
+:root[data-theme='light'] .hljs-class .hljs-title { color: #b45309; }
+:root[data-theme='light'] .hljs-variable,
+:root[data-theme='light'] .hljs-template-variable,
+:root[data-theme='light'] .hljs-params { color: #1c2430; }
+:root[data-theme='light'] .hljs-meta,
+:root[data-theme='light'] .hljs-deletion { color: #be123c; }
+:root[data-theme='light'] .hljs-comment,
+:root[data-theme='light'] .hljs-quote { color: #5c6b7a; }

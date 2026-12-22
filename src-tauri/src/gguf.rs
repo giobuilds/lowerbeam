@@ -52,7 +52,6 @@ const FILE_TYPES: &[(u32, &str)] = &[
 pub enum GgufValue {
     Number(f64),
     String(String),
-    Bool(bool),
     Null,
 }
 
@@ -84,7 +83,6 @@ pub struct TensorInfo {
 pub struct GgufHeader {
     pub kv: HashMap<String, GgufValue>,
     pub array_lengths: HashMap<String, u64>,
-    pub truncated: bool,
     pub tensors: Option<Vec<TensorInfo>>,
     pub data_start: Option<u64>,
 }
@@ -223,7 +221,11 @@ fn read_value(c: &mut Cursor, ty: u32) -> Result<GgufValue, String> {
         4 => GgufValue::Number(c.u32()? as f64),
         5 => GgufValue::Number(c.i32()? as f64),
         6 => GgufValue::Number(c.f32()? as f64),
-        7 => GgufValue::Bool(c.u8()? != 0),
+        7 => {
+            // Booleans are not used by anything that reads a header.
+            c.u8()?;
+            GgufValue::Null
+        }
         8 => GgufValue::String(c.str()?),
         10 => GgufValue::Number(c.u64()? as f64),
         11 => GgufValue::Number(c.i64()? as f64),
@@ -299,7 +301,6 @@ pub fn parse_gguf_header(buf: &[u8], options: ParseOptions) -> Result<GgufHeader
         return Ok(GgufHeader {
             kv,
             array_lengths,
-            truncated: truncated_flag,
             tensors: None,
             data_start: None,
         });
@@ -326,7 +327,6 @@ pub fn parse_gguf_header(buf: &[u8], options: ParseOptions) -> Result<GgufHeader
     Ok(GgufHeader {
         kv,
         array_lengths,
-        truncated: false,
         tensors: Some(tensors),
         data_start: Some(data_start),
     })
@@ -599,6 +599,7 @@ pub fn is_later_shard(file_name: &str) -> bool {
 }
 
 /// Build a tiny GGUF v3 buffer for tests.
+#[cfg(test)]
 pub fn fixture_gguf(
     kv: &[(&str, FixtureKv)],
     tensors: &[(&str, u64)],
@@ -645,11 +646,13 @@ pub fn fixture_gguf(
     (parts, data_start, data_start + offset)
 }
 
+#[cfg(test)]
 pub enum FixtureKv {
     U32(u32),
     Str(&'static str),
 }
 
+#[cfg(test)]
 pub fn write_fixture(path: &Path, kv: &[(&str, FixtureKv)], tensors: &[(&str, u64)]) -> std::io::Result<u64> {
     let (buf, _, file_size) = fixture_gguf(kv, tensors);
     let mut out = buf;
@@ -685,7 +688,8 @@ mod tests {
             },
         )
         .unwrap();
-        assert!(truncated.truncated);
+        // A cut header is accepted, but never claims a tensor table.
+        assert!(truncated.tensors.is_none());
     }
 
     #[test]
