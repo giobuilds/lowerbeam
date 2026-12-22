@@ -575,7 +575,7 @@ export interface DataUsage {
   slots: { count: number; bytes: number }
   /** Official llama.cpp builds downloaded into the data folder. */
   llamaCpp: { bytes: number }
-  /** Everything in the folder, Electron's own storage included. */
+  /** Everything in the folder, including the window's own browser storage. */
   total: number
   /** Workspace copies and command outputs of runs finished longer ago than this are removed on start; null keeps them. */
   retentionDays: number | null

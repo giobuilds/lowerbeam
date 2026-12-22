@@ -82,7 +82,7 @@ export function About({ onClose }: { onClose: () => void }): React.JSX.Element {
           <Row label="Built on">
             <span className="text-muted">
               {about
-                ? `Electron ${about.electron} · Chromium ${about.chrome.split('.')[0]} · Node ${about.node}`
+                ? `${about.electron} · ${about.chrome}${about.node && about.node !== 'none' ? ` · Node ${about.node}` : ''}`
                 : '—'}
             </span>
           </Row>

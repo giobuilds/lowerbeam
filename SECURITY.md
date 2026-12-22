@@ -51,8 +51,7 @@ to be.
   network when that was not turned on.
 - **Update integrity**: getting the app to install something that is not a
   Lowerbeam release. A download can be checked against the signed checksums
-  in the README. The in-app updater checks the sha512 in the release's
-  `latest-linux.yml`, which is published alongside the files it names.
+  published with the AppImage, RPM and deb.
 - **Official llama.cpp download**: an archive that is not the GitHub release
   asset it claims to be, or that writes outside the app's data folder. The
   bytes are checked against the sha256 GitHub publishes for that asset, and
@@ -72,7 +71,7 @@ to be.
   model will choose.
 - A model following instructions it finds in a page or a project file,
   where the result stays inside its grant.
-- Bugs in llama.cpp, Electron or bubblewrap themselves. Report those to
+- Bugs in llama.cpp, Tauri, WebKitGTK or bubblewrap themselves. Report those to
   them, though a way Lowerbeam uses them unsafely is in scope.
 - Anything that needs an attacker who already runs code as your user or as
   root.

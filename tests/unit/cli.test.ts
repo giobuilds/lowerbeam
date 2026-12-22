@@ -14,10 +14,10 @@ const event = (partial: Omit<JournalEvent, 'seq' | 'at' | 'run'>): JournalEvent 
 console.log('parsing lowerbeam run')
 {
   assert.equal(parseCli(['lowerbeam']).kind, 'app')
-  assert.equal(parseCli(['electron', '/app/out/main/index.js']).kind, 'app')
+  assert.equal(parseCli(['lowerbeam', '/usr/bin/lowerbeam']).kind, 'app')
   ok('no run token opens the window')
 
-  const runHelp = parseCli(['electron', '.', 'run', '--help'])
+  const runHelp = parseCli(['lowerbeam', 'run', '--help'])
   assert.equal(runHelp.kind === 'help' && runHelp.command, 'run')
   assert.equal(parseCli(['lowerbeam', 'run', '-h']).kind, 'help')
   assert.equal(cliHelp().includes('--task'), true)
@@ -33,7 +33,7 @@ console.log('parsing lowerbeam run')
   })
   ok('project, task, mode and model are kept')
 
-  const defaults = parseCli(['electron', '.', 'run', '--task', '  look around  '])
+  const defaults = parseCli(['lowerbeam', 'run', '--task', '  look around  '])
   assert.equal(defaults.kind, 'run')
   if (defaults.kind === 'run') {
     assert.equal(defaults.mode, 'inspect')
@@ -54,7 +54,7 @@ console.log('parsing lowerbeam serve')
 {
   const serve = parseCli(['lowerbeam', 'serve', '--model', 'Ornith.gguf'])
   assert.deepEqual(serve, { kind: 'serve', model: 'Ornith.gguf' })
-  const latest = parseCli(['electron', '.', 'serve'])
+  const latest = parseCli(['lowerbeam', 'serve'])
   assert.deepEqual(latest, { kind: 'serve', model: null })
   ok('serve names a saved model, or the latest launch when none is given')
 

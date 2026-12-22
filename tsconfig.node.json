@@ -5,7 +5,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "lib": ["ES2023"],
-    "types": ["node", "electron-vite/node"],
+    "types": ["node"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
@@ -18,5 +18,5 @@
     "baseUrl": ".",
     "paths": { "@shared/*": ["src/shared/*"], "@context/*": ["src/context/*"] }
   },
-  "include": ["src/main/**/*", "src/preload/**/*", "src/shared/**/*", "src/context/**/*", "src/agent/**/*", "electron.vite.config.ts", "vite.tauri.config.ts"]
+  "include": ["src/shared/**/*", "src/context/**/*", "src/agent/**/*", "vite.tauri.config.ts"]
 }

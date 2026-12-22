@@ -1,4 +1,4 @@
-import type { LlamaGuiApi } from './index.js'
+import type { LlamaGuiApi } from '@shared/llamaApi.js'
 
 declare global {
   interface Window {

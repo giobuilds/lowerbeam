@@ -34,7 +34,7 @@ chmod +x Lowerbeam.AppImage
 ./Lowerbeam.AppImage
 ```
 
-Or install the RPM on Fedora and its relatives. 
+Or install the RPM on Fedora and its relatives, or the `.deb` on Debian and Ubuntu. 
 
 On first run, if no llama.cpp is found, Lowerbeam offers to download the official Vulkan build (about 30 MB) or the CPU build into its own data folder. That build needs glibc 2.34 or newer. You can point it at a build of your own instead. Checking for a newer official build is off until you turn it on.
 
@@ -53,12 +53,12 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 
 ## Requirements
 
-**Linux on x86_64 only.** Releases are an AppImage and an RPM. Windows and macOS are not supported yet (coding run mode needs bubblewrap).
+**Linux on x86_64 only.** Releases are an AppImage, an RPM and a deb. Windows and macOS are not supported yet (coding run mode needs bubblewrap).
 
 | | Needed |
 | --- | --- |
-| Distro | Any x86_64 Linux the AppImage runs on; RPM for Fedora and relatives |
-| glibc | 2.25+ (Electron); official llama.cpp download needs 2.34+ |
+| Distro | Any x86_64 Linux the AppImage runs on; RPM for Fedora and relatives; deb for Debian and Ubuntu |
+| glibc | Whatever the Tauri AppImage needs on that distro; official llama.cpp download needs 2.34+ |
 | llama.cpp | Unified `llama` CLI or `llama-server`, or let Lowerbeam download one |
 | GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU) |
 | Memory | Enough for the model you launch; the Server tab says what fits first |
@@ -69,12 +69,12 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 
 ```bash
 npm install
-npm run dev        # renderer hot-reload
+npm run tauri:dev  # renderer hot-reload
 npm test           # unit suites
-npm run dist       # AppImage + RPM in dist/
+npm run tauri:build  # AppImage, RPM and deb under src-tauri/target/release/bundle/
 ```
 
-Node 22.12 or later. On Fedora, `libxcrypt-compat` is needed for the RPM target.
+Node 22.12 or later, and Rust 1.92 or later. The Linux build needs WebKitGTK 4.1. On Fedora, `libxcrypt-compat` is needed for the RPM target.
 
 ## Privacy and security
 

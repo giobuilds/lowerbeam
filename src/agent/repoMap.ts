@@ -154,8 +154,9 @@ export function useTreeSitterFilesForTest(files: { runtime: string; grammars: st
 
 function treeSitterFiles(): { runtime: string; grammars: string } {
   if (filesForTest) return filesForTest
-  const packaged = join(process.resourcesPath ?? '', 'tree-sitter')
-  if (process.resourcesPath && existsSync(join(packaged, 'tree-sitter.wasm'))) {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  const packaged = join(resourcesPath ?? '', 'tree-sitter')
+  if (resourcesPath && existsSync(join(packaged, 'tree-sitter.wasm'))) {
     return { runtime: join(packaged, 'tree-sitter.wasm'), grammars: join(packaged, 'grammars') }
   }
   // The app's own modules, not whichever directory the process was started in.

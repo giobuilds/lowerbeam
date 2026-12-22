@@ -11,7 +11,6 @@ import {
   type LlamaGuiApi,
   type ShellInfo
 } from '../../src/shared/llamaApi.js'
-import { llamaPreloadApi } from '../../src/preload/index.js'
 import { createLlamaMock } from '../../src/renderer/src/tauri/llamaMock.js'
 import { createTauriLlama, type BridgeTransport } from '../../src/renderer/src/tauri/llamaTauri.js'
 import { chooseLlamaBridge } from '../../src/renderer/src/tauri/installBridge.js'
@@ -221,15 +220,12 @@ const tauri = createTauriLlama({
   transport: transport(async () => ({ ok: true, value: null })),
   live: new Set()
 })
-const preload = llamaPreloadApi
-
 assert.ok(declared.size > 100, `interface only declared ${declared.size} methods`)
 ok(`LlamaGuiApi declares ${declared.size} methods`)
 
 for (const [label, api] of [
   ['mock', mock],
-  ['tauri adapter', tauri],
-  ['electron preload', preload]
+  ['tauri adapter', tauri]
 ] as const) {
   const got = methodsOf(api)
   assert.deepEqual(got, declared, diff(label, declared, got))
@@ -254,14 +250,13 @@ for (const file of walk(join(root, 'src/renderer'))) {
 assert.ok(called.size > 40, `only found ${called.size} window.llama calls`)
 for (const call of called) {
   assert.ok(declared.has(call), `${call} is called in src/renderer but missing from LlamaGuiApi`)
-  assert.equal(methodsOf(preload).has(call), true)
   assert.equal(methodsOf(mock).has(call), true)
   assert.equal(methodsOf(tauri).has(call), true)
 }
 for (const needle of ['data.setRetention', 'gpu.sensors', 'official.setUpdate', 'coding.git', 'network.setOffline']) {
   assert.ok(called.has(needle), `scanner missed ${needle}`)
 }
-ok(`${called.size} window.llama calls in src/renderer are on the interface, preload, Tauri adapter, and mock`)
+ok(`${called.size} window.llama calls in src/renderer are on the interface, Tauri adapter, and mock`)
 
 assert.equal(bridgeCommand('server', 'startRouter'), 'server_start_router')
 assert.equal(bridgeCommand('localApi', 'lanAddresses'), 'local_api_lan_addresses')
@@ -393,8 +388,6 @@ const ready = createTauriLlama({
 assert.equal((await ready.server.status()).phase, 'ready')
 ok('a live command returns the envelope value instead of the mock')
 
-const preloadApi = createLlamaMock()
-assert.equal(chooseLlamaBridge({ existing: preloadApi, inTauri: true }), preloadApi)
 assert.equal((await chooseLlamaBridge({ inTauri: false }).app.about()).version.includes('phase0'), true)
 const chosen = chooseLlamaBridge({
   inTauri: true,
@@ -405,6 +398,6 @@ const chosen = chooseLlamaBridge({
   })
 })
 assert.equal((await chosen.app.about()).electron, 'Tauri 2')
-ok('the bootstrap keeps an injected preload, then Tauri, then the mock')
+ok('the bootstrap picks Tauri inside the shell, and the mock anywhere else')
 
 console.log(`${n} assertions passed`)

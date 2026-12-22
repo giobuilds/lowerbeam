@@ -56,10 +56,10 @@ import { unwrapBridge, type LlamaGuiApi } from '@shared/llamaApi.js'
 /**
  * Stand-in for a shell method Rust has not registered yet.
  *
- * The page always talks to `window.llama`. Electron's preload and the Tauri
- * adapter both implement that object; this one answers with a canned success
- * and a no-op unsubscribe so every tab can still paint. Nothing here starts
- * llama-server, touches disk, or reaches the network.
+ * The page always talks to `window.llama`. The Tauri adapter implements that
+ * object; this mock answers with a canned success and a no-op unsubscribe so
+ * every tab can still paint. Nothing here starts llama-server, touches disk,
+ * or reaches the network.
  */
 
 const DEFAULT_CHAT_SETTINGS = {

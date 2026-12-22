@@ -28,14 +28,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor is package.json's engines field: Electron 44's tooling and Vite 7 need 22.12.
+        # The floor is package.json's engines field: Vite 7 needs 22.12.
         node: ['22.12', '24']
     name: check (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    env:
-      # Nothing here launches Electron; the build and the suites do not need its binary.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v4
 
@@ -57,20 +54,15 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npx electron-vite build
-      # Both trees: --omit=dev alone never sees Electron, which ships. See the script for what blocks.
+      - run: npm run build
+      # Both trees: --omit=dev alone never sees every package the renderer ships.
       - run: npm run audit:deps
         if: matrix.node == '24'
 
-  # Phase 0 shell. Does not replace the Electron jobs above, and does not
-  # bundle an AppImage: that stays a local check. Cargo.toml's rust-version
-  # is the floor (1.92); stable is always newer than that floor.
   tauri:
     name: tauri
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -94,7 +86,8 @@ jobs:
             libssl-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            patchelf
+            patchelf \
+            rpm
 
       - run: npm ci
       - run: npm run tauri:frontend
@@ -106,3 +99,6 @@ jobs:
           python3 -c 'import subprocess; v=subprocess.check_output(["rustc","--version"],text=True).split()[1]; parts=tuple(int(x) for x in v.split(".")[:2]); assert parts>=(1,92), v; print("rustc", v, "meets Cargo.toml rust-version 1.92")'
           cargo check
           cargo test
+
+      - name: Build the Tauri packages
+        run: npm run tauri:build

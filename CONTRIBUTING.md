@@ -54,7 +54,7 @@ you can run `nvm use`.
 git clone https://github.com/giobuilds/lowerbeam.git
 cd lowerbeam
 npm install
-npm run dev        # starts the app with renderer hot reload
+npm run tauri:dev  # starts the app with renderer hot reload
 ```
 
 You do not need a GPU or a model to work on most of the app, but you will
@@ -65,20 +65,20 @@ The *edit and run* coding mode and its tests need bubblewrap. The
 Requirements section of the [README](README.md) explains how to install it
 and what Ubuntu needs.
 
-To build the packages, run `npm run dist`, which writes the AppImage and RPM
-to `dist/`. On Fedora the RPM also needs `sudo dnf install libxcrypt-compat`.
+To build the packages, run `npm run tauri:build`, which writes the AppImage,
+RPM and deb under `src-tauri/target/release/bundle/`. On Fedora the RPM also
+needs `sudo dnf install libxcrypt-compat`. The Linux build needs WebKitGTK 4.1
+and Rust 1.92 or newer.
 
 ### Where things live
 
 | Path | What it holds |
 | --- | --- |
-| `src/main/` | The Electron main process: the llama.cpp server lifecycle, models, downloads, updates and the IPC handlers (`ipc.ts`) |
-| `src/main/coding/` | Coding runs: the workspace copy, the journal and the bubblewrap sandbox |
-| `src/agent/` | The coding run's loop, tools and grant |
+| `src-tauri/` | The Rust and Tauri v2 shell: llama.cpp lifecycle, models, downloads, coding, MCP and updates |
+| `src/agent/` | The coding run's loop, tools and grant, still covered by the JS unit suites |
 | `src/context/` | Context management and compaction |
-| `src/preload/` | The bridge between the window and the main process |
 | `src/renderer/` | The React interface |
-| `src/shared/` | Types, IPC channel names and schemas used on both sides |
+| `src/shared/` | Types, the `window.llama` contract and schemas used by the window |
 | `tests/unit/`, `tests/integration/` | Test suites |
 | `scripts/` | Release, checksum and audit scripts |
 
@@ -88,9 +88,9 @@ Run these from the repository root. CI runs the same checks on Node 22.12 and
 Node 24 for every pull request.
 
 ```bash
-npm run typecheck   # TypeScript, for the main process and the renderer
+npm run typecheck   # TypeScript, for the renderer and shared modules
 npm test            # unit suites, which need nothing but a checkout
-npm run build       # type check, then a production build
+npm run build       # type check, then a production renderer build
 ```
 
 `npm test -- planner` runs only the suites whose name contains `planner`.
@@ -119,10 +119,9 @@ suites are the best guide to writing a new one.
   `npm run release:prepare`, which moves the Unreleased entries under the new
   version.
 - **Respect the security boundaries.** The window and anything it shows are
-  treated as untrusted. IPC handlers in `src/main/ipc.ts` are registered
-  through a wrapper that refuses any request not from the app's own page, and
-  input from the window is checked with the schemas in
-  `src/shared/schema.ts`. New handlers should do the same. A coding run
+  treated as untrusted. Tauri commands refuse any request that is not from
+  the app's own page, and input from the window is checked with the schemas
+  in `src/shared/schema.ts`. New commands should do the same. A coding run
   only reads inside its project and its grant, and edits only a copy of the
   project, never the project itself. Changes that weaken any of this need a very good reason and a
   conversation in an issue first. [SECURITY.md](SECURITY.md) lists what is in

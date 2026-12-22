@@ -27,8 +27,7 @@ await build({
   external: ['esbuild'],
   alias: {
     '@shared': join(repo, 'src/shared'),
-    '@context': join(repo, 'src/context'),
-    electron: join(here, '..', 'stubs/electron.ts')
+    '@context': join(repo, 'src/context')
   },
   logLevel: 'silent'
 })

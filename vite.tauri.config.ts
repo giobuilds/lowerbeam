@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite'
 const shared = resolve('src/shared')
 const context = resolve('src/context')
 
-/** Standalone renderer build for the Tauri shell. Electron keeps electron-vite. */
+/** Renderer build for the Tauri shell. */
 export default defineConfig({
   root: resolve('src/renderer'),
   base: './',

@@ -46,12 +46,9 @@ async function run(suite) {
     format: 'esm',
     target: 'node22',
     outfile: out,
-    // Main-process modules can be exercised here as long as what they use of
-    // Electron is stubbed; anything needing a real window is a UI drive instead.
     alias: {
       '@shared': join(repo, 'src/shared'),
-      '@context': join(repo, 'src/context'),
-      electron: join(here, 'stubs/electron.ts')
+      '@context': join(repo, 'src/context')
     },
     // web-tree-sitter loads its wasm with a runtime require. Bundling it
     // removes that require, so the package stays outside the test bundle.

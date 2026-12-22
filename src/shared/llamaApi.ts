@@ -60,8 +60,8 @@ import type {
 /**
  * What the page can ask the shell to do.
  *
- * The same object is `window.llama` in Electron and in Tauri. The page never
- * imports `electron` or `@tauri-apps/api`; it calls this and gets a value
+ * The same object is `window.llama` in the Tauri window. The page never
+ * imports `@tauri-apps/api` from UI code; it calls this and gets a value
  * back, or a thrown `Error` whose message is the shell's `error` string.
  *
  * On the wire every call is an `IpcResponse`: `{ ok: true, value }` or
