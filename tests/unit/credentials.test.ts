@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Grant, secretReason } from '../../src/agent/grant.js'
 import { runAgentTool } from '../../src/agent/tools.js'
-import { checkProjectRoot } from '../../src/main/coding/supervisor.js'
-import { Workspace } from '../../src/main/coding/workspace.js'
 
 let n = 0; const ok = (m: string) => { n++; console.log('  ok', m) }
 
@@ -33,31 +31,6 @@ for (const rel of MORE) await put(rel, 'needle\n')
 await put('config/secrets.example.json', '{"token": "needle-goes-here"}\n')
 await put('src/secrets.ts', 'export const needle = process.env.TOKEN\n')
 await put('home/.config/other/settings.json', '{}\n')
-
-console.log('a project folder too broad to grant is refused')
-{
-  await assert.rejects(checkProjectRoot('/', own), /cannot be the whole filesystem/); ok('the filesystem')
-  await assert.rejects(checkProjectRoot(homedir(), own), /cannot be the whole home directory/); ok('the home directory')
-  await assert.rejects(checkProjectRoot(dirname(homedir()), own), /which holds the home directory/); ok('a folder above it')
-  await assert.rejects(checkProjectRoot(own, own), /own state lives there/); ok('Lowerbeam’s own state')
-  await assert.rejects(checkProjectRoot(base, own), /own state lives there/); ok('a folder holding it')
-  await mkdir(join(own, 'inside'))
-  await assert.rejects(checkProjectRoot(join(own, 'inside'), own), /own state lives there/); ok('a folder inside it')
-  await assert.rejects(checkProjectRoot(join(project, '.ssh'), own), /folder of credentials/); ok('a folder of credentials')
-  await assert.rejects(checkProjectRoot(join(base, 'missing'), own), /does not exist/); ok('a folder that is not there')
-  await assert.rejects(checkProjectRoot(join(project, '.env'), own), /not a folder/); ok('a file')
-  for (const dot of ['.config', '.local', '.cache']) {
-    await assert.rejects(checkProjectRoot(join(homedir(), dot), own), /settings folder directly in the home directory|does not exist/, dot)
-  }
-  ok('a dot-folder directly in home: ~/.config, ~/.local, ~/.cache')
-  const { checkTerms } = await import('../../src/main/coding/supervisor.js')
-  const configDir = join(homedir(), '.config')
-  if (await stat(configDir).then(() => true, () => false)) {
-    await assert.rejects(checkTerms({ alsoRead: [configDir], network: false, install: false }, 'run', own), /settings folder directly in the home directory/); ok('and ~/.config as an extra root')
-  }
-  await assert.rejects(checkProjectRoot(join(project, 'home', '.config', 'gh'), own), /folder of credentials/); ok('.config/gh is a folder of credentials')
-  await checkProjectRoot(project, own); ok('an ordinary project is accepted')
-}
 
 console.log('\ncredentials inside a project are not part of the grant')
 {
@@ -90,16 +63,6 @@ console.log('\ncredentials inside a project are not part of the grant')
   assert.ok((await runAgentTool(grant, 'read', { path: 'home/.config/other/settings.json' })).ok); ok('a .config folder that is not gh or gcloud is not refused')
   const deep = await runAgentTool(grant, 'list_files', { path: 'home/.config' })
   assert.ok(deep.ok && !deep.content.includes('gh') && !deep.content.includes('gcloud') && deep.content.includes('other'), deep.content); ok('list leaves out .config/gh and .config/gcloud')
-}
-
-console.log('\ncredentials are not copied into a workspace')
-{
-  const ws = await Workspace.create(project, join(base, 'ws'))
-  assert.deepEqual(Object.keys(ws.manifest.files).sort(), ['.env.example', 'config/secrets.example.json', 'home/.config/other/settings.json', 'src/a.ts', 'src/secrets.ts']); ok('the baseline names only the rest')
-  for (const rel of ['.ssh/id_ed25519', '.env', 'sub/.env.local', 'config/.aws/credentials', ...MORE]) {
-    assert.equal(await stat(join(ws.root, rel)).then(() => true, () => false), false, rel)
-  }
-  ok('and none of them is in the copy')
 }
 
 await rm(base, { recursive: true, force: true })

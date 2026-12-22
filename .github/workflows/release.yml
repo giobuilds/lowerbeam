@@ -1,9 +1,8 @@
 # A release: push an annotated tag `vX.Y.Z` on main's merge commit, matching
 # package.json's version and a section in CHANGELOG.md (`npm run
-# release:prepare` makes both). This checks all of that, builds the AppImage
-# and RPM, signs SHA256SUMS over them and latest-linux.yml, and only then
-# publishes the GitHub release — which is what a running AppImage looks for
-# (src/main/updater.ts). The notes are the changelog section, then the pull
+# release:prepare` makes both). This checks all of that, builds the AppImage,
+# RPM and deb with Tauri, signs SHA256SUMS over them, and only then publishes
+# the GitHub release. The notes are the changelog section, then the pull
 # requests merged since the previous release. The signature is made by the
 # key in release-signing-key.asc; its private half is the GPG_PRIVATE_KEY
 # secret and the passphrase is GPG_PASSPHRASE. A tag with either secret
@@ -28,7 +27,8 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release.yml
-      - electron-builder.yml
+      - src-tauri/**
+      - src-tauri/tauri.conf.json
       - package.json
       - package-lock.json
       - CHANGELOG.md
@@ -41,7 +41,7 @@ jobs:
   release:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       # Creating the release and uploading its files.
       contents: write
@@ -55,6 +55,8 @@ jobs:
         with:
           node-version: 24
           cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
 
       - name: The tag is a release of main, of this version, with its notes
         if: startsWith(github.ref, 'refs/tags/')
@@ -78,25 +80,44 @@ jobs:
           fi
           node scripts/release.mjs notes "${version}" > /dev/null
 
-      # The same checks as CI: nothing is released that would not pass them.
-      # rpm is for electron-builder's RPM target; bubblewrap for the sandbox
-      # suites; gnupg signs the checksums.
-      - name: Install rpm, bubblewrap and gnupg
+      # WebKitGTK and the Linux bundlers; bubblewrap for the sandbox suites;
+      # gnupg signs the checksums.
+      - name: Install Tauri, rpm and signing tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq rpm bubblewrap gnupg
+          sudo apt-get install -y -qq \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm \
+            bubblewrap \
+            gnupg
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npx electron-vite build
+      - name: Test the Tauri shell
+        working-directory: src-tauri
+        run: cargo test
 
       # Built either way, and not published yet: a tag signs the checksums
       # first, and only then creates the release. Publishing before the
       # signature exists would leave a release that cannot be checked.
       - name: Package
-        run: npx electron-builder --linux --publish never
+        run: |
+          npm run tauri:build
+          mkdir -p dist
+          cp src-tauri/target/release/bundle/appimage/*.AppImage dist/Lowerbeam.AppImage
+          cp src-tauri/target/release/bundle/rpm/*.rpm dist/
+          cp src-tauri/target/release/bundle/deb/*.deb dist/
 
       - name: The signing key is available
         if: startsWith(github.ref, 'refs/tags/')
@@ -130,7 +151,7 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" \
             dist/Lowerbeam.AppImage \
             dist/*.rpm \
-            dist/latest-linux.yml \
+            dist/*.deb \
             dist/SHA256SUMS \
             dist/SHA256SUMS.asc \
             --title "Lowerbeam ${version}" \
@@ -154,7 +175,7 @@ jobs:
           path: |
             dist/*.AppImage
             dist/*.rpm
-            dist/latest-linux.yml
+            dist/*.deb
             dist/SHA256SUMS
           retention-days: 7
 
@@ -195,7 +216,7 @@ jobs:
           mkdir -p dist
           printf 'appimage\n' > dist/Lowerbeam.AppImage
           printf 'rpm\n' > dist/lowerbeam-test.x86_64.rpm
-          printf 'version: 0.0.0\n' > dist/latest-linux.yml
+          printf 'deb\n' > dist/Lowerbeam.deb
           GPG_PRIVATE_KEY="$private" \
             GPG_PASSPHRASE="$passphrase" \
             GPG_FINGERPRINT="$fingerprint" \

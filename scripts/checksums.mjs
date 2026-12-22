@@ -4,7 +4,7 @@
  *
  *   node scripts/checksums.mjs <dir> [--sign]
  *
- * Writes `<dir>/SHA256SUMS` for the AppImage, the RPM and `latest-linux.yml`.
+ * Writes `<dir>/SHA256SUMS` for the AppImage, the RPM and the deb.
  * With `--sign`, signs that file with the key in `GNUPGHOME`. The passphrase
  * is read from `GPG_PASSPHRASE` (never from the command line, where the rest
  * of the machine could see it). The signature is checked against
@@ -30,11 +30,11 @@ export const PUBLIC_KEY_PATH = join(root, 'release-signing-key.asc')
 
 /** The files a release publishes, apart from the checksums themselves. */
 export function releaseFiles(names) {
-  const selected = names.filter((name) => name.endsWith('.AppImage') || name.endsWith('.rpm') || name === 'latest-linux.yml').sort()
+  const selected = names.filter((name) => name.endsWith('.AppImage') || name.endsWith('.rpm') || name.endsWith('.deb')).sort()
   const missing = []
   if (!selected.some((name) => name.endsWith('.AppImage'))) missing.push('an AppImage')
   if (!selected.some((name) => name.endsWith('.rpm'))) missing.push('an RPM')
-  if (!selected.includes('latest-linux.yml')) missing.push('latest-linux.yml')
+  if (!selected.some((name) => name.endsWith('.deb'))) missing.push('a deb')
   if (missing.length) throw new Error(`A release needs ${missing.join(', ')}.`)
   return selected
 }

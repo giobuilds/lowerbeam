@@ -4,14 +4,12 @@
  *
  *   npm run audit:deps        (node scripts/audit.mjs)
  *
- * `npm audit --omit=dev` alone never sees Electron: electron-builder wants it
- * among the devDependencies, yet it is the runtime every release ships. So
- * two audits, the shipped tree and the whole tree, and an advisory at high or
- * critical blocks when it is in what ships, when it is Electron itself, or
- * when it is in build tooling and a fix is available inside the ranges
- * package.json allows (`npm audit fix` takes it). Everything else is printed
- * and passes: a dev-only advisory with no fix, or one whose fix is a major
- * bump, is noise until someone chooses that bump.
+ * Two audits, the shipped tree and the whole tree, and an advisory at high or
+ * critical blocks when it is in what ships, or when it is in build tooling
+ * and a fix is available inside the ranges package.json allows (`npm audit
+ * fix` takes it). Everything else is printed and passes: a dev-only advisory
+ * with no fix, or one whose fix is a major bump, is noise until someone
+ * chooses that bump.
  */
 import { execFileSync } from 'node:child_process'
 
@@ -44,11 +42,9 @@ export function verdict(full, shipped) {
     if (!SERIOUS.has(v.severity)) continue
     const why = inShipped.has(name)
       ? 'shipped'
-      : name === 'electron'
-        ? 'the Electron runtime, which ships'
-        : fixable(v)
-          ? 'build tooling, fixable with npm audit fix'
-          : null
+      : fixable(v)
+        ? 'build tooling, fixable with npm audit fix'
+        : null
     found.push({ name, severity: v.severity, blocks: why !== null, why: why ?? (v.fixAvailable ? 'build tooling, fix is a major bump' : 'build tooling, no fix yet') })
   }
   return found.sort((a, b) => Number(b.blocks) - Number(a.blocks) || a.name.localeCompare(b.name))

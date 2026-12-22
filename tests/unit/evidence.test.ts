@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { failureLines, classifyFailures, sameCommand, isTestPath, evidenceFrom, withRerun } from '@shared/evidence.js'
 import type { JournalEvent } from '@shared/coding.js'
-import { CodingSupervisor } from '../../src/main/coding/supervisor.js'
-import { Workspace } from '../../src/main/coding/workspace.js'
-import { probeSandbox } from '../../src/main/coding/sandbox.js'
 
 let n = 0; const ok = (m: string) => { n++; console.log('  ok', m) }
 
@@ -85,53 +79,6 @@ console.log('\nevidence is read off the record')
   const rerun = withRerun(e, { command: 'node tests/run.mjs command', exitCode: 1, timedOut: false, output: ' FAIL  unit/command\n FAIL  unit/old\n', drifted: ['README.md'] })
   assert.equal(rerun.baseline?.source, 'rerun'); assert.deepEqual(rerun.fixed, ['FAIL unit/command']); assert.deepEqual(rerun.drifted, ['README.md'])
   ok('a rerun on the baseline replaces the record’s baseline and names what drifted')
-}
-
-console.log('\nthe supervisor reads evidence from the journal and the kept outputs')
-{
-  const base = await mkdtemp(join(tmpdir(), 'evidence-'))
-  const project = join(base, 'project')
-  const dir = join(base, 'coding')
-  await mkdir(join(project, 'tests'), { recursive: true })
-  await writeFile(join(project, 'status.txt'), 'FAIL old\n')
-  await writeFile(join(project, 'tests', 'a.test.js'), 'old\n')
-  const id = '11111111-2222-4333-8444-555555555555'
-  await mkdir(join(dir, 'workspaces'), { recursive: true })
-  const ws = await Workspace.create(project, join(dir, 'workspaces', id))
-  // The run edited a source file and a test, then ran `cat status.txt`.
-  await writeFile(join(ws.root, 'status.txt'), 'FAIL new\n')
-  await writeFile(join(ws.root, 'tests', 'a.test.js'), 'new\n')
-  seq = 0
-  const events: JournalEvent[] = [
-    ev({ type: 'run.started', task: 'fix it', model: 'm', grantRoot: ws.root, mode: 'run' }),
-    call('a', 'run_command', { command: 'cat status.txt' }), cmd('cat status.txt', 0), result('a', '$ cat status.txt'),
-    call('b', 'edit_file', { path: 'status.txt', find: 'old', replace: 'new' }), result('b', 'Edited status.txt at line 1: 1 line(s) replaced by 1.'),
-    call('c', 'run_command', { command: 'cat status.txt' }), cmd('cat status.txt', 0), result('c', '$ cat status.txt'),
-    ev({ type: 'run.finished', outcome: 'answered', answer: 'done', rounds: 3, ms: 1, tokens: { promptTokens: 1, predictedTokens: 1 }, denials: 0 })
-  ]
-  await writeFile(join(dir, `${id}.jsonl`), events.map((e) => JSON.stringify({ ...e, run: id })).join('\n') + '\n')
-  await writeFile(join(dir, `${id}.cmd-1.txt`), '$ cat status.txt\nFAIL old\n')
-  await writeFile(join(dir, `${id}.cmd-2.txt`), '$ cat status.txt\nFAIL new\n')
-  const supervisor = new CodingSupervisor(dir, () => null)
-  await supervisor.load()
-  const e = (await supervisor.evidence(id))!
-  assert.equal(e.baseline?.source, 'record'); assert.deepEqual(e.newFailures, ['FAIL new']); assert.deepEqual(e.fixed, ['FAIL old']); assert.deepEqual(e.testFilesChanged, ['tests/a.test.js'])
-  ok('the k-th kept output goes with the k-th command, the echoed command line dropped')
-  assert.equal(await supervisor.evidence('not-a-run'), null); ok('an unknown run has none')
-
-  if ((await probeSandbox()).ok) {
-    // The project moved on since the baseline; the rerun says so.
-    await writeFile(join(project, 'README.md'), 'later\n')
-    const r = (await supervisor.checkBaseline(id))!
-    assert.equal(r.baseline?.source, 'rerun'); assert.deepEqual(r.baseline?.failures, ['FAIL old']); assert.deepEqual(r.newFailures, ['FAIL new'])
-    ok('rerun on a fresh copy of the project, the baseline still says FAIL old')
-    assert.deepEqual(r.drifted, ['README.md']); ok('and a file the project gained since the baseline is named as drift')
-    const again = (await supervisor.evidence(id))!
-    assert.equal(again.baseline?.source, 'rerun'); ok('the rerun is kept and read back with the evidence')
-  } else {
-    console.log('  skipped the rerun: no sandbox here')
-  }
-  await rm(base, { recursive: true, force: true })
 }
 
 console.log(`\n${n} assertions passed`)

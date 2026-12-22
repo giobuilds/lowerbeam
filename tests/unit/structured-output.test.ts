@@ -3,7 +3,6 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { checkGrammar, checkSchema, constraintFields, outputConstraint } from '@shared/structuredOutput.js'
 import { streamChat } from '@shared/chatClient.js'
-import { conversationSchema } from '../../src/main/conversations.js'
 
 let n = 0; const ok = (m: string) => { n++; console.log('  ok', m) }
 
@@ -44,7 +43,6 @@ console.log('\na setting becomes request fields, or nothing')
   assert.deepEqual(constraintFields({ kind: 'grammar', grammar: 'root ::= "a"' }), { grammar: 'root ::= "a"', ...off }); ok('a grammar as llama-server\u2019s grammar field')
   ok('both with thinking off, or a thinking model files the reply under reasoning')
   assert.deepEqual(constraintFields(null), {}); ok('free text adds nothing')
-  assert.equal(conversationSchema.parse({ id: 'x', title: 't', createdAt: 0, updatedAt: 0 }).output.mode, 'text'); ok('a conversation saved before this is free text')
 }
 
 console.log('\nthe request carries it')

@@ -8,22 +8,22 @@ import { RELEASE_FINGERPRINT, releaseFiles, checksumText, writeChecksums, signCh
 
 let n = 0; const ok = (m: string) => { n++; console.log('  ok', m) }
 
-console.log('the sums cover the AppImage, the RPM and latest-linux.yml')
+console.log('the sums cover the AppImage, the RPM and the deb')
 {
-  assert.deepEqual(releaseFiles(['notes.md', 'lowerbeam-0.13.0.x86_64.rpm', 'latest-linux.yml', 'Lowerbeam.AppImage', 'builder-debug.yml']), ['Lowerbeam.AppImage', 'latest-linux.yml', 'lowerbeam-0.13.0.x86_64.rpm']); ok('those three, sorted by name, and nothing else')
-  assert.throws(() => releaseFiles(['Lowerbeam.AppImage', 'latest-linux.yml']), /an RPM/); ok('a release missing one of them is refused')
+  assert.deepEqual(releaseFiles(['notes.md', 'lowerbeam-0.13.0.x86_64.rpm', 'Lowerbeam.AppImage', 'Lowerbeam.deb', 'builder-debug.yml']), ['Lowerbeam.AppImage', 'Lowerbeam.deb', 'lowerbeam-0.13.0.x86_64.rpm']); ok('those three, sorted by name, and nothing else')
+  assert.throws(() => releaseFiles(['Lowerbeam.AppImage', 'Lowerbeam.deb']), /an RPM/); ok('a release missing one of them is refused')
   const text = checksumText([{ name: 'b', bytes: Buffer.from('beta') }, { name: 'a', bytes: Buffer.from('alpha') }])
   assert.match(text, /^[0-9a-f]{64}  b\n[0-9a-f]{64}  a\n$/); ok('hash, two spaces, the file name, in the order given')
   const dir = mkdtempSync(join(tmpdir(), 'lowerbeam-sums-'))
   writeFileSync(join(dir, 'Lowerbeam.AppImage'), 'image')
   writeFileSync(join(dir, 'lowerbeam.rpm'), 'rpm')
-  writeFileSync(join(dir, 'latest-linux.yml'), 'yml')
+  writeFileSync(join(dir, 'Lowerbeam.deb'), 'deb')
   writeFileSync(join(dir, 'builder-debug.yml'), 'debug')
   writeChecksums(dir)
   const written = readFileSync(join(dir, 'SHA256SUMS'), 'utf8')
   assert.equal(written, checksumText([
     { name: 'Lowerbeam.AppImage', bytes: Buffer.from('image') },
-    { name: 'latest-linux.yml', bytes: Buffer.from('yml') },
+    { name: 'Lowerbeam.deb', bytes: Buffer.from('deb') },
     { name: 'lowerbeam.rpm', bytes: Buffer.from('rpm') }
   ])); ok('the file on disk is those hashes, and a debug file is not in it')
   rmSync(dir, { recursive: true, force: true })
@@ -79,7 +79,7 @@ console.log('\na rehearsal can sign with a key that is not the release key')
   const dir = mkdtempSync(join(tmpdir(), 'lowerbeam-rehearsal-dist-'))
   writeFileSync(join(dir, 'Lowerbeam.AppImage'), 'appimage')
   writeFileSync(join(dir, 'lowerbeam-test.x86_64.rpm'), 'rpm')
-  writeFileSync(join(dir, 'latest-linux.yml'), 'version: 0.0.0\n')
+  writeFileSync(join(dir, 'Lowerbeam.deb'), 'deb')
   const out = execFileSync(process.execPath, [join(process.cwd(), 'scripts/checksums.mjs'), dir, '--sign'], {
     encoding: 'utf8',
     env: { ...process.env, GNUPGHOME: homedir, GPG_PASSPHRASE: passphrase, GPG_FINGERPRINT: fingerprint, GPG_PUBLIC_KEY: publicKey }

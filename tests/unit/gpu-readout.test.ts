@@ -10,7 +10,6 @@ import {
   parsePciId,
   parsePpDpm
 } from '@shared/gpuReadout.js'
-import { readGpuSensors, type SensorIo } from '../../src/main/gpuReadout.js'
 
 let n = 0
 const ok = (message: string, fn?: () => void): void => {
@@ -42,48 +41,6 @@ const QUIET: Record<(typeof NVIDIA_SMI_FIELDS)[number], string> = {
   'pci.device_id': '0x2504',
   'memory.total': '8192',
   name: 'NVIDIA GeForce RTX 3060'
-}
-
-function fakeIo(files: Record<string, string>, dirs: Record<string, string[]>, smi: string | null): SensorIo & { smiCalls: number } {
-  const io = {
-    smiCalls: 0,
-    async read(path: string) {
-      return Object.prototype.hasOwnProperty.call(files, path) ? files[path]! : null
-    },
-    async list(path: string) {
-      return dirs[path] ?? []
-    },
-    async nvidiaSmi() {
-      io.smiCalls++
-      return smi
-    }
-  }
-  return io
-}
-
-const RX_VRAM = String(8176 * 1024 * 1024)
-
-function amdTree(over: Record<string, string> = {}): { files: Record<string, string>; dirs: Record<string, string[]> } {
-  const base = '/sys/class/drm/card0/device'
-  const files: Record<string, string> = {
-    [`${base}/vendor`]: '0x1002\n',
-    [`${base}/device`]: '0x73ff\n',
-    [`${base}/uevent`]: 'DRIVER=amdgpu\nPCI_ID=1002:73FF\n',
-    [`${base}/hwmon/hwmon2/temp1_input`]: '61000\n',
-    [`${base}/hwmon/hwmon2/temp2_input`]: '78000\n',
-    [`${base}/hwmon/hwmon2/temp1_crit`]: '100000\n',
-    [`${base}/hwmon/hwmon2/temp2_crit`]: '110000\n',
-    [`${base}/hwmon/hwmon2/power1_average`]: '78500000\n',
-    [`${base}/hwmon/hwmon2/power1_cap`]: '100000000\n',
-    [`${base}/pp_dpm_sclk`]: '0: 500Mhz\n1: 2044Mhz *\n',
-    [`${base}/mem_info_vram_total`]: RX_VRAM,
-    ...over
-  }
-  const dirs: Record<string, string[]> = {
-    '/sys/class/drm': ['card0', 'card0-DP-1', 'renderD128'],
-    [`${base}/hwmon`]: ['hwmon2']
-  }
-  return { files, dirs }
 }
 
 console.log('pci ids')
@@ -244,109 +201,5 @@ ok('a sensor with no VRAM figure is used only when it is the only card', () => {
   assert.deepEqual(assignSensors([device('Vulkan0', 8176), device('Vulkan1', 4096)], [lone]), [null, null])
 })
 
-console.log('amd sysfs')
-{
-  const { files, dirs } = amdTree()
-  const io = fakeIo(files, dirs, 'should-not-run')
-  const sensors = await readGpuSensors(io)
-  ok('reads an RX 6600 class card and ignores the connector node', () => {
-    assert.equal(io.smiCalls, 0)
-    assert.equal(sensors.length, 1)
-    const card = sensors[0]!
-    assert.equal(card.id, 'card0')
-    assert.equal(card.vendor, 'amd')
-    assert.equal(card.vendorId, '0x1002')
-    assert.equal(card.deviceId, '0x73ff')
-    assert.equal(card.tempC, 61)
-    assert.equal(card.junctionC, 78)
-    assert.equal(card.powerW, 78.5)
-    assert.equal(card.powerLimitW, 100)
-    assert.equal(card.clockMHz, 2044)
-    assert.equal(card.clockMaxMHz, 2044)
-    assert.equal(card.vramMiB, 8176)
-    assert.equal(card.limit, null)
-  })
-}
-{
-  const { files, dirs } = amdTree({
-    '/sys/class/drm/card0/device/hwmon/hwmon2/power1_average': '99000000\n',
-    '/sys/class/drm/card0/device/hwmon/hwmon2/temp2_input': '109000\n'
-  })
-  const [card] = await readGpuSensors(fakeIo(files, dirs, null))
-  ok('a card on both published limits says so', () => {
-    assert.equal(card?.limit, 'temperature-and-power')
-  })
-}
-{
-  const { files, dirs } = amdTree({
-    '/sys/class/drm/card0/device/pp_dpm_sclk': '0: 500Mhz\n1: 2000Mhz\n',
-    '/sys/class/drm/card0/device/hwmon/hwmon2/freq1_input': '1500000000\n',
-    '/sys/class/drm/card0/device/hwmon/hwmon2/power1_average': 'nope\n'
-  })
-  const [card] = await readGpuSensors(fakeIo(files, dirs, null))
-  ok('uses the hwmon frequency when no level is starred, and a bad power file is absent', () => {
-    assert.equal(card?.clockMHz, 1500)
-    assert.equal(card?.clockMaxMHz, 2000)
-    assert.equal(card?.powerW, null)
-  })
-}
-
-console.log('nvidia command')
-{
-  const files: Record<string, string> = {
-    '/sys/class/drm/card1/device/vendor': '0x10de\n',
-    '/sys/class/drm/card1/device/device': '0x2504\n',
-    '/sys/class/drm/card1/device/uevent': 'DRIVER=nvidia\n',
-    '/sys/class/drm/card1/device/hwmon/hwmon0/temp1_input': '99000\n'
-  }
-  const dirs = {
-    '/sys/class/drm': ['card1'],
-    '/sys/class/drm/card1/device/hwmon': ['hwmon0']
-  }
-  const io = fakeIo(files, dirs, smiRow(QUIET))
-  const [card] = await readGpuSensors(io)
-  ok('prefers nvidia-smi over the hwmon temperature', () => {
-    assert.equal(io.smiCalls, 1)
-    assert.equal(card?.id, 'nvidia0')
-    assert.equal(card?.tempC, 45)
-    assert.equal(card?.name, 'NVIDIA GeForce RTX 3060')
-  })
-}
-{
-  const files: Record<string, string> = {
-    '/sys/class/drm/card1/device/vendor': '0x10de\n',
-    '/sys/class/drm/card1/device/device': '0x2504\n',
-    '/sys/class/drm/card1/device/uevent': 'DRIVER=nouveau\n',
-    '/sys/class/drm/card1/device/hwmon/hwmon0/temp1_input': '55000\n'
-  }
-  const dirs = {
-    '/sys/class/drm': ['card1'],
-    '/sys/class/drm/card1/device/hwmon': ['hwmon0']
-  }
-  const [card] = await readGpuSensors(fakeIo(files, dirs, null))
-  ok('nouveau keeps the hwmon temperature when nvidia-smi is missing', () => {
-    assert.equal(card?.id, 'card1')
-    assert.equal(card?.vendor, 'nvidia')
-    assert.equal(card?.tempC, 55)
-    assert.equal(card?.clockMHz, null)
-    assert.equal(card?.powerW, null)
-  })
-}
-{
-  const io = fakeIo({}, { '/sys/class/drm': [] }, smiRow(QUIET))
-  const [card] = await readGpuSensors(io)
-  ok('with no DRM node, nvidia-smi is still asked', () => {
-    assert.equal(io.smiCalls, 1)
-    assert.equal(card?.vendorId, '0x10de')
-  })
-}
-{
-  const io = fakeIo({}, { '/sys/class/drm': ['card0'] }, 'should-not-run')
-  const sensors = await readGpuSensors(io)
-  ok('an unrelated card is neither AMD nor NVIDIA and does not run nvidia-smi', () => {
-    assert.equal(io.smiCalls, 0)
-    assert.deepEqual(sensors, [])
-  })
-}
 
 console.log(`\n${n} assertions passed`)

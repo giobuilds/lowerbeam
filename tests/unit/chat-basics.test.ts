@@ -1,10 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { conversationMarkdown, exportFileName, matchConversation } from '@shared/chatExport.js'
-import { ConversationStore } from '../../src/main/conversations.js'
-import { SettingsStore } from '../../src/main/settings.js'
 import type { ConversationView } from '@shared/types.js'
 
 let n = 0; const ok = (m: string) => { n++; console.log('  ok', m) }
@@ -45,34 +40,4 @@ console.log('\nsearch matches every word, in titles and messages')
   assert.equal(matchConversation(convo, '   '), null); ok('an empty query matches nothing')
 }
 
-const dir = await mkdtemp(join(tmpdir(), 'chat-basics-'))
-console.log('\nthe store searches every saved conversation')
-{
-  const store = new ConversationStore(join(dir, 'conversations'))
-  await store.init()
-  // Saving stamps updatedAt, so the one saved last is the newest.
-  const b = await store.create()
-  await store.save({ ...b, title: 'Cooking', messages: [msg('user', 'A recipe with river fish') as never] })
-  await new Promise((r) => setTimeout(r, 5))
-  const a = await store.create()
-  await store.save({ ...a, title: 'Thames', messages: [msg('user', 'Tell me about the river') as never] })
-  await writeFile(join(dir, 'conversations', `${crypto.randomUUID()}.json`), '{ not json')
-  const hits = await store.search('river')
-  assert.deepEqual(hits.map((h) => h.title), ['Thames', 'Cooking']); ok('both, newest first, and a corrupt file does not stop it')
-  assert.equal(hits[1]!.where, 'message'); assert.match(hits[1]!.snippet, /river fish/); ok('each with where it matched')
-  assert.deepEqual(await store.search('nothing like this'), []); ok('and nothing when nothing matches')
-}
-
-console.log('\npresets are kept in settings, validated')
-{
-  const settings = new SettingsStore(join(dir, 'settings.json'))
-  await settings.load()
-  assert.deepEqual(settings.current.promptPresets, []); ok('none to start with')
-  await settings.patch({ promptPresets: [{ id: 'p1', name: 'Terse', text: 'Answer in one line.' }] })
-  const reread = new SettingsStore(join(dir, 'settings.json'))
-  assert.equal((await reread.load()).promptPresets[0]?.name, 'Terse'); ok('a saved preset survives a restart')
-  await assert.rejects(() => settings.patch({ promptPresets: [{ id: 'p2', name: '', text: 'x' }] })); ok('a preset with no name is refused')
-}
-
-await rm(dir, { recursive: true, force: true })
 console.log(`\n${n} assertions passed`)

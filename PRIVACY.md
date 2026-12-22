@@ -13,7 +13,7 @@ One switch turns off every request in this table except the reading pane, the li
 
 | Connection | When | What is sent | How to stop it |
 | --- | --- | --- | --- |
-| **GitHub releases** (`github.com`, `api.github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`) | 15 seconds after start, then every 6 hours, in a packaged build. An AppImage then downloads the release; an RPM is only told about it | A request for the latest release's `latest-linux.yml`, and the AppImage when there is a newer one. GitHub sees your IP address and a generic `electron-builder` user agent. The download itself is served from `release-assets.githubusercontent.com` | About → Updates → untick *Check GitHub for new versions*, or the Offline switch. A development build never checks. A download already in progress finishes; the switch refuses the next check |
+| **GitHub releases** (`github.com`, `api.github.com`) | After start, then every 6 hours, in a packaged build. The window is told when a newer release exists | A request for the latest GitHub release. GitHub sees your IP address and `User-Agent: Lowerbeam/<version>`. No token and no other data is sent | About → Updates → untick *Check GitHub for new versions*, or the Offline switch. A development build never checks |
 | **Official llama.cpp build** (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`) | When you click Download or Install on the Server panel. Also once a day, if you turn on *Check for newer official llama.cpp builds*. That check is off until you turn it on, and it only runs while the selected binary is the one Lowerbeam installed. A binary you chose yourself is never checked | Two or three requests to the GitHub API, and one archive download when you click Download or Install. The daily check is only those API requests, not the archive. GitHub sees your IP address and `User-Agent: Lowerbeam/<version>`. No token and no other data is sent. The archive is checked against the sha256 GitHub publishes for that asset | Leave the check off, or untick it on the Server panel beside the managed build. Don't click Download or Install. The Offline switch stops the check and the download. Use your own build, or leave the one already selected |
 | **Hugging Face** (`huggingface.co`) | Only when you use the Models tab: browsing a repository, estimating what fits before downloading, downloading | The repository and file names you browse; a byte-range request for the start of a GGUF file (its header) for the fit estimate; then the file itself. No token or account is sent | Don't use the Models tab, or use the Offline switch. Models already on disk are found without it. The switch stops a download that has started; a partial file is kept so it can resume |
 | **Shared profiles** (`raw.githubusercontent.com`) | When the app starts, and again when you turn the Offline switch back on. A saved copy is used when the request fails or the switch is off | A request for the public catalog of launch profiles. The site sees your IP address and `User-Agent: Lowerbeam`. No measurement, model name, or hardware id is sent | The Offline switch. Nothing is submitted from the app. Share opens an issue form in your browser, and it is sent only if you submit it |
@@ -28,8 +28,7 @@ app. Inference happens in the llama.cpp server on your machine.
 
 ## What is stored, and where
 
-Everything is in one folder, `~/.config/Lowerbeam/` (Electron's *userData*;
-About → Data shows the exact path). The folder is readable by your account
+Everything is in one folder, `~/.config/Lowerbeam/`. About → Data shows the exact path. The folder is readable by your account
 only: files are created 0600 and folders 0700, and anything older is
 tightened when the app starts.
 
@@ -50,7 +49,7 @@ tightened when the app starts.
 | `coding/workspaces/<run>/` | A full copy of the project an edit or run-mode run worked in, with its changes and the undo record | *Discard* on the run, the delete button beside that run, *Delete all coding runs*, or a retention period |
 | `coding/measure/` | Journals and answers from *Measure this model* (on the app's own small sample project, not yours) | *Delete all coding runs* |
 | `coding/local-capability.json`, `coding/model-hashes.json` | Results of measuring a model, and the SHA-256 of model files so they are hashed once | *Delete all app data* |
-| Electron's own folders (`Local Storage`, `Cache`, `Cookies`, …) | Browser storage for the app's window and the reading pane: the pane's width, and cookies and cache from pages opened in it | *Delete all app data* clears them |
+| WebKitGTK storage (`Local Storage`, `Cache`, `Cookies`, …) | Browser storage for the app's window and the reading pane: the pane's width, and cookies and cache from pages opened in it | *Delete all app data* clears them |
 
 **Retention.** Nothing is deleted automatically unless you choose to. About →
 Data → *Keep runs' workspace copies and command output* can be set to 7, 14,
