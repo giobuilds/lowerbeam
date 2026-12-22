@@ -6,7 +6,6 @@ use crate::settings::SettingsStore;
 use crate::supervisor::Supervisor;
 use serde_json::{json, Value};
 use std::fs;
-use std::net::{IpAddr, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,159 +75,14 @@ pub fn builtin_tools() -> Vec<Value> {
 pub fn run_builtin(name: &str, args: &Value, gate: &NetworkGate, searxng: &str) -> Value {
     match name {
         "web_search" => match gate.hold(NetReason::Search) {
-            Err(_) => tool_fail(name, OFFLINE_MESSAGE),
-            Ok(_hold) => search_web(args.get("query").and_then(Value::as_str).unwrap_or(""), searxng),
+            Err(_) => crate::web::tool_fail(name, OFFLINE_MESSAGE),
+            Ok(_hold) => crate::web::run_search(args.get("query").and_then(Value::as_str).unwrap_or(""), searxng),
         },
         "fetch_page" => match gate.hold(NetReason::Page) {
-            Err(_) => tool_fail(name, OFFLINE_MESSAGE),
-            Ok(_hold) => fetch_page(args.get("url").and_then(Value::as_str).unwrap_or("")),
+            Err(_) => crate::web::tool_fail(name, OFFLINE_MESSAGE),
+            Ok(_hold) => crate::web::run_fetch(args.get("url").and_then(Value::as_str).unwrap_or("")),
         },
-        other => tool_fail(other, &format!("There is no tool called {other}.")),
-    }
-}
-
-fn search_web(query: &str, searxng: &str) -> Value {
-    if query.trim().is_empty() {
-        return tool_fail("web_search", "No query was given.");
-    }
-    let url = if searxng.trim().is_empty() {
-        format!(
-            "https://html.duckduckgo.com/html/?q={}",
-            urlencoding(query)
-        )
-    } else {
-        format!(
-            "{}/search?q={}&format=json",
-            searxng.trim_end_matches('/'),
-            urlencoding(query)
-        )
-    };
-    let client = match reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)).build() {
-        Ok(client) => client,
-        Err(err) => return tool_fail("web_search", &err.to_string()),
-    };
-    match client.get(&url).header("user-agent", "Lowerbeam").send() {
-        Ok(response) => {
-            let text = response.text().unwrap_or_default();
-            json!({
-                "ok": true,
-                "summary": format!("Searched “{query}”"),
-                "content": text.chars().take(4000).collect::<String>(),
-                "sources": []
-            })
-        }
-        Err(err) => tool_fail("web_search", &err.to_string()),
-    }
-}
-
-fn fetch_page(url: &str) -> Value {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return tool_fail("fetch_page", "Give a full http or https address.");
-    }
-    if let Some(why) = private_host_reason(url) {
-        return tool_fail("fetch_page", &format!("That address is {why}."));
-    }
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::limited(5))
-        .build()
-    {
-        Ok(client) => client,
-        Err(err) => return tool_fail("fetch_page", &err.to_string()),
-    };
-    match client.get(url).header("user-agent", "Lowerbeam").send() {
-        Ok(response) => {
-            let final_url = response.url().to_string();
-            if let Some(why) = private_host_reason(&final_url) {
-                return tool_fail("fetch_page", &format!("That address is {why}."));
-            }
-            let text = response.text().unwrap_or_default();
-            let stripped = strip_tags(&text);
-            json!({
-                "ok": true,
-                "summary": format!("Read {final_url}"),
-                "content": stripped.chars().take(6000).collect::<String>(),
-                "sources": [{ "title": final_url, "url": final_url }]
-            })
-        }
-        Err(err) => tool_fail("fetch_page", &err.to_string()),
-    }
-}
-
-fn tool_fail(name: &str, message: &str) -> Value {
-    json!({ "ok": false, "summary": format!("{name} failed"), "content": message })
-}
-
-fn urlencoding(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*byte as char),
-            b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
-fn strip_tags(html: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for ch in html.chars() {
-        match ch {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            _ if !in_tag => out.push(ch),
-            _ => {}
-        }
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-pub fn private_host_reason(url: &str) -> Option<String> {
-    let parsed = url::Url::parse(url).ok()?;
-    let host = parsed.host_str()?.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") {
-        return Some("on this computer".into());
-    }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        return blocked_address(ip);
-    }
-    if let Ok(addrs) = (host.as_str(), 80).to_socket_addrs() {
-        for addr in addrs {
-            if let Some(why) = blocked_address(addr.ip()) {
-                return Some(why);
-            }
-        }
-    }
-    None
-}
-
-fn blocked_address(ip: IpAddr) -> Option<String> {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            if o[0] == 127 {
-                Some("on this computer".into())
-            } else if o[0] == 10 || (o[0] == 192 && o[1] == 168) || (o[0] == 172 && (16..=31).contains(&o[1])) {
-                Some("on the local network".into())
-            } else if o[0] == 169 && o[1] == 254 {
-                Some("a link-local address".into())
-            } else if o[0] == 0 {
-                Some("an unspecified address".into())
-            } else {
-                None
-            }
-        }
-        IpAddr::V6(v6) => {
-            if v6.is_loopback() {
-                Some("on this computer".into())
-            } else if v6.is_unique_local() || v6.is_unicast_link_local() {
-                Some("on the local network".into())
-            } else {
-                None
-            }
-        }
+        other => crate::web::tool_fail(other, &format!("There is no tool called {other}.")),
     }
 }
 
@@ -412,7 +266,7 @@ impl Reader {
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return self.state();
         }
-        if let Some(why) = private_host_reason(url) {
+        if let Some(why) = crate::web::private_host_reason(url) {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             *state = json!({
                 "open": true,
@@ -528,17 +382,5 @@ pub fn context_menu_send(command: &Value) {
         if let Some(text) = command.get("text").and_then(Value::as_str) {
             let _ = Command::new("wl-copy").arg(text).spawn();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn private_hosts_are_named() {
-        assert_eq!(private_host_reason("http://127.0.0.1/slots").as_deref(), Some("on this computer"));
-        assert_eq!(private_host_reason("http://192.168.1.1/").as_deref(), Some("on the local network"));
-        assert!(private_host_reason("https://example.com").is_none());
     }
 }
