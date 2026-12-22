@@ -102,7 +102,7 @@ pub struct SsmShape {
     pub conv_kernel: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GgufMetadata {
     pub path: String,
     pub file_name: String,

@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -18,6 +19,14 @@ use tauri::{AppHandle, Manager};
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static SOCKET: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// A `serve` or `run` holds the lock with no window to bring forward.
+static HEADLESS: AtomicBool = AtomicBool::new(false);
+
+/// Call before `acquire` when this process will never open a window. A second
+/// launch is then answered at once instead of after waiting for a window.
+pub fn set_headless() {
+    HEADLESS.store(true, Ordering::SeqCst);
+}
 
 pub enum Acquire {
     Primary(InstanceLock),
@@ -138,6 +147,9 @@ fn spawn_listener(listener: UnixListener) {
 }
 
 fn focus_window() {
+    if HEADLESS.load(Ordering::SeqCst) {
+        return;
+    }
     // The second launch can arrive before the window exists. Wait briefly.
     for _ in 0..50 {
         if let Some(app) = APP.get() {
