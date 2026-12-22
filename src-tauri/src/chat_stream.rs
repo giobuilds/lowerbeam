@@ -43,7 +43,7 @@ pub struct StreamDone {
 
 #[derive(Default)]
 pub struct StreamHub {
-    cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
 }
 
 impl StreamHub {
@@ -59,8 +59,11 @@ impl StreamHub {
             .unwrap_or_else(|e| e.into_inner())
             .insert(stream_id.clone(), cancel.clone());
         let id = stream_id.clone();
+        let cancels = Arc::clone(&self.cancels);
         std::thread::spawn(move || {
             run_stream(&app, &id, request, cancel);
+            // A finished stream has nothing left to abort.
+            cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         });
         Ok(stream_id)
     }
@@ -69,11 +72,6 @@ impl StreamHub {
         if let Some(flag) = self.cancels.lock().unwrap_or_else(|e| e.into_inner()).get(stream_id) {
             flag.store(true, Ordering::SeqCst);
         }
-    }
-
-    #[allow(dead_code)]
-    fn finish(&self, stream_id: &str) {
-        self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(stream_id);
     }
 }
 
@@ -205,7 +203,9 @@ pub fn stream_chat(
         return Err("The server sent a response with no headers.".into());
     }
     if !(200..300).contains(&status) {
-        let text = String::from_utf8_lossy(&body_bytes);
+        // The error is JSON, and a chunked one has to be unwrapped to be read.
+        let raw = if chunked { decode_chunked(&mut body_bytes).unwrap_or_default() } else { take_all(&mut body_bytes) };
+        let text = String::from_utf8_lossy(&raw);
         return Err(describe_http_error(status, &text));
     }
     if chunked {
@@ -383,6 +383,33 @@ fn decode_chunked(buf: &mut Vec<u8>) -> Result<Vec<u8>, String> {
 }
 
 fn build_body(request: &Value) -> Result<String, String> {
+    serde_json::to_string(&body_value(request)).map_err(|e| e.to_string())
+}
+
+/// What a constraint adds to a request: the OpenAI form for a schema and
+/// llama-server's own for a grammar, with thinking off. A thinking model starts
+/// its reply in a reasoning block, and llama.cpp then files the constrained
+/// text under reasoning and leaves the reply empty. A template without the
+/// switch ignores it. This matches `constraintFields` in src/shared.
+fn constraint_fields(constraint: &Value) -> Option<Value> {
+    let thinking_off = json!({ "enable_thinking": false });
+    match constraint.get("kind").and_then(Value::as_str)? {
+        "json" => Some(json!({
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": { "name": "reply", "schema": constraint.get("schema")? }
+            },
+            "chat_template_kwargs": thinking_off
+        })),
+        "grammar" => Some(json!({
+            "grammar": constraint.get("grammar").and_then(Value::as_str)?,
+            "chat_template_kwargs": thinking_off
+        })),
+        _ => None,
+    }
+}
+
+fn body_value(request: &Value) -> Value {
     let mut body = json!({
         "messages": request.get("messages").cloned().unwrap_or(json!([])),
         "stream": true,
@@ -410,7 +437,18 @@ fn build_body(request: &Value) -> Result<String, String> {
             body["tool_choice"] = json!("auto");
         }
     }
-    serde_json::to_string(&body).map_err(|e| e.to_string())
+    if let Some(fields) = request.get("constraint").and_then(constraint_fields) {
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            body[key] = value.clone();
+        }
+    }
+    // After the constraint, so a caller can turn thinking off on a free-text
+    // request too. Summaries have a small token cap, and a thinking model
+    // spends it before it writes anything.
+    if request.get("thinking").and_then(Value::as_bool) == Some(false) {
+        body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+    }
+    body
 }
 
 fn describe_http_error(status: u16, body: &str) -> String {
@@ -442,6 +480,65 @@ mod tests {
             let _ = stream.write_all(script.as_bytes());
         });
         port
+    }
+
+    fn body(extra: Value) -> Value {
+        let mut request = json!({ "messages": [{ "role": "user", "content": "hi" }] });
+        for (key, value) in extra.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        body_value(&request)
+    }
+
+    #[test]
+    fn a_json_schema_constraint_is_sent_with_thinking_off() {
+        let sent = body(json!({ "constraint": { "kind": "json", "schema": { "type": "object" } } }));
+        assert_eq!(sent["response_format"]["type"], "json_schema");
+        assert_eq!(sent["response_format"]["json_schema"]["name"], "reply");
+        assert_eq!(sent["response_format"]["json_schema"]["schema"]["type"], "object");
+        assert_eq!(sent["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(sent.get("grammar").is_none());
+    }
+
+    #[test]
+    fn a_grammar_constraint_is_sent_as_llama_servers_own_field() {
+        let sent = body(json!({ "constraint": { "kind": "grammar", "grammar": "root ::= \"yes\" | \"no\"" } }));
+        assert_eq!(sent["grammar"], "root ::= \"yes\" | \"no\"");
+        assert_eq!(sent["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(sent.get("response_format").is_none());
+    }
+
+    #[test]
+    fn free_text_is_left_alone_and_thinking_off_is_honoured_by_itself() {
+        let plain = body(json!({}));
+        assert!(plain.get("chat_template_kwargs").is_none());
+        assert!(plain.get("response_format").is_none());
+        assert!(plain.get("grammar").is_none());
+        // null (what the view sends when it does not mind) and true change nothing.
+        assert!(body(json!({ "constraint": null, "thinking": null })).get("chat_template_kwargs").is_none());
+        assert!(body(json!({ "thinking": true })).get("chat_template_kwargs").is_none());
+        let quiet = body(json!({ "thinking": false }));
+        assert_eq!(quiet["chat_template_kwargs"]["enable_thinking"], false);
+        assert!(quiet.get("response_format").is_none());
+    }
+
+    #[test]
+    fn a_malformed_constraint_adds_nothing() {
+        for constraint in [json!({ "kind": "json" }), json!({ "kind": "grammar" }), json!({ "kind": "xml" }), json!("json")] {
+            let sent = body(json!({ "constraint": constraint }));
+            assert!(sent.get("response_format").is_none() && sent.get("grammar").is_none());
+            assert!(sent.get("chat_template_kwargs").is_none());
+        }
+    }
+
+    #[test]
+    fn tools_and_a_constraint_can_travel_together() {
+        let sent = body(json!({
+            "tools": [{ "type": "function", "function": { "name": "x" } }],
+            "constraint": { "kind": "grammar", "grammar": "root ::= \"a\"" }
+        }));
+        assert_eq!(sent["tool_choice"], "auto");
+        assert_eq!(sent["grammar"], "root ::= \"a\"");
     }
 
     #[test]
@@ -538,6 +635,33 @@ mod tests {
         let done = events.iter().find(|(name, _)| name == "chat:stream-done").unwrap();
         assert_eq!(done.1["finishReason"], "aborted");
         assert!(!events.iter().any(|(name, payload)| name == "chat:stream-delta" && payload["text"] == "lo"));
+    }
+
+    fn failing_stream(response: String) -> String {
+        let leaked: &'static str = Box::leak(response.into_boxed_str());
+        let port = serve(leaked);
+        stream_chat(
+            "se",
+            &json!({ "url": format!("http://127.0.0.1:{port}"), "messages": [], "settings": {} }),
+            &AtomicBool::new(false),
+            |_, _| {},
+        )
+        .unwrap_err()
+    }
+
+    #[test]
+    fn a_chunked_error_body_is_read_for_its_message() {
+        let body = r#"{"error":{"message":"the request exceeds the available context size"}}"#;
+        let chunked = format!(
+            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\n\r\n",
+            body.len()
+        );
+        assert_eq!(failing_stream(chunked), "the request exceeds the available context size");
+        let plain = format!(
+            "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        assert_eq!(failing_stream(plain), "the request exceeds the available context size");
     }
 
     #[test]
