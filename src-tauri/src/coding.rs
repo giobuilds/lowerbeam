@@ -2,7 +2,9 @@
 
 use crate::atomic::{ensure_private_dir, PRIVATE_FILE};
 use crate::conversations::{now_ms, uuid_v4};
+use crate::edit_match::{common_indent, level_note, locate, reindent, uniform_leading_delta};
 use crate::grant::{visible_at, Grant, Resolved};
+use crate::repeat_guard::RepeatGuard;
 use crate::workspace::Workspace;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -287,6 +289,7 @@ impl CodingSupervisor {
             json!({"role":"system","content":"You work inside one project. Use tools to list, search and read files. Stay inside the project."}),
             json!({"role":"user","content": task}),
         ];
+        let mut guard = RepeatGuard::new();
         let mut denials = 0u32;
         let mut answer = String::new();
         let mut outcome = "answered";
@@ -323,7 +326,14 @@ impl CodingSupervisor {
                 answer = content;
                 break;
             }
+            if let Some(stop) = guard.observe_prose(&content) {
+                emit(stop.event());
+                outcome = stop.reason.unwrap_or("repeating_text");
+                answer = stop.stop_answer().to_string();
+                break;
+            }
             messages.push(choice);
+            let mut stopped = false;
             for call in tool_calls {
                 let call_id = call.get("id").and_then(Value::as_str).unwrap_or("call").to_string();
                 let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or("").to_string();
@@ -338,7 +348,27 @@ impl CodingSupervisor {
                     denials += 1;
                 }
                 emit(tool_result_event(&call_id, &result));
-                messages.push(json!({"role":"tool","tool_call_id": call_id, "content": result.content}));
+                if result.ok && (name == "edit_file" || name == "write_file") {
+                    guard.note_write(&name, &args);
+                }
+                let notice = guard.observe_call(&name, &args, &result.content, result.ok);
+                if let Some(notice) = &notice {
+                    emit(notice.event());
+                }
+                let shown = match notice.as_ref().and_then(|n| n.note.as_ref()) {
+                    Some(note) => format!("{}\n\n{note}", result.content),
+                    None => result.content.clone(),
+                };
+                messages.push(json!({"role":"tool","tool_call_id": call_id, "content": shown}));
+                if let Some(stop) = notice.filter(|n| n.reason.is_some()) {
+                    outcome = stop.reason.unwrap_or("repeating");
+                    answer = stop.stop_answer().to_string();
+                    stopped = true;
+                    break;
+                }
+            }
+            if stopped {
+                break;
             }
             if round == MAX_ROUNDS {
                 outcome = "rounds";
@@ -763,42 +793,67 @@ fn write_file(grant: &Grant, path: &str, content: &str) -> ToolOut {
 }
 
 fn edit_file(grant: &Grant, path: &str, find: &str, replace: &str) -> ToolOut {
-    match grant.resolve_for_write(path) {
-        Resolved::Err { denied, reason } => ToolOut {
-            ok: false,
-            denied,
-            content: reason,
-        },
-        Resolved::Ok { path, relative } => {
-            let Ok(text) = fs::read_to_string(&path) else {
-                return ToolOut {
-                    ok: false,
-                    denied: false,
-                    content: format!("{relative} is not a text file."),
-                };
-            };
-            let count = text.matches(find).count();
-            if count != 1 {
-                return ToolOut {
-                    ok: false,
-                    denied: false,
-                    content: format!("find matched {count} times"),
-                };
-            }
-            let next = text.replacen(find, replace, 1);
-            match fs::write(&path, next) {
-                Ok(()) => ToolOut {
-                    ok: true,
-                    denied: false,
-                    content: format!("edited {relative}"),
-                },
-                Err(err) => ToolOut {
-                    ok: false,
-                    denied: false,
-                    content: err.to_string(),
-                },
-            }
-        }
+    let fail = |content: String| ToolOut { ok: false, denied: false, content };
+    if path.is_empty() {
+        return fail("Give a path to edit.".into());
+    }
+    if find.is_empty() {
+        return fail("Give the exact text to find.".into());
+    }
+    let (path, relative) = match grant.resolve_for_write(path) {
+        Resolved::Err { denied, reason } => return ToolOut { ok: false, denied, content: reason },
+        Resolved::Ok { path, relative } => (path, relative),
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return fail(format!("{relative} does not exist or is not a text file. Use write_file to create a file."));
+    };
+
+    // Exact first, then looser matches. A uniform indentation offset is the
+    // one a model cannot see in numbered read output, so that case keeps the
+    // file's indentation. Any other looser match writes `replace` as given.
+    // A change in relative indentation is not a match.
+    let located = locate(&text, find);
+    if located.matches.len() > 1 {
+        let lines: Vec<String> = located.matches.iter().map(|m| m.line.to_string()).collect();
+        return fail(format!(
+            "Ambiguous in {relative}: the text to find appears more than once, at lines {}. Include more surrounding lines so it is unique.",
+            lines.join(", ")
+        ));
+    }
+    let Some(hit) = located.matches.first() else {
+        let near = located.closest_line.map(|line| format!(" The closest line is {line}.")).unwrap_or_default();
+        return fail(format!("Not found in {relative}: the text to find does not appear. Read the file again and copy the passage exactly.{near}"));
+    };
+    if hit.level >= 3 && !uniform_leading_delta(&text, find, hit) {
+        return fail(format!(
+            "Found in {relative} at line {}, but the relative indentation differs. Copy the indentation as the file has it.",
+            hit.line
+        ));
+    }
+    // Levels 3 and 4 ignore leading space, so the file's own indent is kept.
+    let indent = (hit.level >= 3).then(|| common_indent(&text[hit.start..hit.end].split('\n').collect::<Vec<_>>()));
+    let replacement = match &indent {
+        Some(indent) => reindent(replace, find, indent),
+        None => replace.to_string(),
+    };
+    let next = format!("{}{replacement}{}", &text[..hit.start], &text[hit.end..]);
+    if let Err(err) = fs::write(&path, next) {
+        return fail(err.to_string());
+    }
+    let note = match (&indent, level_note(hit.level)) {
+        (Some(_), _) => " (indentation taken from the file)".to_string(),
+        (None, "") => String::new(),
+        (None, note) => format!(" {note}"),
+    };
+    ToolOut {
+        ok: true,
+        denied: false,
+        content: format!(
+            "Edited {relative} at line {}: {} line(s) replaced by {}{note}.",
+            hit.line,
+            find.split('\n').count(),
+            replace.split('\n').count()
+        ),
     }
 }
 
@@ -809,7 +864,11 @@ fn agent_tools(mode: &str) -> Vec<Value> {
         tool("read", "Read a file", json!({"path":{"type":"string"}})),
     ];
     if mode == "edit" || mode == "run" {
-        tools.push(tool("edit_file", "Edit a file", json!({"path":{"type":"string"},"find":{"type":"string"},"replace":{"type":"string"}})));
+        tools.push(tool(
+            "edit_file",
+            "Replace one passage in a file. `find` must appear exactly once, so include enough surrounding lines to make it unique. Read the file first; if the edit is refused as not found or ambiguous, read it again and retry with the text as it actually is. A trailing space or a curly quote can still match; a change in relative indentation cannot.",
+            json!({"path":{"type":"string"},"find":{"type":"string"},"replace":{"type":"string"}}),
+        ));
         tools.push(tool("write_file", "Write a file", json!({"path":{"type":"string"},"content":{"type":"string"}})));
     }
     tools
@@ -1073,5 +1132,199 @@ mod tests {
         let denied = run_agent_tool(&grant, "read", &json!({"path":"../secret.txt"}), "inspect");
         assert!(denied.denied);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    fn scratch(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("lb-{label}-{}-{nanos}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        base
+    }
+
+    fn edit(grant: &Grant, find: &str, replace: &str) -> ToolOut {
+        edit_file(grant, "a.txt", find, replace)
+    }
+
+    #[test]
+    fn edit_file_forgives_a_curly_quote_and_says_so() {
+        let base = scratch("edit-curly");
+        fs::write(base.join("a.txt"), "const name = \u{201C}ada\u{201D}\n").unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let done = edit(&grant, "const name = \"ada\"", "const name = \"bea\"");
+        assert!(done.ok, "{}", done.content);
+        assert!(done.content.contains("indentation taken from the file"), "{}", done.content);
+        assert_eq!(fs::read_to_string(base.join("a.txt")).unwrap(), "const name = \"bea\"\n");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn edit_file_keeps_the_files_indentation_for_a_uniform_offset() {
+        let base = scratch("edit-indent");
+        fs::write(base.join("a.txt"), "    fn a() {\n        body();\n    }\n").unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let done = edit(&grant, "fn a() {\n    body();\n}", "fn a() {\n    other();\n}");
+        assert!(done.ok, "{}", done.content);
+        assert_eq!(fs::read_to_string(base.join("a.txt")).unwrap(), "    fn a() {\n        other();\n    }\n");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn edit_file_forgives_trailing_space_and_keeps_the_replacement_as_given() {
+        let base = scratch("edit-trailing");
+        fs::write(base.join("a.txt"), "alpha \nbeta\ngamma\n").unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let done = edit(&grant, "alpha\nbeta", "ALPHA\nBETA");
+        assert!(done.ok, "{}", done.content);
+        assert!(done.content.contains("level 2"), "{}", done.content);
+        assert_eq!(fs::read_to_string(base.join("a.txt")).unwrap(), "ALPHA\nBETA\ngamma\n");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn edit_file_refuses_a_relative_indentation_change() {
+        let base = scratch("edit-relative");
+        fs::write(base.join("a.txt"), "    fn a() {\n        body();\n    }\n").unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let refused = edit(&grant, "fn a() {\nbody();\n}", "x");
+        assert!(!refused.ok);
+        assert!(refused.content.contains("relative indentation differs"), "{}", refused.content);
+        assert!(refused.content.contains("line 1"), "{}", refused.content);
+        assert_eq!(fs::read_to_string(base.join("a.txt")).unwrap(), "    fn a() {\n        body();\n    }\n");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn edit_file_names_the_lines_when_a_passage_is_ambiguous() {
+        let base = scratch("edit-ambiguous");
+        fs::write(base.join("a.txt"), "alpha\nbeta\nalpha\n").unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let refused = edit(&grant, "alpha", "x");
+        assert!(!refused.ok);
+        assert!(refused.content.contains("lines 1, 3"), "{}", refused.content);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn edit_file_miss_names_a_nearby_line_and_changes_nothing() {
+        let base = scratch("edit-miss");
+        fs::write(base.join("a.txt"), "one\nconst name = 1\nthree\n").unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let missing = edit(&grant, "const missing = 1", "x");
+        assert!(!missing.ok);
+        assert!(missing.content.starts_with("Not found"), "{}", missing.content);
+        assert!(missing.content.contains("closest line is 2"), "{}", missing.content);
+        let empty = edit(&grant, "", "x");
+        assert!(empty.content.contains("exact text"), "{}", empty.content);
+        let gone = edit_file(&grant, "nope.txt", "a", "b");
+        assert!(gone.content.contains("write_file"), "{}", gone.content);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A model that answers every request with the same tool call, on a real socket.
+    fn model_that_repeats(call: Value) -> (String, Arc<AtomicBool>) {
+        use std::io::{BufRead, BufReader, Read};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = done.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let Ok(mut stream) = stream else { break };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0u8; length];
+                let _ = reader.read_exact(&mut body);
+                let reply = json!({
+                    "choices": [{ "message": { "role": "assistant", "content": "", "tool_calls": [call.clone()] }, "finish_reason": "tool_calls" }]
+                })
+                .to_string();
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            }
+        });
+        (url, done)
+    }
+
+    fn drive_to_the_end(label: &str, call: Value) -> (CodingRunSummary, Vec<Value>) {
+        let base = scratch(label);
+        fs::create_dir_all(base.join("project")).unwrap();
+        fs::write(base.join("project/note.txt"), "hello\n").unwrap();
+        // Beside the project, not inside it: the app refuses its own data folder as a project.
+        let data = base.with_file_name(format!("{}-data", base.file_name().unwrap().to_string_lossy()));
+        let supervisor = Arc::new(CodingSupervisor::open(data.join("coding")));
+        let (url, done) = model_that_repeats(call);
+        let (run, _) = supervisor
+            .start(
+                CodingStartRequest {
+                    project_root: base.join("project").to_string_lossy().into_owned(),
+                    task: "look".into(),
+                    mode: "inspect".into(),
+                    model: None,
+                    grant: None,
+                    repo_map: false,
+                    repo_map_tool: false,
+                    snapshot: false,
+                    snapshot_trigger_share: None,
+                    snapshot_keep_share: None,
+                },
+                url.clone(),
+                None,
+                "mock".into(),
+            )
+            .unwrap();
+        let started = std::time::Instant::now();
+        let finished = loop {
+            let current = supervisor.list().into_iter().find(|r| r.id == run.id).unwrap();
+            if current.outcome != "running" {
+                break current;
+            }
+            assert!(started.elapsed() < Duration::from_secs(20), "the run never ended");
+            thread::sleep(Duration::from_millis(20));
+        };
+        let events = supervisor.events(&run.id);
+        done.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&data);
+        (finished, events)
+    }
+
+    /// Before the guard a model stuck on one call burned every round, twelve of them.
+    #[test]
+    fn a_run_that_repeats_the_same_call_is_nudged_then_stopped() {
+        let call = json!({ "id": "c1", "type": "function", "function": { "name": "read", "arguments": "{\"path\":\"note.txt\"}" } });
+        let (run, events) = drive_to_the_end("repeat-call", call);
+        assert_eq!(run.outcome, "repeating");
+        assert_eq!(run.rounds, 3, "nudged on the second, stopped on the third");
+        assert_eq!(run.answer, "Stopped because the same tool call was made again.");
+        let guards: Vec<(&str, u64)> = events
+            .iter()
+            .filter(|e| e["type"] == "repeat_guard")
+            .map(|e| (e["action"].as_str().unwrap(), e["count"].as_u64().unwrap()))
+            .collect();
+        assert_eq!(guards, vec![("nudge", 2), ("stop", 3)]);
+        let finished = events.iter().find(|e| e["type"] == "run.finished").unwrap();
+        assert_eq!(finished["outcome"], "repeating");
+    }
+
+    #[test]
+    fn a_run_that_keeps_hitting_the_same_error_is_stopped() {
+        // A different file each time would defeat the same-call rule; one error text does not.
+        let call = json!({ "id": "c1", "type": "function", "function": { "name": "nothing_like_it", "arguments": "{}" } });
+        let (run, _) = drive_to_the_end("repeat-error", call);
+        assert!(run.outcome == "repeating" || run.outcome == "repeating_error", "{}", run.outcome);
+        assert!(run.rounds <= 3, "{}", run.rounds);
     }
 }
