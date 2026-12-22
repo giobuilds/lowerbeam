@@ -96,6 +96,31 @@ class H(BaseHTTPRequestHandler):
             req = json.loads(raw.decode() or "{}")
         except Exception:
             req = {}
+        tools = req.get("tools") or []
+        messages = req.get("messages") or []
+        if tools and not req.get("stream"):
+            last = messages[-1] if messages else {}
+            if last.get("role") == "tool":
+                text = str(last.get("content") or "")
+                body = json.dumps({"choices":[{"message":{"role":"assistant","content": text or "done"},"finish_reason":"stop"}]}).encode()
+            else:
+                user = ""
+                for message in reversed(messages):
+                    if message.get("role") == "user":
+                        user = str(message.get("content") or "")
+                        break
+                path = "note.txt"
+                if ".." in user or "secret" in user:
+                    path = "../secret.txt"
+                elif "leak" in user:
+                    path = "leak.txt"
+                body = json.dumps({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments": json.dumps({"path": path})}}]},"finish_reason":"tool_calls"}]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if req.get("stream"):
             self.send_response(200)
             self.send_header("content-type", "text/event-stream")

@@ -24,7 +24,7 @@ use crate::types::{
     PlanRequest, RouterLaunch, RouterPlanModel, RouterPlanView, ServerStatus,
 };
 use crate::vram_planner::{plan_vram, router_worst_case, ComputeProfile, PlanInput, Speculation};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +43,12 @@ pub struct Runtime {
     pub conversations: ConversationStore,
     pub downloads: Arc<DownloadManager>,
     pub streams: StreamHub,
+    pub mcp: Arc<crate::mcp::McpRegistry>,
+    pub coding: Arc<crate::coding::CodingSupervisor>,
+    pub updater: Arc<crate::updater::Updater>,
+    pub slots: crate::phase5::SlotCache,
+    pub bench: crate::phase5::BenchRunner,
+    pub reader: crate::phase5::Reader,
 }
 
 impl Runtime {
@@ -85,18 +91,69 @@ impl Runtime {
             history_from_settings(settings),
             crate::paths::settings_path(&data_dir),
         ));
+        let persist_path = crate::paths::settings_path(&data_dir);
+        let mcp = Arc::new(crate::mcp::McpRegistry::new(move |configs| {
+            if let Ok(text) = std::fs::read_to_string(&persist_path) {
+                if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
+                    value["mcpServers"] = serde_json::to_value(configs).unwrap_or(Value::Array(vec![]));
+                    let _ = crate::atomic::write_file_atomic(&persist_path, &serde_json::to_string_pretty(&value).unwrap_or_default());
+                }
+            }
+        }));
+        let app_mcp = app.clone();
+        let mcp_for_event = mcp.clone();
+        mcp.set_listener(Arc::new(move || {
+            let _ = app_mcp.emit(
+                "mcp:changed",
+                json!({ "configs": mcp_for_event.configs(), "states": mcp_for_event.states() }),
+            );
+        }));
+        let saved = current
+            .get("mcpServers")
+            .cloned()
+            .unwrap_or(Value::Array(vec![]));
+        if let Ok(configs) = crate::mcp::parse_configs(&saved) {
+            mcp.apply(configs, network.is_offline());
+        }
+        let coding = Arc::new(crate::coding::CodingSupervisor::open(data_dir.join("coding")));
+        let app_event = app.clone();
+        let app_runs = app.clone();
+        let app_measure = app.clone();
+        coding.set_hooks(
+            Arc::new(move |event| {
+                let _ = app_event.emit("coding:event", event);
+            }),
+            Arc::new(move |runs| {
+                let _ = app_runs.emit("coding:runs-changed", runs);
+            }),
+            Arc::new(move |progress| {
+                let _ = app_measure.emit("coding:measure", progress);
+            }),
+        );
+        let packaged = !cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() || crate::updater::test_feed().is_some();
+        let updater = Arc::new(crate::updater::Updater::new(
+            current.get("updateChecks").and_then(Value::as_bool).unwrap_or(true),
+            offline.clone(),
+            packaged,
+        ));
         Self {
             supervisor,
             discovered: Mutex::new(discovered),
             models: Mutex::new(None),
             fit_cache: Mutex::new(HashMap::new()),
-            data_dir,
+            data_dir: data_dir.clone(),
             offline,
             download_cancel: Arc::new(AtomicBool::new(false)),
             download_running: AtomicBool::new(false),
             conversations,
             downloads,
             streams: StreamHub::new(),
+            mcp,
+            coding,
+            updater,
+            slots: crate::phase5::SlotCache::open(data_dir.join("slots")),
+            bench: crate::phase5::BenchRunner::new(),
+            reader: crate::phase5::Reader::new(),
         }
     }
 
@@ -443,6 +500,8 @@ impl Runtime {
 
     pub fn shutdown(&self) {
         self.cancel_download();
+        self.mcp.shutdown();
+        self.coding.shutdown();
         self.supervisor.shutdown();
     }
 

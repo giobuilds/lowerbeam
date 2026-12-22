@@ -359,7 +359,7 @@ assert.equal(probed.electron, 'Tauri 2')
 assert.equal(probed.chrome, 'WebKitGTK')
 assert.equal(probed.name, 'Lowerbeam')
 assert.equal(stray, 4)
-ok('unimplemented commands stay on the mock, live Phase 3 and Phase 4 commands invoke, and about() performs the live shell_info invoke')
+ok('live Phase 3, Phase 4, and Phase 5 commands invoke, and about() performs the live shell_info invoke')
 
 const missing = createTauriLlama({
   live: new Set(['server_status', SHELL_INFO_COMMAND]),

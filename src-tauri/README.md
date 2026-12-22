@@ -8,7 +8,10 @@ window. Phase 3 starts llama-server, probes this machine, plans VRAM from a
 GGUF header, and downloads the official llama.cpp build. Phase 4 lists and
 deletes local models, searches and downloads from Hugging Face, streams Chat
 replies through the Rust backend, and saves conversations in the same data
-folder. MCP, coding, and the app updater still answer from the mock.
+folder. Phase 5 runs MCP servers, coding workspace tools, Chat tools, the
+reading-pane helpers, and the GitHub release check from the same Rust
+backend. Offline mode still blocks the update check and remote HTTP MCP
+servers.
 
 `XDG_CONFIG_HOME` and `LOWERBEAM_DATA_DIR` move the data folder. Files are
 created 0600 and folders 0700. The Electron app is unchanged and remains the
