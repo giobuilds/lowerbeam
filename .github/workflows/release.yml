@@ -68,6 +68,15 @@ jobs:
             echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version}"
             exit 1
           fi
+          # The app reads its version from Cargo.toml and names its packages from
+          # tauri.conf.json; a tag on a different number ships a binary that
+          # thinks it is the old release.
+          for file in src-tauri/Cargo.toml src-tauri/tauri.conf.json; do
+            if ! grep -Eq "^[[:space:]]*\"?version\"?[[:space:]]*[=:][[:space:]]*\"${version}\"" "$file"; then
+              echo "::error::${file} is not at version ${version}; run npm run release:prepare"
+              exit 1
+            fi
+          done
           # Annotated: it records who released, when and why; a lightweight tag is just a pointer.
           if [ "$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${GITHUB_REF_NAME}" --jq .object.type)" != "tag" ]; then
             echo "::error::${GITHUB_REF_NAME} is a lightweight tag; use git tag -a ${GITHUB_REF_NAME} -m \"Lowerbeam ${version}\""
