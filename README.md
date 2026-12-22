@@ -15,7 +15,7 @@ Lowerbeam helps you get the most out of local models on an 8 GB card. It sets up
 
 - **Fits your card.** VRAM and speed estimates before you download, tuned launch settings, and clear reasons when something won't fit.
 - **Ready in five minutes.** It finds llama.cpp, or downloads and verifies the official build. No terminal needed.
-- **Chat, tools and coding.** Chat with compaction for long conversations, web tools, MCP servers, and a sandboxed coding mode that only ever edits a copy of your project.
+- **Chat, tools and coding.** Chat with compaction for long conversations, web tools, MCP servers, and a coding mode that only ever edits a copy of your project.
 - **Yours.** Everything runs locally, with no telemetry.
 
 Lowerbeam uses the official llama.cpp builds and never forks or bundles them. It runs on Linux (x86_64) today.
@@ -43,11 +43,11 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 | Area | What it covers |
 | --- | --- |
 | **Server** | Launch llama.cpp, live log, GPU temperature, power, clock and VRAM, crash hints, binary check that actually generates tokens |
-| **Local API** | OpenAI-compatible endpoint for editors and agents (`lowerbeam serve`) |
+| **Local API** | OpenAI-compatible endpoint for editors and agents. `lowerbeam serve` starts the last launched model with no window |
 | **Models** | Scan GGUF on disk, VRAM estimate (or `--fit`), remembered launch settings. A shared profile is only a starting point |
 | **Chat** | Streaming markdown, search/export, images, JSON/GBNF constraints, compaction |
 | **Downloads** | Hugging Face search with fit and rough speed before you pull |
-| **Coding** | Inspect a project, or edit in a copy you review and apply; optional sandboxed `run` |
+| **Coding** | Inspect a project, or edit in a copy you review and apply. `lowerbeam run --task "..."` does a run from the terminal. Running commands in a sandbox is not in this build yet |
 | **MCP** | Extra tools from stdin/stdout MCP servers |
 | **Tuning** | `llama-bench` sweep for throughput settings |
 
@@ -63,7 +63,7 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 | GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU) |
 | Memory | Enough for the model you launch; the Server tab says what fits first |
 
-*Edit and run* also needs bubblewrap and unprivileged user namespaces. Other coding modes work without them.
+*Edit and run* is not in this build yet. When it returns it will need bubblewrap and unprivileged user namespaces. Inspect and Edit work without them.
 
 ## Build from source
 
