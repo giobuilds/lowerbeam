@@ -31,6 +31,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
+/// Save the MCP server list through the app's settings store. Writing the
+/// file beside it would leave the store's cache without the change, and the
+/// next unrelated save would write the old list back.
+pub fn persist_mcp_servers(settings: &SettingsStore, configs: &[crate::mcp::McpServerConfig]) {
+    let _ = settings.patch(&json!({ "mcpServers": configs }));
+}
+
 pub struct Runtime {
     pub supervisor: Supervisor,
     pub discovered: Mutex<Vec<BinaryInfo>>,
@@ -54,7 +61,7 @@ pub struct Runtime {
 impl Runtime {
     pub fn boot(
         data_dir: PathBuf,
-        settings: &SettingsStore,
+        settings: Arc<SettingsStore>,
         app: AppHandle,
         network: &NetworkGate,
         profiles: Arc<crate::profiles::ProfileStore>,
@@ -83,20 +90,13 @@ impl Runtime {
             ConversationStore::open(std::env::temp_dir().join("lowerbeam-conversations")).expect("conversation folder")
         });
         let downloads = Arc::new(DownloadManager::new(
-            download_dir(settings),
+            download_dir(&settings),
             HfClient::production(offline.clone()),
-            history_from_settings(settings),
-            crate::paths::settings_path(&data_dir),
+            history_from_settings(&settings),
+            Some(settings.clone()),
         ));
-        let persist_path = crate::paths::settings_path(&data_dir);
-        let mcp = Arc::new(crate::mcp::McpRegistry::new(move |configs| {
-            if let Ok(text) = std::fs::read_to_string(&persist_path) {
-                if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
-                    value["mcpServers"] = serde_json::to_value(configs).unwrap_or(Value::Array(vec![]));
-                    let _ = crate::atomic::write_file_atomic(&persist_path, &serde_json::to_string_pretty(&value).unwrap_or_default());
-                }
-            }
-        }));
+        let persist_settings = settings.clone();
+        let mcp = Arc::new(crate::mcp::McpRegistry::new(move |configs| persist_mcp_servers(&persist_settings, configs)));
         let app_mcp = app.clone();
         let mcp_for_event = mcp.clone();
         mcp.set_listener(Arc::new(move || {
@@ -585,4 +585,35 @@ pub fn gpu_sensors() -> Vec<crate::types::GpuSensor> {
 
 pub fn binary_devices(runtime: &Runtime) -> Vec<crate::types::GpuDevice> {
     read_devices(&runtime.supervisor.binary_info())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(label: &str) -> (Arc<SettingsStore>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("lb-rt-{label}-{}-{}", std::process::id(), crate::logs::now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        (Arc::new(SettingsStore::open(dir.join("settings.json"))), dir)
+    }
+
+    /// The MCP list was written to the file beside the settings store, so the
+    /// store's cache never had it, and the next unrelated save (a theme
+    /// change) wrote the old list back.
+    #[test]
+    fn a_saved_mcp_server_survives_the_next_settings_change() {
+        let (settings, dir) = store("mcp");
+        let configs = crate::mcp::parse_configs(&json!([
+            { "id": "files", "name": "Files", "command": "/usr/bin/true", "args": ["--ro"], "enabled": true }
+        ]))
+        .unwrap();
+        persist_mcp_servers(&settings, &configs);
+        settings.patch(&json!({ "theme": "dark" })).unwrap();
+        let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(on_disk["theme"], "dark");
+        assert_eq!(on_disk["mcpServers"][0]["id"], "files");
+        assert_eq!(on_disk["mcpServers"][0]["args"][0], "--ro");
+        assert_eq!(settings.current()["mcpServers"][0]["id"], "files");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
