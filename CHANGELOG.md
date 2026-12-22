@@ -28,6 +28,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A coding run that repeats itself stops. The same call with the same result is nudged once and ends the run the next time, the same error three times in a row ends it whatever the arguments, and so does the same stretch of prose. A successful write clears the count for that path. Before, a stuck model used every one of its twelve rounds.
+- `edit_file` forgives what a model cannot see in numbered output: trailing space, a uniform indentation offset (the file's own indentation is kept), and curly quotes, dashes or non-breaking spaces. A change in relative indentation is still refused. A miss names the closest line, an ambiguous passage lists the lines it appears at, and a looser match says which level matched.
 - Download history and the MCP server list now save through the one settings store the app uses. They were written through a second store on the same file, so the next unrelated save (a theme change, say) wrote the old list back and a forgotten download or an added server could come back.
 - The network badge updates when a request starts and ends. Only the offline switch used to tell the window, so "Fetching a page" and "Web search" never showed while they ran.
 - Searching conversations no longer panics on text with accented or non-Latin letters. The snippet is cut on character boundaries, and a letter that lowercases to a longer form no longer shifts it.
