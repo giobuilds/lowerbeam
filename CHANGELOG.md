@@ -26,6 +26,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `lowerbeam serve` works again. The Tauri build had no command line at all: it opened the window whatever you typed. `serve` now starts the model last launched, or one named with `--model`, keeps it up as the local API until Ctrl+C or SIGTERM, refuses a launch that will not fit or a network listener with no API key, and puts a mixture of experts that does not fit in VRAM in system RAM. `--help` exits 0, a bad invocation exits 2, and a failure exits 1. `lowerbeam run` is recognised but still says it is not in this build; the Coding tab does that job for now.
+- Help and a mistyped option no longer need the app to be closed, and a second launch of the window while `serve` is running exits quietly instead of waiting for a window that does not exist.
 - A launch is saved as a profile again once the server is ready, with the context size llama.cpp chose and how long it took to load. The Tauri build had stopped recording them, so the Models list had no "last used" and a server started from the command line had nothing to resume from.
 - Chat replies set to a JSON schema or a grammar are constrained again, and a reasoning model no longer answers inside its thinking. The Tauri build was dropping both from the request, and also the "no thinking" switch that chat summaries use. An error the server sends in chunks now shows its own message instead of a bare status line.
 - Coding mode no longer crashes when a run shows a tool result. The run record carries each result's summary, whether it was refused, the model's token use and how long the run took.

@@ -5,7 +5,7 @@ use crate::gguf::read_gguf_metadata;
 use crate::gpu::read_host_gpu_sensors;
 use crate::health::run_health_check;
 use crate::llama_manage::{
-    binary_to_probe, delete_managed_dir, forget_managed_build, llama_root, managed_directory, managed_from_settings,
+    delete_managed_dir, forget_managed_build, llama_root, managed_directory, managed_from_settings,
     remember_managed_build, removal_blocked,
 };
 use crate::llama_release::ReleaseClient;
@@ -16,7 +16,7 @@ use crate::hf::{download_dir, history_from_settings, DownloadManager, HfClient};
 use crate::library::{remove_model_and_projector, RemovableModel};
 use crate::models::{library_roots, meta_from_view, scan_models};
 use crate::network::NetworkGate;
-use crate::probe::{missing_binary, probe_all, probe_binary, read_devices, Candidate};
+use crate::probe::{missing_binary, probe_binary, read_devices, Candidate};
 use crate::settings::SettingsStore;
 use crate::supervisor::Supervisor;
 use crate::types::{
@@ -60,14 +60,7 @@ impl Runtime {
         profiles: Arc<crate::profiles::ProfileStore>,
     ) -> Self {
         let current = settings.current();
-        let env_path = std::env::var("LLAMA_SERVER_PATH").ok();
-        let discovered = probe_all(binary_to_probe(&current, env_path.as_deref()).as_deref());
-        let chosen = current
-            .get("binaryPath")
-            .and_then(Value::as_str)
-            .and_then(|path| discovered.iter().find(|b| b.path == path).cloned())
-            .or_else(|| discovered.first().cloned())
-            .unwrap_or_else(missing_binary);
+        let (discovered, chosen) = crate::llama_manage::choose_binary(&current);
         let app_status = app.clone();
         let app_log = app.clone();
         // A launch is worth keeping once it reaches ready, not before.

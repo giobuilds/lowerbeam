@@ -24,6 +24,20 @@ pub fn binary_to_probe(settings: &Value, env_path: Option<&str>) -> Option<Strin
     chosen
 }
 
+/// Every llama.cpp binary that can be found, and the one the app would use:
+/// the one named in settings if it is among them, otherwise the first.
+pub fn choose_binary(settings: &Value) -> (Vec<crate::types::BinaryInfo>, crate::types::BinaryInfo) {
+    let env_path = std::env::var("LLAMA_SERVER_PATH").ok();
+    let discovered = crate::probe::probe_all(binary_to_probe(settings, env_path.as_deref()).as_deref());
+    let chosen = settings
+        .get("binaryPath")
+        .and_then(Value::as_str)
+        .and_then(|path| discovered.iter().find(|b| b.path == path).cloned())
+        .or_else(|| discovered.first().cloned())
+        .unwrap_or_else(crate::probe::missing_binary);
+    (discovered, chosen)
+}
+
 pub fn llama_root(data_dir: &Path) -> PathBuf {
     data_dir.join("llama.cpp")
 }

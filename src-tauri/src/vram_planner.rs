@@ -414,10 +414,7 @@ pub fn plan_vram(input: &PlanInput, free_mib: Option<f64>) -> VramPlanView {
     }
 }
 
-/// Refuses a launch that cannot fit. The Electron app used it for headless
-/// `lowerbeam serve`, which is not ported yet; it is kept, with its test, for
-/// when that comes back.
-#[allow(dead_code)]
+/// Refuses a launch that cannot fit. `lowerbeam serve` has nobody to ask.
 pub fn unfit_reason(plan: &VramPlanView, model_name: &str) -> Option<String> {
     if plan.fits != Some(false) || plan.free_mi_b.is_none() {
         return None;

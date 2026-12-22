@@ -1,12 +1,15 @@
 mod atomic;
 mod bridge;
+mod cli;
 mod chat_stream;
 mod commands;
 mod conversations;
 mod fit;
 mod gguf;
 mod gpu;
+mod headless;
 mod health;
+mod hybrid;
 mod hf;
 mod instance;
 mod llama_manage;
@@ -68,25 +71,59 @@ pub struct AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    // Help and a bad invocation come first, before the data folder is touched
+    // or the lock is taken, so they work while the app is open.
+    let command = cli::parse_cli(&args);
+    match &command {
+        cli::Cli::Help(which) => {
+            println!("{}", cli::help_for(*which));
+            std::process::exit(0);
+        }
+        cli::Cli::Error { message, command } => {
+            eprintln!("{message}");
+            match command {
+                Some(which) => eprintln!("{}", cli::help_for(*which)),
+                None => eprintln!("{}\n\n{}", cli::run_help(), cli::serve_help()),
+            }
+            std::process::exit(2);
+        }
+        _ => {}
+    }
+    let headless = matches!(command, cli::Cli::Run(_) | cli::Cli::Serve(_));
+
     let data_dir = paths::data_dir();
     if let Err(err) = paths::prepare_data_dir(&data_dir) {
         eprintln!("could not create the data folder: {err}");
         std::process::exit(1);
     }
 
-    let args: Vec<String> = std::env::args().collect();
-    let _lock = match instance::acquire(&data_dir, &args) {
+    if headless {
+        instance::set_headless();
+    }
+    let lock = match instance::acquire(&data_dir, &args) {
         instance::Acquire::Primary(lock) => lock,
         instance::Acquire::Secondary { code } => std::process::exit(code),
     };
 
     if let Some(from) = migrate::migrate_legacy_user_data(&data_dir) {
-        println!("carried settings across from {}", from.display());
+        eprintln!("carried settings across from {}", from.display());
     }
     let tightened = atomic::tighten_tree(&data_dir);
     if tightened > 0 {
-        println!("made {tightened} file(s) and folder(s) in the app's data private");
+        eprintln!("made {tightened} file(s) and folder(s) in the app's data private");
     }
+
+    let code = match &command {
+        cli::Cli::Serve(serve) => Some(headless::serve_main(serve, &data_dir)),
+        cli::Cli::Run(run) => Some(headless::run_main(run, &data_dir)),
+        _ => None,
+    };
+    if let Some(code) = code {
+        drop(lock);
+        std::process::exit(code);
+    }
+    let _lock = lock;
 
     let settings = SettingsStore::open(paths::settings_path(&data_dir));
     let profiles = ProfileStore::open(paths::profiles_path(&data_dir));
