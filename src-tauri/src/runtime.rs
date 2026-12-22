@@ -362,11 +362,18 @@ impl Runtime {
     pub fn fit(&self, model_path: &str) -> Option<FitSuggestion> {
         let binary = self.supervisor.binary_info();
         let key = format!("{}::{model_path}", binary.path);
-        let mut cache = self.fit_cache.lock().unwrap_or_else(|e| e.into_inner());
-        cache
-            .entry(key)
-            .or_insert_with(|| fit_params(&binary, model_path))
-            .clone()
+        if let Some(cached) = self.fit_cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return cached.clone();
+        }
+        // `llama fit-params` loads the model and can take half a minute. The
+        // lock is not held meanwhile, so measuring one model never makes
+        // another selection wait behind it.
+        let measured = fit_params(&binary, model_path);
+        self.fit_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, measured.clone());
+        measured
     }
 
     pub fn machine_profile(&self, settings: &SettingsStore) -> MachineProfileView {

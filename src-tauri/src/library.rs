@@ -7,7 +7,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Unlink one library path. Returns the bytes freed.
+/// Unlink one library path. Returns the bytes freed. The app removes through
+/// `remove_model_and_projector`; this is the single-file form the tests use.
+#[cfg(test)]
 pub fn remove_model_file(target: &str, library_paths: &[String], roots: &[PathBuf]) -> Result<u64, String> {
     if !library_paths.iter().any(|path| path == target) {
         return Err("That file is not in the model library.".into());
@@ -99,21 +101,6 @@ fn inside_root(resolved: &Path, roots: &[PathBuf]) -> bool {
         }
     }
     false
-}
-
-/// Open the folder that holds a library file. The path must be one the scan returned.
-pub fn reveal_model(path: &str, library_paths: &[String]) -> Result<(), String> {
-    if !library_paths.iter().any(|item| item == path) {
-        return Err("That file is not in the model library.".into());
-    }
-    let folder = Path::new(path)
-        .parent()
-        .ok_or_else(|| "That file has no folder.".to_string())?;
-    std::process::Command::new("xdg-open")
-        .arg(folder)
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 #[cfg(test)]

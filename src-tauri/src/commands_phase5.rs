@@ -26,12 +26,12 @@ fn snapshot(runtime: &crate::runtime::Runtime) -> Value {
     json!({ "configs": runtime.mcp.configs(), "states": runtime.mcp.states() })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mcp_list(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| snapshot(&runtime)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mcp_save(app: AppHandle, state: State<AppState>, servers: Value) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -44,7 +44,7 @@ pub fn mcp_save(app: AppHandle, state: State<AppState>, servers: Value) -> Value
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn tools_list(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let mut tools = phase5::builtin_tools();
@@ -55,7 +55,7 @@ pub fn tools_list(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn tools_run(state: State<AppState>, name: String, args: Value, confirmed: Option<bool>) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -81,12 +81,12 @@ pub fn tools_run(state: State<AppState>, name: String, args: Value, confirmed: O
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_get_backend(state: State<AppState>) -> Value {
     ok(state.settings.current().get("searxngUrl").cloned().unwrap_or(json!("")))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn search_set_backend(state: State<AppState>, url: String) -> Value {
     let url = url.trim().to_string();
     if !url.is_empty() && !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -95,7 +95,7 @@ pub fn search_set_backend(state: State<AppState>, url: String) -> Value {
     from_result(state.settings.patch(&json!({ "searxngUrl": url })).map(|_| json!(url)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_pick_project(state: State<AppState>) -> Value {
     let dir = phase5::pick_directory("Choose the project the model may read");
     if let Some(dir) = &dir {
@@ -104,12 +104,12 @@ pub fn coding_pick_project(state: State<AppState>) -> Value {
     ok(dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_pick_read_root() -> Value {
     ok(phase5::pick_directory("Choose a folder the run may also read"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_start(state: State<AppState>, req: Value) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -141,7 +141,7 @@ fn coding_id(state: &AppState, run_id: &str, identity: Option<String>) -> Result
     Ok(runtime)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_cancel(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).map(|runtime| {
         runtime.coding.cancel(&run_id);
@@ -149,7 +149,7 @@ pub fn coding_cancel(state: State<AppState>, run_id: String, identity: Option<St
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_list(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let runs = runtime.coding.list();
@@ -162,33 +162,33 @@ pub fn coding_list(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_get(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).map(|runtime| runtime.coding.events(&run_id)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_changes(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.changes(&run_id)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_apply(state: State<AppState>, run_id: String, identity: Option<String>, options: Option<Value>) -> Value {
     let _ = options;
     from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.apply(&run_id)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_git(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.git(&run_id)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_undo(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.undo(&run_id)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_discard(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).and_then(|runtime| {
         runtime.coding.discard(&run_id)?;
@@ -196,7 +196,7 @@ pub fn coding_discard(state: State<AppState>, run_id: String, identity: Option<S
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_remove(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).and_then(|runtime| {
         runtime.coding.remove(&run_id)?;
@@ -204,37 +204,37 @@ pub fn coding_remove(state: State<AppState>, run_id: String, identity: Option<St
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_sandbox(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.coding.sandbox()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_capability(state: State<AppState>, model: Option<String>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.coding.capability(model.as_deref())))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_capability_of(state: State<AppState>, model_path: String) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.coding.capability_of(&model_path)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_evidence(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     from_result(coding_id(&state, &run_id, identity).map(|runtime| runtime.coding.evidence(&run_id)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_check_baseline(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
     coding_evidence(state, run_id, identity)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_measure(state: State<AppState>, model: Option<String>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.coding.measure(model.as_deref())))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_cancel_measure(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         runtime.coding.cancel_measure();
@@ -242,17 +242,17 @@ pub fn coding_cancel_measure(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn coding_measure_state(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.coding.measure_state()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_state(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.updater.state()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_check(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         runtime.updater.set_offline(state.network.is_offline());
@@ -260,7 +260,7 @@ pub fn update_check(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_restart(state: State<AppState>) -> Value {
     from_result(runtime(&state).and_then(|runtime| {
         runtime.updater.restart()?;
@@ -268,7 +268,7 @@ pub fn update_restart(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn update_set_enabled(state: State<AppState>, on: bool) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -283,41 +283,41 @@ pub fn update_set_enabled(state: State<AppState>, on: bool) -> Value {
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn local_api_get(state: State<AppState>) -> Value {
     ok(state.settings.current().get("localApi").cloned().unwrap_or(json!({
         "port": null, "apiKey": "", "lan": false
     })))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn local_api_set(state: State<AppState>, api: Value) -> Value {
     from_result(state.settings.patch(&json!({ "localApi": api })).map(|settings| settings.get("localApi").cloned().unwrap_or(Value::Null)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn local_api_lan_addresses() -> Value {
     ok(phase5::lan_addresses())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn presets_list(state: State<AppState>) -> Value {
     ok(state.settings.current().get("promptPresets").cloned().unwrap_or(json!([])))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn presets_save(state: State<AppState>, presets: Value) -> Value {
     from_result(state.settings.patch(&json!({ "promptPresets": presets })).map(|settings| {
         settings.get("promptPresets").cloned().unwrap_or(json!([]))
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dialog_pick_model_file() -> Value {
     ok(phase5::pick_gguf())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn dialog_pick_model_dir(state: State<AppState>) -> Value {
     let dir = phase5::pick_directory("Add a folder to scan for GGUF models");
     if let Some(dir) = &dir {
@@ -336,7 +336,7 @@ pub fn dialog_pick_model_dir(state: State<AppState>) -> Value {
     ok(dir)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn data_usage(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let days = state.settings.current().get("retentionDays").and_then(Value::as_u64);
@@ -346,7 +346,7 @@ pub fn data_usage(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn data_delete_runs(state: State<AppState>) -> Value {
     from_result(runtime(&state).and_then(|runtime| {
         runtime.coding.delete_all()?;
@@ -357,7 +357,7 @@ pub fn data_delete_runs(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn data_delete_conversations(state: State<AppState>) -> Value {
     from_result(runtime(&state).and_then(|runtime| {
         for chat in runtime.conversations.list() {
@@ -373,7 +373,7 @@ pub fn data_delete_conversations(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn data_set_retention(state: State<AppState>, days: Option<i64>) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -390,7 +390,7 @@ pub fn data_set_retention(state: State<AppState>, days: Option<i64>) -> Value {
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn data_delete_all(state: State<AppState>) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -402,7 +402,7 @@ pub fn data_delete_all(state: State<AppState>) -> Value {
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn slots_prepare(state: State<AppState>, conversation_id: String) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let parallel = runtime.supervisor.status().config.as_ref().map(|c| c.parallel.max(1) as u32).unwrap_or(1);
@@ -410,12 +410,12 @@ pub fn slots_prepare(state: State<AppState>, conversation_id: String) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn slots_leave(state: State<AppState>, conversation_id: String, tokens: Option<f64>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.slots.leave(&conversation_id, tokens.unwrap_or(0.0) as u32)))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn slots_report(state: State<AppState>, conversation_id: String, cache_tokens: Option<f64>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         runtime.slots.report(&conversation_id, cache_tokens.unwrap_or(0.0) as u32);
@@ -423,7 +423,7 @@ pub fn slots_report(state: State<AppState>, conversation_id: String, cache_token
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bench_start(state: State<AppState>, request: Value) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -434,7 +434,7 @@ pub fn bench_start(state: State<AppState>, request: Value) -> Value {
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bench_cancel(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         runtime.bench.cancel();
@@ -442,12 +442,12 @@ pub fn bench_cancel(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn bench_state(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.bench.state()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reader_open(app: AppHandle, state: State<AppState>, url: String) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let state = runtime.reader.open(&url);
@@ -456,7 +456,7 @@ pub fn reader_open(app: AppHandle, state: State<AppState>, url: String) -> Value
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reader_close(app: AppHandle, state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let state = runtime.reader.close();
@@ -465,7 +465,7 @@ pub fn reader_close(app: AppHandle, state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reader_back(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         runtime.reader.back();
@@ -473,7 +473,7 @@ pub fn reader_back(state: State<AppState>) -> Value {
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reader_set_bounds(state: State<AppState>, bounds: Option<Value>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         runtime.reader.set_bounds(bounds);
@@ -481,12 +481,12 @@ pub fn reader_set_bounds(state: State<AppState>, bounds: Option<Value>) -> Value
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reader_open_external(url: String) -> Value {
     from_result(phase5::open_external(&url).map(|_| Value::Null))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn reader_decide_held(app: AppHandle, state: State<AppState>, open: bool) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let state = runtime.reader.decide_held(open);
@@ -495,12 +495,12 @@ pub fn reader_decide_held(app: AppHandle, state: State<AppState>, open: bool) ->
     }))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn official_update(state: State<AppState>) -> Value {
     ok(phase5::llama_update_view(&state.settings))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn official_set_update(state: State<AppState>, choice: String) -> Value {
     from_result((|| {
         state.settings.patch(&json!({ "llamaUpdateCheck": choice == "on" }))?;
@@ -508,7 +508,7 @@ pub fn official_set_update(state: State<AppState>, choice: String) -> Value {
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn official_install_update(app: AppHandle, state: State<AppState>) -> Value {
     from_result((|| {
         if state.network.is_offline() {
@@ -527,7 +527,7 @@ pub fn official_install_update(app: AppHandle, state: State<AppState>) -> Value 
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn official_restore_update(state: State<AppState>) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
@@ -536,18 +536,18 @@ pub fn official_restore_update(state: State<AppState>) -> Value {
     })())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn models_measure_speculation() -> Value {
     ok(phase5::measure_speculation())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn context_menu_send(command: Value) -> Value {
     phase5::context_menu_send(&command);
     ok(Value::Null)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn profiles_shared(state: State<AppState>, model_path: String) -> Value {
     if state.profiles.get(&model_path).is_some() {
         return ok(Value::Null);
@@ -558,7 +558,7 @@ pub fn profiles_shared(state: State<AppState>, model_path: String) -> Value {
     ok(Value::Null)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn profiles_share(state: State<AppState>, model_path: String, tok_per_sec: Option<f64>) -> Value {
     let _ = tok_per_sec;
     if state.profiles.get(&model_path).is_none() {
@@ -567,7 +567,7 @@ pub fn profiles_share(state: State<AppState>, model_path: String, tok_per_sec: O
     from_result(phase5::open_external("https://github.com/giobuilds/lowerbeam/issues/new").map(|_| Value::Null))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn profiles_confirm(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| phase5::confirm_local_speed(&runtime.supervisor)))
 }

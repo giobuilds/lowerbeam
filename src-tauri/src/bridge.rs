@@ -39,7 +39,7 @@ pub fn shell_info_value() -> ShellInfo {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn shell_info() -> BridgeOk<ShellInfo> {
     // stdout is block-buffered when the smoke test pipes it. Flush so the
     // line is visible before the window is idle, not when the process exits.

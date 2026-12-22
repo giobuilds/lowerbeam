@@ -165,6 +165,10 @@ pub fn parse_version(text: &str) -> String {
     "unknown".into()
 }
 
+/// The llama.cpp build number in a version string. Shared-profile matching
+/// compares it, and that is not ported yet (`profiles_shared` is a stub), so
+/// nothing calls it until then.
+#[allow(dead_code)]
 pub fn parse_build_number(version: &str) -> Option<i64> {
     let lower = version.to_ascii_lowercase();
     let idx = lower.find("build ")?;

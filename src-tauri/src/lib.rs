@@ -281,3 +281,27 @@ pub fn run() {
         }
     });
 }
+
+#[cfg(test)]
+mod threading_tests {
+    /// A plain `#[tauri::command]` runs on the thread that paints the window.
+    /// Loading a model, measuring its fit or running the health check can take
+    /// seconds to minutes, and the window froze for all of it. Every command
+    /// has to be declared `#[tauri::command(async)]` so it runs off that thread.
+    #[test]
+    fn no_command_runs_on_the_window_thread() {
+        for (file, source) in [
+            ("commands.rs", include_str!("commands.rs")),
+            ("commands_phase5.rs", include_str!("commands_phase5.rs")),
+            ("bridge.rs", include_str!("bridge.rs")),
+        ] {
+            for (index, line) in source.lines().enumerate() {
+                assert!(
+                    line.trim() != "#[tauri::command]",
+                    "{file}:{} is a command on the window thread; use #[tauri::command(async)]",
+                    index + 1
+                );
+            }
+        }
+    }
+}

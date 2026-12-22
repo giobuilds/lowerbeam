@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ThemeChoice } from '@shared/theme.js'
 import type { NetworkView } from '@shared/network.js'
+import { applyTheme } from '../theme.js'
 
 /**
  * Settings for the app itself.
@@ -58,11 +59,19 @@ function Appearance(): React.JSX.Element {
   }, [])
 
   const choose = (choice: ThemeChoice): void => {
+    // Paint first: the page should not wait for the shell to save the choice.
     setTheme(choice)
+    applyTheme(choice)
     setError('')
-    void window.llama.settings.setTheme(choice).then(setTheme).catch((e: unknown) => {
-      setError(e instanceof Error ? e.message : String(e))
-    })
+    void window.llama.settings
+      .setTheme(choice)
+      .then((saved) => {
+        setTheme(saved)
+        applyTheme(saved)
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : String(e))
+      })
   }
 
   return (
