@@ -3,7 +3,8 @@
  * The changelog side of a release.
  *
  *   node scripts/release.mjs suggest            what the Unreleased entries call for
- *   node scripts/release.mjs prepare [bump]     move them under a new version and set it
+ *   node scripts/release.mjs prepare [bump]     move them under a new version and set it in
+ *                                               package.json, Cargo.toml, Cargo.lock and tauri.conf.json
  *                                               (bump: patch | minor | major | x.y.z; default: suggested)
  *   node scripts/release.mjs notes <version>    that version's section, for the release page
  *
@@ -74,6 +75,28 @@ export function prepared(changelog, next, date) {
   return [...lines.slice(0, start + 1), '', `## [${next}] - ${date}`, '', body, '', ...lines.slice(end)].join('\n')
 }
 
+/**
+ * The Tauri app takes its version from Cargo.toml (the About box, the update
+ * check, the user agent) and its package names from tauri.conf.json, so a
+ * release that only moved package.json shipped a binary that thought it was
+ * the old version. These put all three, and the lockfile entry, on one number.
+ */
+export function withCargoVersion(toml, next) {
+  if (!/^version = "[^"]+"/m.test(toml)) throw new Error('Cargo.toml has no package version.')
+  return toml.replace(/^version = "[^"]+"/m, `version = "${next}"`)
+}
+
+export function withTauriVersion(json, next) {
+  if (!/"version": "[^"]+"/.test(json)) throw new Error('tauri.conf.json has no version.')
+  return json.replace(/"version": "[^"]+"/, `"version": "${next}"`)
+}
+
+export function withLockVersion(lock, name, next) {
+  const entry = new RegExp(`(\\[\\[package\\]\\]\\nname = "${name}"\\nversion = ")[^"]+(")`)
+  if (!entry.test(lock)) throw new Error(`Cargo.lock has no entry for ${name}.`)
+  return lock.replace(entry, `$1${next}$2`)
+}
+
 function main() {
   const [command, arg] = process.argv.slice(2)
   const changelog = readFileSync(CHANGELOG, 'utf8')
@@ -90,7 +113,14 @@ function main() {
     const next = bumped(version, bump)
     writeFileSync(CHANGELOG, prepared(changelog, next, new Date().toISOString().slice(0, 10)))
     execFileSync('npm', ['version', next, '--no-git-tag-version'], { cwd: root, stdio: 'ignore' })
-    console.log(`${version} → ${next}. CHANGELOG.md and package.json updated.`)
+    const rewrite = (file, change) => {
+      const path = join(root, file)
+      writeFileSync(path, change(readFileSync(path, 'utf8')))
+    }
+    rewrite('src-tauri/Cargo.toml', (text) => withCargoVersion(text, next))
+    rewrite('src-tauri/Cargo.lock', (text) => withLockVersion(text, 'lowerbeam', next))
+    rewrite('src-tauri/tauri.conf.json', (text) => withTauriVersion(text, next))
+    console.log(`${version} → ${next}. CHANGELOG.md, package.json, Cargo.toml, Cargo.lock and tauri.conf.json updated.`)
     console.log(`Next: merge this as "Release ${next}", then on main:`)
     console.log(`  git switch main && git pull && git tag -a v${next} -m "Lowerbeam ${next}" && git push origin v${next}`)
   } else if (command === 'notes') {

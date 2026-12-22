@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 // @ts-expect-error a plain .mjs script, without type declarations
-import { section, kinds, suggest, bumped, prepared } from '../../scripts/release.mjs'
+import { section, kinds, suggest, bumped, prepared, withCargoVersion, withTauriVersion, withLockVersion } from '../../scripts/release.mjs'
 
 let n = 0; const ok = (m: string) => { n++; console.log('  ok', m) }
 
@@ -32,6 +32,19 @@ console.log('\npreparing a release moves Unreleased under the new version')
   assert.equal(section(out, '0.9.26'), '### Fixed\n\n- a new fix'); ok('the entries are under the new version')
   assert.ok(out.includes('## [0.9.26] - 2026-10-03') && out.indexOf('[0.9.26]') < out.indexOf('[0.9.25]')); ok('dated, above the previous release')
   assert.throws(() => prepared(log('### Fixed\n'), '0.9.26', '2026-10-03'), /Nothing under Unreleased/); ok('and with nothing to release it refuses')
+}
+
+console.log('\nthe Rust app and its packages get the same version')
+{
+  const toml = '[package]\nname = "lowerbeam"\nversion = "0.19.0"\nedition = "2021"\n\n[dependencies]\nserde = { version = "1" }\n'
+  const cargo = withCargoVersion(toml, '0.19.1')
+  assert.ok(cargo.includes('version = "0.19.1"') && cargo.includes('serde = { version = "1" }')); ok('Cargo.toml: the package version moves, a dependency does not')
+  const conf = withTauriVersion('{\n  "productName": "Lowerbeam",\n  "version": "0.19.0",\n  "identifier": "x"\n}', '0.19.1')
+  assert.equal(JSON.parse(conf).version, '0.19.1'); ok('tauri.conf.json: the version moves')
+  const lock = '[[package]]\nname = "lowerbeam"\nversion = "0.19.0"\ndependencies = [\n "serde",\n]\n\n[[package]]\nname = "serde"\nversion = "1.0.0"\n'
+  const locked = withLockVersion(lock, 'lowerbeam', '0.19.1')
+  assert.ok(locked.includes('name = "lowerbeam"\nversion = "0.19.1"') && locked.includes('name = "serde"\nversion = "1.0.0"')); ok('Cargo.lock: only the app entry moves')
+  assert.throws(() => withLockVersion(lock, 'missing', '1.0.0'), /no entry/); ok('and a missing entry is an error, not a silent skip')
 }
 
 console.log(`\n${n} assertions passed`)
