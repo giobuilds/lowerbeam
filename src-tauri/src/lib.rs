@@ -34,6 +34,7 @@ mod settings;
 mod supervisor;
 mod types;
 mod vram_planner;
+mod web;
 mod grant;
 mod mcp;
 mod workspace;
