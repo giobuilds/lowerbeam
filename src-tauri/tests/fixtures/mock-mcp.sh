@@ -1,0 +1,27 @@
+#!/bin/sh
+# Minimal MCP stdio server: initialize, tools/list, tools/call echo.
+set -eu
+while IFS= read -r line; do
+  [ -z "$line" ] && continue
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+  method=$(printf '%s' "$line" | sed -n 's/.*"method":[[:space:]]*"\([^"]*\)".*/\1/p')
+  case "$method" in
+    initialize)
+      printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":${id:-1},\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"mock-mcp\",\"version\":\"0\"}}}"
+      ;;
+    notifications/initialized)
+      ;;
+    tools/list)
+      printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":${id:-1},\"result\":{\"tools\":[{\"name\":\"echo\",\"description\":\"Echo text\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"text\":{\"type\":\"string\"}},\"required\":[\"text\"]}}]}}"
+      ;;
+    tools/call)
+      text=$(printf '%s' "$line" | sed -n 's/.*"text":[[:space:]]*"\([^"]*\)".*/\1/p')
+      printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":${id:-1},\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"${text}\"}]}}"
+      ;;
+    *)
+      if [ -n "$id" ]; then
+        printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"unknown method\"}}"
+      fi
+      ;;
+  esac
+done

@@ -20,22 +20,14 @@ import { createLlamaMock } from './llamaMock.js'
  * name, both from `llamaApi.ts`. Rust registers `shell_info`, the Phase 2
  * settings commands, the Phase 3 server, hardware, planner, and official
  * llama.cpp commands, and the Phase 4 model-library, Hugging Face, and
- * conversation commands. Anything else is answered by the mock, without calling
- * `invoke`, so a missing command never shows up as a console or stderr error.
- * `app.about` also calls `shell_info`.
+ * conversation commands, and the Phase 5 MCP, coding, tools, updater, and
+ * remaining shell commands. Every `LlamaGuiApi` method invokes its Tauri
+ * command. `app.about` also calls `shell_info`.
  */
 
 /** Commands the running shell has registered. */
 export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
   SHELL_INFO_COMMAND,
-  'settings_theme',
-  'settings_set_theme',
-  'network_get',
-  'network_set_offline',
-  'profiles_get',
-  'profiles_list',
-  'profiles_forget',
-  'app_about',
   'server_status',
   'server_start',
   'server_start_router',
@@ -54,13 +46,17 @@ export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
   'official_open',
   'official_remove',
   'official_pick',
+  'official_update',
+  'official_set_update',
+  'official_install_update',
+  'official_restore_update',
   'models_list',
   'models_rescan',
+  'models_remove',
   'models_fit',
   'models_plan',
   'models_plan_router',
-  'models_remove',
-  'machine_profile',
+  'models_measure_speculation',
   'downloads_search',
   'downloads_files',
   'downloads_fit',
@@ -69,14 +65,83 @@ export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
   'downloads_forget',
   'downloads_clear_finished',
   'downloads_list',
+  'context_menu_send',
+  'machine_profile',
+  'bench_start',
+  'bench_cancel',
+  'bench_state',
+  'profiles_get',
+  'profiles_list',
+  'profiles_forget',
+  'profiles_shared',
+  'profiles_share',
+  'profiles_confirm',
+  'app_about',
+  'update_state',
+  'update_check',
+  'update_restart',
+  'update_set_enabled',
+  'slots_prepare',
+  'slots_leave',
+  'slots_report',
+  'data_usage',
+  'data_delete_runs',
+  'data_delete_conversations',
+  'data_delete_all',
+  'data_set_retention',
+  'coding_pick_project',
+  'coding_pick_read_root',
+  'coding_start',
+  'coding_cancel',
+  'coding_list',
+  'coding_get',
+  'coding_changes',
+  'coding_apply',
+  'coding_git',
+  'coding_undo',
+  'coding_discard',
+  'coding_remove',
+  'coding_sandbox',
+  'coding_capability',
+  'coding_capability_of',
+  'coding_evidence',
+  'coding_check_baseline',
+  'coding_measure',
+  'coding_cancel_measure',
+  'coding_measure_state',
+  'reader_open',
+  'reader_close',
+  'reader_back',
+  'reader_set_bounds',
+  'reader_open_external',
+  'reader_decide_held',
+  'mcp_list',
+  'mcp_save',
+  'search_get_backend',
+  'search_set_backend',
+  'tools_list',
+  'tools_run',
   'chat_list',
   'chat_get',
   'chat_create',
   'chat_save',
   'chat_remove',
   'chat_search',
-  'chat_export'
+  'chat_export',
+  'local_api_get',
+  'local_api_set',
+  'local_api_lan_addresses',
+  'presets_list',
+  'presets_save',
+  'settings_theme',
+  'settings_set_theme',
+  'network_get',
+  'network_set_offline',
+  'dialog_pick_model_file',
+  'dialog_pick_model_dir'
 ])
+
+const runIdentities = new Map<string, string>()
 
 export interface BridgeTransport {
   invoke: <T>(command: string, args: Record<string, unknown>) => Promise<T>
@@ -282,25 +347,66 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     coding: {
       pickProject: () => cmd('coding', 'pickProject', {}, () => fallback.coding.pickProject()),
       pickReadRoot: () => cmd('coding', 'pickReadRoot', {}, () => fallback.coding.pickReadRoot()),
-      start: (req) => cmd('coding', 'start', { req }, () => fallback.coding.start(req)),
-      cancel: (runId) => cmd('coding', 'cancel', { runId }, () => fallback.coding.cancel(runId)),
-      list: () => cmd('coding', 'list', {}, () => fallback.coding.list()),
-      get: (runId) => cmd('coding', 'get', { runId }, () => fallback.coding.get(runId)),
-      changes: (runId) => cmd('coding', 'changes', { runId }, () => fallback.coding.changes(runId)),
+      start: async (req) => {
+        const ticket = await cmd<
+          | { run: Awaited<ReturnType<LlamaGuiApi['coding']['start']>>; identity: string }
+          | Awaited<ReturnType<LlamaGuiApi['coding']['start']>>
+        >('coding', 'start', { req }, async () => ({ run: await fallback.coding.start(req), identity: '' }))
+        if (ticket && typeof ticket === 'object' && ticket !== null && 'run' in ticket) {
+          if (ticket.identity) runIdentities.set(ticket.run.id, ticket.identity)
+          return ticket.run
+        }
+        return ticket
+      },
+      cancel: (runId) =>
+        cmd('coding', 'cancel', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.cancel(runId)),
+      list: async () => {
+        const listed = await cmd<{
+          runs: Awaited<ReturnType<LlamaGuiApi['coding']['list']>>['runs']
+          lastProject: string | null
+          identities?: Record<string, string>
+        }>('coding', 'list', {}, async () => ({ ...(await fallback.coding.list()), identities: {} }))
+        for (const [id, identity] of Object.entries(listed?.identities ?? {})) runIdentities.set(id, identity)
+        return { runs: listed?.runs ?? [], lastProject: listed?.lastProject ?? null }
+      },
+      get: (runId) =>
+        cmd('coding', 'get', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.get(runId)),
+      changes: (runId) =>
+        cmd('coding', 'changes', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.changes(runId)),
       apply: (runId, options) =>
-        cmd('coding', 'apply', { runId, options: options ?? {} }, () => fallback.coding.apply(runId, options)),
-      git: (runId) => cmd('coding', 'git', { runId }, () => fallback.coding.git(runId)),
-      undo: (runId) => cmd('coding', 'undo', { runId }, () => fallback.coding.undo(runId)),
-      discard: (runId) => cmd('coding', 'discard', { runId }, () => fallback.coding.discard(runId)),
-      remove: (runId) => cmd('coding', 'remove', { runId }, () => fallback.coding.remove(runId)),
+        cmd(
+          'coding',
+          'apply',
+          { runId, identity: runIdentities.get(runId) ?? null, options: options ?? {} },
+          () => fallback.coding.apply(runId, options)
+        ),
+      git: (runId) =>
+        cmd('coding', 'git', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.git(runId)),
+      undo: (runId) =>
+        cmd('coding', 'undo', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.undo(runId)),
+      discard: (runId) =>
+        cmd('coding', 'discard', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.discard(runId)),
+      remove: async (runId) => {
+        const result = await cmd<null>(
+          'coding',
+          'remove',
+          { runId, identity: runIdentities.get(runId) ?? null },
+          () => fallback.coding.remove(runId)
+        )
+        runIdentities.delete(runId)
+        return result
+      },
       sandbox: () => cmd('coding', 'sandbox', {}, () => fallback.coding.sandbox()),
       capability: (model) =>
         cmd('coding', 'capability', { model: model ?? null }, () => fallback.coding.capability(model)),
       capabilityOf: (modelPath) =>
         cmd('coding', 'capabilityOf', { modelPath }, () => fallback.coding.capabilityOf(modelPath)),
-      evidence: (runId) => cmd('coding', 'evidence', { runId }, () => fallback.coding.evidence(runId)),
+      evidence: (runId) =>
+        cmd('coding', 'evidence', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.evidence(runId)),
       checkBaseline: (runId) =>
-        cmd('coding', 'checkBaseline', { runId }, () => fallback.coding.checkBaseline(runId)),
+        cmd('coding', 'checkBaseline', { runId, identity: runIdentities.get(runId) ?? null }, () =>
+          fallback.coding.checkBaseline(runId)
+        ),
       measure: (model) => cmd('coding', 'measure', { model: model ?? null }, () => fallback.coding.measure(model)),
       cancelMeasure: () => cmd('coding', 'cancelMeasure', {}, () => fallback.coding.cancelMeasure()),
       measureState: () => cmd('coding', 'measureState', {}, () => fallback.coding.measureState()),

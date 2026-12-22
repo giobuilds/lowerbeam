@@ -22,6 +22,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The Tauri shell runs MCP servers, coding workspace tools, Chat tools, and the app update check from the Rust backend, so every window method is a live command.
+
 - The Tauri shell lists and deletes local GGUF models, searches and downloads from Hugging Face, streams Chat replies, and saves conversations in the same `~/.config/Lowerbeam` folder as the Electron app.
 
 - The Tauri window and the Electron app share one bridge. The Tauri shell answers a live check from the page; the rest of the window still uses the stand-in backend.

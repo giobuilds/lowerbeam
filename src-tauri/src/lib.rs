@@ -30,6 +30,13 @@ mod settings;
 mod supervisor;
 mod types;
 mod vram_planner;
+mod grant;
+mod mcp;
+mod workspace;
+mod updater;
+mod coding;
+mod phase5;
+mod commands_phase5;
 
 #[cfg(test)]
 mod lifecycle_it;
@@ -153,6 +160,69 @@ pub fn run() {
             commands::chat_export,
             commands::chat_stream_start,
             commands::chat_stream_abort,
+            commands_phase5::mcp_list,
+            commands_phase5::mcp_save,
+            commands_phase5::tools_list,
+            commands_phase5::tools_run,
+            commands_phase5::search_get_backend,
+            commands_phase5::search_set_backend,
+            commands_phase5::coding_pick_project,
+            commands_phase5::coding_pick_read_root,
+            commands_phase5::coding_start,
+            commands_phase5::coding_cancel,
+            commands_phase5::coding_list,
+            commands_phase5::coding_get,
+            commands_phase5::coding_changes,
+            commands_phase5::coding_apply,
+            commands_phase5::coding_git,
+            commands_phase5::coding_undo,
+            commands_phase5::coding_discard,
+            commands_phase5::coding_remove,
+            commands_phase5::coding_sandbox,
+            commands_phase5::coding_capability,
+            commands_phase5::coding_capability_of,
+            commands_phase5::coding_evidence,
+            commands_phase5::coding_check_baseline,
+            commands_phase5::coding_measure,
+            commands_phase5::coding_cancel_measure,
+            commands_phase5::coding_measure_state,
+            commands_phase5::update_state,
+            commands_phase5::update_check,
+            commands_phase5::update_restart,
+            commands_phase5::update_set_enabled,
+            commands_phase5::local_api_get,
+            commands_phase5::local_api_set,
+            commands_phase5::local_api_lan_addresses,
+            commands_phase5::presets_list,
+            commands_phase5::presets_save,
+            commands_phase5::dialog_pick_model_file,
+            commands_phase5::dialog_pick_model_dir,
+            commands_phase5::data_usage,
+            commands_phase5::data_delete_runs,
+            commands_phase5::data_delete_conversations,
+            commands_phase5::data_set_retention,
+            commands_phase5::data_delete_all,
+            commands_phase5::slots_prepare,
+            commands_phase5::slots_leave,
+            commands_phase5::slots_report,
+            commands_phase5::bench_start,
+            commands_phase5::bench_cancel,
+            commands_phase5::bench_state,
+            commands_phase5::reader_open,
+            commands_phase5::reader_close,
+            commands_phase5::reader_back,
+            commands_phase5::reader_set_bounds,
+            commands_phase5::reader_open_external,
+            commands_phase5::reader_decide_held,
+            commands_phase5::official_update,
+            commands_phase5::official_set_update,
+            commands_phase5::official_install_update,
+            commands_phase5::official_restore_update,
+            commands_phase5::models_measure_speculation,
+            commands_phase5::context_menu_send,
+            commands_phase5::profiles_shared,
+            commands_phase5::profiles_share,
+            commands_phase5::profiles_confirm,
         ])
         .setup(move |app| {
             instance::bind_app(app.handle().clone());
