@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::cli::{pick_profile, serve_refusal, serve_status_lines, RunCommand, ServeCommand};
+use crate::cli::{exit_code_for, format_event, pick_profile, serve_refusal, serve_status_lines, RunCommand, ServeCommand};
+use crate::coding::CodingSupervisor;
 use crate::gguf::{read_gguf_metadata, GgufMetadata};
 use crate::hybrid::{unfit_launch, with_hybrid_experts};
 use crate::llama_manage::choose_binary;
@@ -22,7 +23,7 @@ use crate::profiles::ProfileStore;
 use crate::recorder::Recorder;
 use crate::settings::SettingsStore;
 use crate::supervisor::Supervisor;
-use crate::types::{local_api_from_settings, BinaryInfo, LaunchConfig, ServerStatus};
+use crate::types::{local_api_from_settings, BinaryInfo, LaunchConfig, LocalApiSettings, ServerStatus};
 use crate::vram_planner::ComputeProfile;
 
 /// How long a model gets to load. A large one from a slow disk takes minutes.
@@ -80,10 +81,26 @@ pub fn serve_main(command: &ServeCommand, data_dir: &Path) -> i32 {
     }
 }
 
-/// `lowerbeam run`. Not in this build yet; the Coding tab does the same job.
-pub fn run_main(_command: &RunCommand, _data_dir: &Path) -> i32 {
-    eprintln!("lowerbeam run is not in this build yet. Use the Coding tab in the app.");
-    1
+/// `lowerbeam run`. The exit code the process should end with.
+pub fn run_main(command: &RunCommand, data_dir: &Path) -> i32 {
+    install_signal_handlers();
+    let say = |line: &str| eprintln!("{line}");
+    let out = |line: &str| println!("{line}");
+    let env = RunEnv {
+        data_dir: data_dir.to_path_buf(),
+        binary: None,
+        stop: &SIGNALLED,
+        ready_timeout: READY_TIMEOUT,
+        say: &say,
+        out: &out,
+    };
+    match run(command, &env) {
+        Ok(code) => code,
+        Err(message) => {
+            eprintln!("{message}");
+            1
+        }
+    }
 }
 
 pub fn serve(command: &ServeCommand, env: &ServeEnv) -> Result<(), String> {
@@ -112,16 +129,8 @@ pub fn serve(command: &ServeCommand, env: &ServeEnv) -> Result<(), String> {
         supervisor.adopt_or_reap();
         let status = supervisor.status();
         if status.phase != "ready" {
-            let profile = pick_profile(&profiles.list(), command.model.as_deref()).ok_or_else(|| match &command.model {
-                Some(model) => format!("No saved launch matches {model}. Launch that model in the app once."),
-                None => "No model has been launched from the app yet. Launch one there once, then run this again.".to_string(),
-            })?;
-            let saved = launch_config_of(&profile)?;
-            let config = prepare_launch(saved, &binary, env.ram_bytes, env.say)?;
-            let name = profile.get("modelName").and_then(Value::as_str).unwrap_or("the model");
-            (env.say)(&format!("loading {name}"));
-            supervisor.start(config, api.clone())?;
-            wait_until_ready(&supervisor, env.stop, env.ready_timeout)?;
+            let saved = Saved { profiles: &profiles, model: command.model.as_deref(), api: &api, stop: env.stop, timeout: env.ready_timeout, say: env.say };
+            start_saved_launch(&supervisor, &saved, Some((&binary, env.ram_bytes)))?;
         } else if let Some(model) = &command.model {
             if !model_matches(&status, model) {
                 let loaded = status
@@ -145,6 +154,34 @@ pub fn serve(command: &ServeCommand, env: &ServeEnv) -> Result<(), String> {
     })();
     supervisor.shutdown();
     result
+}
+
+/// What it takes to start the launch the app saved.
+struct Saved<'a> {
+    profiles: &'a ProfileStore,
+    model: Option<&'a str>,
+    api: &'a LocalApiSettings,
+    stop: &'a AtomicBool,
+    timeout: Duration,
+    say: &'a (dyn Fn(&str) + Sync),
+}
+
+/// Pick the saved launch, start it and wait for ready. With a binary and the
+/// machine's RAM it is first checked the way `serve` does: experts placed in
+/// RAM when they do not fit, and a launch that cannot fit refused.
+fn start_saved_launch(supervisor: &Supervisor, saved: &Saved, check: Option<(&BinaryInfo, u64)>) -> Result<(), String> {
+    let profile = pick_profile(&saved.profiles.list(), saved.model).ok_or_else(|| match saved.model {
+        Some(model) => format!("No saved launch matches {model}. Launch that model in the app once."),
+        None => "No model has been launched from the app yet. Launch one there once, then run this again.".to_string(),
+    })?;
+    let mut config = launch_config_of(&profile)?;
+    if let Some((binary, ram_bytes)) = check {
+        config = prepare_launch(config, binary, ram_bytes, saved.say)?;
+    }
+    let name = profile.get("modelName").and_then(Value::as_str).unwrap_or("the model");
+    (saved.say)(&format!("loading {name}"));
+    supervisor.start(config, saved.api.clone())?;
+    wait_until_ready(supervisor, saved.stop, saved.timeout)
 }
 
 /// Hold until asked to stop. A server that dies on its own ends the command
@@ -225,6 +262,146 @@ fn prepare_with(
         return Err(reason);
     }
     Ok(choice.config)
+}
+
+/// Everything `run` reads from outside, as for `serve`.
+pub struct RunEnv<'a> {
+    pub data_dir: PathBuf,
+    pub binary: Option<BinaryInfo>,
+    pub stop: &'a AtomicBool,
+    pub ready_timeout: Duration,
+    /// Progress, on stderr.
+    pub say: &'a (dyn Fn(&str) + Sync),
+    /// The run's own lines and its answer, on stdout.
+    pub out: &'a (dyn Fn(&str) + Sync),
+}
+
+/// One coding run, then exit. The window is not opened. The model is the one
+/// last launched, or a server that launch left behind. An edit lands in a
+/// copy; this command does not apply it.
+pub fn run(command: &RunCommand, env: &RunEnv) -> Result<i32, String> {
+    let settings = SettingsStore::open(crate::paths::settings_path(&env.data_dir));
+    let project = command
+        .project
+        .clone()
+        .or_else(|| settings.current().get("lastProject").and_then(Value::as_str).map(str::to_string))
+        .ok_or("Pass --project, or open a project in the Coding tab once so this command can reuse it.")?;
+    let project = std::fs::canonicalize(&project)
+        .map_err(|_| format!("Not a folder: {project}"))?
+        .to_string_lossy()
+        .into_owned();
+    // What this build cannot do is refused before a model is loaded for it.
+    let request: crate::coding::CodingStartRequest = serde_json::from_value(serde_json::json!({
+        "projectRoot": project, "task": command.task, "mode": command.mode.as_str()
+    }))
+    .map_err(|e| e.to_string())?;
+    crate::coding::check_supported(&request)?;
+    let profiles = Arc::new(ProfileStore::open(crate::paths::profiles_path(&env.data_dir)));
+    let binary = match &env.binary {
+        Some(binary) => binary.clone(),
+        None => choose_binary(&settings.current()).1,
+    };
+    if binary.path.is_empty() {
+        return Err("No llama.cpp binary found. Download one in the app, set one there, or put llama on PATH.".into());
+    }
+    let api = local_api_from_settings(&settings.current());
+
+    let recorder = Recorder::new(profiles.clone());
+    let supervisor = Supervisor::new(
+        binary,
+        env.data_dir.join("server.json"),
+        Arc::new(move |status| recorder.observe(&status)),
+        Arc::new(|| {}),
+    );
+    // The run's events arrive on its own thread. They cross to this one.
+    let (events, lines) = std::sync::mpsc::channel::<Value>();
+    let events = std::sync::Mutex::new(events);
+    let coding = Arc::new(CodingSupervisor::open(env.data_dir.join("coding")));
+    coding.set_hooks(
+        Arc::new(move |event| {
+            let _ = events.lock().unwrap_or_else(|e| e.into_inner()).send(event);
+        }),
+        Arc::new(|_| {}),
+        Arc::new(|_| {}),
+    );
+
+    let result = (|| -> Result<i32, String> {
+        supervisor.adopt_or_reap();
+        let status = supervisor.status();
+        if status.phase != "ready" {
+            let saved = Saved { profiles: &profiles, model: command.model.as_deref(), api: &api, stop: env.stop, timeout: env.ready_timeout, say: env.say };
+            start_saved_launch(&supervisor, &saved, None)?;
+        } else if let Some(model) = command.model.as_deref().filter(|model| !model_matches(&status, model)) {
+            let loaded = status.config.as_ref().map(|c| basename(&c.model_path)).unwrap_or_else(|| "the running server".into());
+            return Err(format!("{loaded} is already loaded. Quit and stop it before asking for {model}."));
+        } else {
+            (env.say)(&format!("using the model already running on port {}", status.port.unwrap_or(0)));
+        }
+        if env.stop.load(Ordering::SeqCst) {
+            return Ok(1);
+        }
+        let status = supervisor.status();
+        if status.router.is_some() {
+            return Err("The running server is a router launch, which this build's coding runs cannot address yet. Start a single model.".into());
+        }
+        let port = status.port.ok_or("The server has no port.")?;
+        let model = status.config.as_ref().map(|c| basename(&c.model_path)).unwrap_or_else(|| "model".into());
+
+        (env.say)(&format!("{} {project}", command.mode.as_str()));
+        let (run, _identity) = coding.start(request, format!("http://127.0.0.1:{port}"), status.api_key.clone(), model)?;
+        let _ = settings.patch(&serde_json::json!({ "lastProject": project }));
+
+        let finished = loop {
+            while let Ok(event) = lines.try_recv() {
+                if let Some(line) = format_event(&event) {
+                    (env.out)(&line);
+                }
+            }
+            if env.stop.load(Ordering::SeqCst) {
+                (env.say)("stopping");
+                coding.cancel(&run.id);
+            }
+            if let Some(done) = coding.list().into_iter().find(|r| r.id == run.id && r.outcome != "running") {
+                break done;
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        // The last events were sent before the run was marked finished.
+        while let Ok(event) = lines.try_recv() {
+            if let Some(line) = format_event(&event) {
+                (env.out)(&line);
+            }
+        }
+        if !finished.answer.is_empty() {
+            (env.out)("---");
+            (env.out)(&finished.answer);
+        }
+        if command.mode != crate::cli::Mode::Inspect {
+            let files: Vec<(String, String)> = coding
+                .changes(&run.id)?
+                .and_then(|changes| changes.get("files").and_then(Value::as_array).cloned())
+                .unwrap_or_default()
+                .iter()
+                .map(|file| (text_of(file, "kind"), text_of(file, "path")))
+                .collect();
+            if files.is_empty() {
+                (env.say)("the copy has no changes");
+            } else {
+                (env.say)("copy left unapplied:");
+                for (kind, path) in files {
+                    (env.say)(&format!("  {kind} {path}"));
+                }
+            }
+        }
+        Ok(exit_code_for(&finished.outcome))
+    })();
+    coding.shutdown();
+    supervisor.shutdown();
+    result
+}
+
+fn text_of(value: &Value, key: &str) -> String {
+    value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
 fn free_vram_mib(binary: &BinaryInfo) -> Option<f64> {
@@ -475,6 +652,138 @@ mod tests {
         let result = start_serve(&dir, None, Duration::from_millis(1)).join();
         assert_eq!(result.unwrap_err(), "The model did not become ready in time.");
         assert!(!dir.join("server.json").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct Ran {
+        result: Result<i32, String>,
+        said: Vec<String>,
+        out: Vec<String>,
+    }
+
+    fn run_once(dir: &Path, command: RunCommand) -> Ran {
+        let said = Mutex::new(Vec::<String>::new());
+        let out = Mutex::new(Vec::<String>::new());
+        let stop = AtomicBool::new(false);
+        let say = |line: &str| said.lock().unwrap().push(line.to_string());
+        let print = |line: &str| out.lock().unwrap().push(line.to_string());
+        let env = RunEnv {
+            data_dir: dir.to_path_buf(),
+            binary: Some(binary()),
+            stop: &stop,
+            ready_timeout: READY_TIMEOUT,
+            say: &say,
+            out: &print,
+        };
+        let result = run(&command, &env);
+        let (said, out) = (said.lock().unwrap().clone(), out.lock().unwrap().clone());
+        Ran { result, said, out }
+    }
+
+    /// A project beside the data folder, not in it: the app refuses its own
+    /// data folder as a project.
+    fn project(dir: &Path) -> PathBuf {
+        let project = PathBuf::from(format!("{}-project", dir.display()));
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("note.txt"), "the note\n").unwrap();
+        project
+    }
+
+    fn command(project: Option<&Path>, mode: crate::cli::Mode) -> RunCommand {
+        RunCommand {
+            project: project.map(|p| p.to_string_lossy().into_owned()),
+            task: "What is in note.txt?".into(),
+            mode,
+            model: None,
+        }
+    }
+
+    #[test]
+    fn run_asks_the_model_prints_what_happens_then_the_answer_and_exits_zero() {
+        let dir = data_dir("run-inspect");
+        save_profile(&dir, &model(&dir, "m.gguf"), 1);
+        let project = project(&dir);
+        let ran = run_once(&dir, command(Some(&project), crate::cli::Mode::Inspect));
+        assert_eq!(ran.result, Ok(0), "{:?} {:?}", ran.said, ran.out);
+        assert_eq!(ran.said[0], "loading m.gguf");
+        assert!(ran.said[1].starts_with("inspect "), "{:?}", ran.said);
+        assert!(ran.out.iter().any(|line| line.starts_with("started inspect on m.gguf")), "{:?}", ran.out);
+        assert!(ran.out.iter().any(|line| line == "round 1"), "{:?}", ran.out);
+        assert!(ran.out.iter().any(|line| line.starts_with("tool ")), "{:?}", ran.out);
+        let dashes = ran.out.iter().position(|line| line == "---").expect("the answer follows a rule");
+        assert!(ran.out.len() == dashes + 2 && !ran.out[dashes + 1].is_empty(), "{:?}", ran.out);
+        // Inspect makes no copy, so it says nothing about one.
+        assert!(!ran.said.iter().any(|line| line.contains("copy")), "{:?}", ran.said);
+        // The project is remembered for the next run, and nothing is left running.
+        let settings = SettingsStore::open(crate::paths::settings_path(&dir));
+        assert_eq!(
+            settings.current()["lastProject"].as_str().map(Path::new),
+            Some(fs::canonicalize(&project).unwrap().as_path())
+        );
+        assert!(!dir.join("server.json").exists());
+        let _ = fs::remove_dir_all(project.clone());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_reuses_the_last_project_when_none_is_given() {
+        let dir = data_dir("run-last");
+        save_profile(&dir, &model(&dir, "m.gguf"), 1);
+        let project = project(&dir);
+        fs::write(
+            crate::paths::settings_path(&dir),
+            serde_json::json!({ "lastProject": project }).to_string(),
+        )
+        .unwrap();
+        let ran = run_once(&dir, command(None, crate::cli::Mode::Inspect));
+        assert_eq!(ran.result, Ok(0), "{:?}", ran.said);
+        let _ = fs::remove_dir_all(project.clone());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_run_reports_the_copy_it_left_and_never_touches_the_project() {
+        let dir = data_dir("run-edit");
+        save_profile(&dir, &model(&dir, "m.gguf"), 1);
+        let project = project(&dir);
+        let ran = run_once(&dir, command(Some(&project), crate::cli::Mode::Edit));
+        assert_eq!(ran.result, Ok(0), "{:?} {:?}", ran.said, ran.out);
+        assert!(ran.said.iter().any(|line| line == "the copy has no changes"), "{:?}", ran.said);
+        assert_eq!(fs::read_to_string(project.join("note.txt")).unwrap(), "the note\n");
+        let _ = fs::remove_dir_all(project.clone());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_says_what_is_missing_before_it_starts_anything() {
+        let dir = data_dir("run-missing");
+        let ran = run_once(&dir, command(None, crate::cli::Mode::Inspect));
+        assert!(ran.result.unwrap_err().starts_with("Pass --project"));
+        let gone = dir.join("nowhere");
+        let ran = run_once(&dir, command(Some(&gone), crate::cli::Mode::Inspect));
+        assert!(ran.result.unwrap_err().starts_with("Not a folder:"));
+        let project = project(&dir);
+        let ran = run_once(&dir, command(Some(&project), crate::cli::Mode::Inspect));
+        assert_eq!(
+            ran.result.unwrap_err(),
+            "No model has been launched from the app yet. Launch one there once, then run this again."
+        );
+        assert!(ran.said.is_empty());
+        let _ = fs::remove_dir_all(project.clone());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_mode_this_build_cannot_run_is_refused_and_leaves_no_server() {
+        let dir = data_dir("run-commands");
+        save_profile(&dir, &model(&dir, "m.gguf"), 1);
+        let project = project(&dir);
+        let ran = run_once(&dir, command(Some(&project), crate::cli::Mode::Run));
+        assert_eq!(ran.result.unwrap_err(), crate::coding::COMMANDS_NOT_READY);
+        // Refused before a model was loaded for it.
+        assert!(ran.said.is_empty(), "{:?}", ran.said);
+        assert!(!dir.join("server.json").exists());
+        let _ = fs::remove_dir_all(project.clone());
         let _ = fs::remove_dir_all(&dir);
     }
 
