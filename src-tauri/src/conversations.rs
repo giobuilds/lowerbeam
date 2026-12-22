@@ -310,17 +310,39 @@ pub fn match_conversation(conversation: &Value, query: &str) -> Option<(&'static
         let content = message.get("content").and_then(Value::as_str).unwrap_or("");
         let lower = content.to_lowercase();
         let Some(at) = lower.find(first) else { continue };
-        let start = at.saturating_sub(40);
-        let end = (at + first.len() + 80).min(content.len());
+        // Lowercasing can change a letter's byte length (İ becomes two
+        // characters), so the offset only fits the original text when the
+        // lengths agree. Otherwise cut the lowercased copy.
+        let text = if lower.len() == content.len() { content } else { lower.as_str() };
+        let start = char_floor(text, at.saturating_sub(40));
+        let end = char_ceil(text, (at + first.len() + 80).min(text.len()));
         let snippet = format!(
             "{}{}{}",
             if start > 0 { "…" } else { "" },
-            content[start..end].split_whitespace().collect::<Vec<_>>().join(" "),
-            if end < content.len() { "…" } else { "" }
+            text[start..end].split_whitespace().collect::<Vec<_>>().join(" "),
+            if end < text.len() { "…" } else { "" }
         );
         return Some(("message", snippet));
     }
     Some(("message", title.to_string()))
+}
+
+/// The nearest character boundary at or before `index`.
+fn char_floor(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+/// The nearest character boundary at or after `index`.
+fn char_ceil(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index += 1;
+    }
+    index
 }
 
 fn summary_of(conversation: &Value) -> Value {
@@ -615,6 +637,35 @@ pub fn conversations_dir(data_dir: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    fn one_message(content: &str) -> Value {
+        json!({ "title": "Notes", "messages": [{ "role": "user", "content": content }] })
+    }
+
+    /// The match offset came from the lowercased text and was used on the
+    /// original, and the cut could fall inside a multi-byte character.
+    #[test]
+    fn a_snippet_is_cut_on_character_boundaries() {
+        let content = format!("{}needle{}", "é".repeat(30), "日本語".repeat(40));
+        let (kind, snippet) = match_conversation(&one_message(&content), "needle").unwrap();
+        assert_eq!(kind, "message");
+        assert!(snippet.contains("needle"), "{snippet}");
+        assert!(snippet.starts_with('…') && snippet.ends_with('…'), "{snippet}");
+    }
+
+    #[test]
+    fn a_letter_that_lowercases_longer_does_not_shift_the_snippet() {
+        // "İ" is two bytes and lowercases to three.
+        let content = format!("{}needle and more text after it", "İ".repeat(60));
+        let (_, snippet) = match_conversation(&one_message(&content), "needle").unwrap();
+        assert!(snippet.contains("needle"), "{snippet}");
+    }
+
+    #[test]
+    fn a_plain_match_keeps_the_original_case() {
+        let (_, snippet) = match_conversation(&one_message("The Quick Brown Fox"), "quick").unwrap();
+        assert_eq!(snippet, "The Quick Brown Fox");
+    }
+
     use super::*;
     use crate::atomic::mode_of;
     use std::time::{SystemTime, UNIX_EPOCH};

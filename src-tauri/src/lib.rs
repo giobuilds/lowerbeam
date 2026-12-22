@@ -57,10 +57,10 @@ use quit::QuitHooks;
 use runtime::Runtime;
 use settings::SettingsStore;
 use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
-use tauri::{Manager, RunEvent};
+use tauri::{Emitter, Manager, RunEvent};
 
 pub struct AppState {
-    pub settings: SettingsStore,
+    pub settings: std::sync::Arc<SettingsStore>,
     pub profiles: std::sync::Arc<ProfileStore>,
     pub network: NetworkGate,
     pub quit: QuitHooks,
@@ -132,7 +132,7 @@ pub fn run() {
     let theme = settings.theme();
 
     let state = AppState {
-        settings,
+        settings: std::sync::Arc::new(settings),
         profiles: std::sync::Arc::new(profiles),
         network,
         quit: QuitHooks::new(),
@@ -286,9 +286,14 @@ pub fn run() {
                 .build()?;
             apply_theme(&window, &theme);
 
+            let app_network = app.handle().clone();
+            app.state::<AppState>().network.set_listener(std::sync::Arc::new(move |view| {
+                let _ = app_network.emit("network:changed", view);
+            }));
+
             let runtime = std::sync::Arc::new(Runtime::boot(
                 paths::data_dir(),
-                &app.state::<AppState>().settings,
+                app.state::<AppState>().settings.clone(),
                 app.handle().clone(),
                 &app.state::<AppState>().network,
                 app.state::<AppState>().profiles.clone(),
