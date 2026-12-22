@@ -315,8 +315,12 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
 
-    fn temp() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lb-grant-{}", std::process::id()));
+    fn temp(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("lb-grant-{label}-{}-{nanos}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("project/src")).unwrap();
         fs::write(dir.join("project/src/a.ts"), "ok\n").unwrap();
@@ -326,7 +330,7 @@ mod tests {
 
     #[test]
     fn reads_inside_and_rejects_dotdot_and_symlink_escape() {
-        let dir = temp();
+        let dir = temp("escape");
         let grant = Grant::open(&dir.join("project"), "inspect", &[]).unwrap();
         match grant.resolve("src/a.ts") {
             Resolved::Ok { relative, .. } => assert_eq!(relative, "src/a.ts"),
@@ -352,7 +356,7 @@ mod tests {
 
     #[test]
     fn inspect_cannot_write_and_secrets_are_refused() {
-        let dir = temp();
+        let dir = temp("secrets");
         fs::write(dir.join("project/.env"), "TOKEN=1\n").unwrap();
         let grant = Grant::open(&dir.join("project"), "inspect", &[]).unwrap();
         match grant.resolve_for_write("src/b.ts") {

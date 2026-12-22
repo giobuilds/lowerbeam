@@ -459,7 +459,11 @@ mod tests {
 
     #[test]
     fn workspace_copies_and_apply_stays_inside_the_project() {
-        let base = std::env::temp_dir().join(format!("lb-ws-{}", std::process::id()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("lb-ws-{}-{nanos}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let project = base.join("project");
         fs::create_dir_all(project.join("src")).unwrap();
@@ -478,7 +482,11 @@ mod tests {
 
     #[test]
     fn confined_read_rejects_dotdot_and_symlink_escape() {
-        let base = std::env::temp_dir().join(format!("lb-ws-read-{}", std::process::id()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("lb-ws-read-{}-{nanos}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let project = base.join("project");
         fs::create_dir_all(&project).unwrap();

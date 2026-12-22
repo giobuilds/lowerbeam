@@ -880,7 +880,11 @@ mod tests {
 
     #[test]
     fn agent_read_uses_the_grant() {
-        let base = std::env::temp_dir().join(format!("lb-coding-{}", std::process::id()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("lb-coding-{}-{nanos}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(base.join("project")).unwrap();
         fs::write(base.join("project/note.txt"), "hello workspace\n").unwrap();
