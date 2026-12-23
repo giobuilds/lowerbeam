@@ -3,6 +3,7 @@ import type { AboutView, DataUsage, UpdateState } from '@shared/types.js'
 import { useServerStore } from '../state/serverStore.js'
 import { useChatStore } from '../state/chatStore.js'
 import { useUpdate } from './UpdateBanner.js'
+import { useDialog } from './useDialog.js'
 
 const REPO = 'https://github.com/giobuilds/lowerbeam'
 
@@ -15,6 +16,7 @@ const REPO = 'https://github.com/giobuilds/lowerbeam'
  * app can do and how fast it runs.
  */
 export function About({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const dialog = useDialog<HTMLDivElement>(onClose)
   const [about, setAbout] = useState<AboutView | null>(null)
   const binary = useServerStore((s) => s.binary)
   const [update, setUpdate] = useUpdate()
@@ -22,14 +24,6 @@ export function About({ onClose }: { onClose: () => void }): React.JSX.Element {
   useEffect(() => {
     void window.llama.app.about().then(setAbout)
   }, [])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
 
   const device = binary?.devices?.[0]
 
@@ -40,10 +34,15 @@ export function About({ onClose }: { onClose: () => void }): React.JSX.Element {
     >
       <div
         className="w-full max-w-md overflow-hidden rounded-lg border border-edge bg-panel"
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="about-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-edge px-5 py-4">
-          <h2 className="text-lg font-semibold text-slate-100">{about?.name ?? 'Lowerbeam'}</h2>
+          <h2 id="about-title" className="text-lg font-semibold text-slate-100">{about?.name ?? 'Lowerbeam'}</h2>
           <p className="text-xs text-muted">
             {about ? `Version ${about.version}` : 'Loading…'}
           </p>

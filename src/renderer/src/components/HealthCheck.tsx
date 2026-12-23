@@ -50,13 +50,14 @@ export function HealthCheck({ disabled }: { disabled: boolean }): React.JSX.Elem
             {health.steps.map((s) => (
               <li key={s.step} className="flex items-baseline gap-2 text-[11px]">
                 <span className={s.ok ? 'text-emerald-400' : 'text-rose-400'}>
-                  {s.ok ? '✓' : '✕'}
+                  <span aria-hidden="true">{s.ok ? '✓' : '✕'}</span>
+                  <span className="sr-only">{s.ok ? 'Passed:' : 'Failed:'}</span>
                 </span>
                 <span className="w-16 shrink-0 text-muted">{s.step}</span>
                 <span className="min-w-0 flex-1 truncate text-slate-300" title={s.detail}>
                   {s.detail}
                 </span>
-                <span className="shrink-0 text-muted/70">{s.ms}ms</span>
+                <span className="shrink-0 text-muted">{s.ms}ms</span>
               </li>
             ))}
           </ol>

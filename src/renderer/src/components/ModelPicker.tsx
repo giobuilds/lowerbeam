@@ -62,6 +62,7 @@ export function ModelPicker({ disabled }: { disabled: boolean }): React.JSX.Elem
         type="button"
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
         className="rounded-md border border-edge bg-ink px-2.5 py-2 text-left text-sm
                    hover:border-accent disabled:opacity-50"
       >
@@ -86,11 +87,12 @@ export function ModelPicker({ disabled }: { disabled: boolean }): React.JSX.Elem
       {open && !disabled && (
         <div className="rounded-md border border-edge bg-ink">
           <input
+            aria-label="Filter models"
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Filter ${models.length} models…`}
-            className="w-full border-b border-edge bg-transparent px-2.5 py-1.5 text-xs outline-none"
+            className="w-full border-b border-field bg-transparent px-2.5 py-1.5 text-xs outline-none"
           />
           <ul className="max-h-64 overflow-y-auto">
             {filtered.length === 0 && (

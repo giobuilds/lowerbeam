@@ -13,11 +13,11 @@ export function Field({
     <label className="flex flex-col gap-1">
       <span className="text-xs font-medium text-muted">{label}</span>
       {children}
-      {hint && <span className="text-[11px] leading-tight text-muted/70">{hint}</span>}
+      {hint && <span className="text-[11px] leading-tight text-muted">{hint}</span>}
     </label>
   )
 }
 
 export const inputClass =
-  'rounded-md border border-edge bg-ink px-2.5 py-1.5 text-sm text-slate-100 ' +
+  'rounded-md border border-field bg-ink px-2.5 py-1.5 text-sm text-slate-100 ' +
   'outline-none focus:border-accent disabled:opacity-50'

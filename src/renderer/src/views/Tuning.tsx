@@ -109,9 +109,9 @@ export function Tuning(): React.JSX.Element {
         </section>
 
         {error && (
-          <p onClick={clearError}
+          <p role="alert" onClick={clearError}
             className="cursor-pointer rounded border border-rose-800 bg-rose-950/50 p-2 text-[11px] text-rose-200">
-            {error} <span className="opacity-60">(click to dismiss)</span>
+            {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
           </p>
         )}
 
@@ -130,7 +130,7 @@ export function Tuning(): React.JSX.Element {
 
         {running && run?.progress && (
           <div>
-            <div className="h-1 overflow-hidden rounded-full bg-edge">
+            <div role="progressbar" aria-label="Tuning progress" aria-valuemin={0} aria-valuemax={run.progress.total} aria-valuenow={run.progress.current} className="h-1 overflow-hidden rounded-full bg-edge">
               <div className="h-full bg-accent transition-all"
                 style={{ width: `${(run.progress.current / Math.max(1, run.progress.total)) * 100}%` }} />
             </div>
@@ -226,7 +226,7 @@ function Row({
       <dt className="text-muted">{label}</dt>
       <dd className={`text-right ${warn ? 'text-amber-300' : 'text-slate-200'}`}>
         {value}
-        {hint && <span className="ml-1.5 text-[10px] text-muted/70">{hint}</span>}
+        {hint && <span className="ml-1.5 text-[10px] text-muted">{hint}</span>}
       </dd>
     </div>
   )
@@ -313,7 +313,7 @@ function NumberField({
       <span className="text-[11px] font-medium text-muted">{label}</span>
       <input type="number" min={1} value={value} disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="rounded border border-edge bg-ink px-2 py-1 text-xs outline-none focus:border-accent disabled:opacity-50" />
+        className="rounded border border-field bg-ink px-2 py-1 text-xs outline-none focus:border-accent disabled:opacity-50" />
     </label>
   )
 }

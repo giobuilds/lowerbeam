@@ -53,16 +53,16 @@ export function LaunchPanel(): React.JSX.Element {
       )}
 
       {error && (
-        <p
+        <p role="alert"
           className="cursor-pointer rounded-md border border-rose-800 bg-rose-950/50 p-2.5 text-xs text-rose-200"
           onClick={clearError}
         >
-          {error} <span className="opacity-60">(click to dismiss)</span>
+          {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
         </p>
       )}
 
       {status?.error && phase === 'crashed' && (
-        <p className="rounded-md border border-rose-800 bg-rose-950/50 p-2.5 text-xs text-rose-200">
+        <p role="alert" className="rounded-md border border-rose-800 bg-rose-950/50 p-2.5 text-xs text-rose-200">
           {status.error}
         </p>
       )}
@@ -347,7 +347,7 @@ export function LaunchPanel(): React.JSX.Element {
       {binary && !showFirstRunOffer(binary.path) && <OfficialBuild disabled={live} />}
 
       {binary && binary.path !== '' && (
-        <footer className="mt-auto pt-3 text-[11px] leading-relaxed text-muted/70">
+        <footer className="mt-auto pt-3 text-[11px] leading-relaxed text-muted">
           {binaries.length > 1 ? (
             <Field
               label="llama.cpp binary"
@@ -487,6 +487,7 @@ function ExpertOffload({
           </select>
           {mode === 'some' && (
             <input
+              aria-label="Layers whose experts go to system RAM"
               type="number"
               min={1}
               max={blocks}
@@ -658,13 +659,14 @@ function LaunchModeToggle({ disabled }: { disabled: boolean }): React.JSX.Elemen
       disabled={disabled}
       title={why}
       onClick={() => setMode(value)}
+      aria-pressed={mode === value}
       className={`flex-1 rounded px-2 py-1 text-[11px] ${mode === value ? 'bg-ink text-slate-100' : 'text-muted hover:text-slate-200'} disabled:opacity-50`}
     >
       {label}
     </button>
   )
   return (
-    <div className="flex gap-1 rounded border border-edge p-0.5">
+    <div role="group" aria-label="Launch mode" className="flex gap-1 rounded border border-edge p-0.5">
       {option('single', 'One model', 'Launch one model with the settings below.')}
       {option('router', 'Several models', 'One server that loads each chosen model when a request names it, with that model’s own saved settings.')}
     </div>
@@ -771,6 +773,7 @@ function Speculation({ disabled, speculationMiB }: { disabled: boolean; speculat
       <div className="flex items-center gap-2">
         <span className="text-xs font-medium text-slate-200">Speculative decoding</span>
         <select
+          aria-label="Speculative decoding"
           value={mode}
           disabled={disabled}
           onChange={(e) => setDraft({ speculative: e.target.value as typeof mode })}
@@ -798,6 +801,7 @@ function Speculation({ disabled, speculationMiB }: { disabled: boolean; speculat
       </p>
       {mode === 'draft' && (
         <select
+          aria-label="Draft model"
           value={draft.draftModelPath ?? ''}
           disabled={disabled}
           onChange={(e) => setDraft({ draftModelPath: e.target.value || null })}
@@ -860,6 +864,7 @@ function ProjectorPlacement({ disabled, projectorMiB }: { disabled: boolean; pro
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-[11px] font-medium text-violet-200">Vision projector found</span>
         <select
+          aria-label="Vision projector"
           value={onGpu ? 'gpu' : 'cpu'}
           disabled={disabled}
           onChange={(e) => (e.target.value === 'off' ? setDraft({ mmprojPath: null }) : setDraft({ mmprojOffload: e.target.value === 'gpu' }))}
@@ -873,7 +878,7 @@ function ProjectorPlacement({ disabled, projectorMiB }: { disabled: boolean; pro
       <p className="mt-0.5 truncate text-[11px] text-muted" title={draft.mmprojPath}>
         {draft.mmprojPath.split('/').pop()}
       </p>
-      <p className="mt-0.5 text-[11px] leading-snug text-muted/80">
+      <p className="mt-0.5 text-[11px] leading-snug text-muted">
         Lets the model read images; without it the model still loads, but silently text-only.{' '}
         {onGpu
           ? `On the GPU an image is read in about a second, for ~${Math.round(projectorMiB)} MiB of VRAM the model's context would otherwise have.`
@@ -935,7 +940,7 @@ function NextQuantNote(): React.JSX.Element | null {
             Pick it for the next launch
           </button>
         )}
-        <button type="button" className="text-sky-300/70 hover:underline" onClick={dismiss}>
+        <button type="button" className="text-sky-300 hover:underline" onClick={dismiss}>
           Not now
         </button>
       </div>

@@ -25,8 +25,9 @@ export function Attachments({
             type="button"
             onClick={() => onRemove(i)}
             title="Remove"
-            className="absolute -right-1.5 -top-1.5 hidden h-5 w-5 rounded-full border border-edge
-                       bg-panel text-[11px] text-muted hover:text-rose-300 group-hover:block"
+            aria-label={`Remove attachment ${i + 1}`}
+            className="absolute -right-1.5 -top-1.5 opacity-0 h-5 w-5 rounded-full border border-edge
+                       bg-panel text-[11px] text-muted hover:text-rose-300 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:opacity-100"
           >
             ✕
           </button>

@@ -77,7 +77,7 @@ export function Coding(): React.JSX.Element {
                 type="button"
                 title={run.outcome === 'running' ? 'Stop this run before deleting it.' : 'Delete run'}
                 onClick={() => void remove(run.id)}
-                className="absolute right-1 top-1 hidden rounded px-1.5 text-[11px] text-muted hover:text-rose-300 group-hover:block"
+                className="absolute right-1 top-1 opacity-0 rounded px-1.5 text-[11px] text-muted hover:text-rose-300 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:opacity-100"
               >
                 ✕
               </button>
@@ -89,11 +89,11 @@ export function Coding(): React.JSX.Element {
       <section className="flex min-w-0 flex-1 flex-col">
         <Composer disabled={!project || !modelName} modelName={modelName ?? null} />
         {error && (
-          <p
+          <p role="alert"
             onClick={clearError}
             className="cursor-pointer border-b border-rose-900 bg-rose-950/40 px-4 py-2 text-xs text-rose-200"
           >
-            {error} <span className="opacity-60">(click to dismiss)</span>
+            {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
           </p>
         )}
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
@@ -119,6 +119,7 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
     <div className="border-b border-edge px-4 py-3">
       <div className="flex gap-2">
         <textarea
+          aria-label="Task"
           value={task}
           onChange={(e) => setTask(e.target.value)}
           onKeyDown={(e) => {
@@ -134,7 +135,7 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
               : 'Start a model on the Server tab first'
           }
           rows={2}
-          className="min-h-0 flex-1 resize-none rounded-md border border-edge bg-ink px-3 py-2 text-sm outline-none focus:border-accent disabled:opacity-50"
+          className="min-h-0 flex-1 resize-none rounded-md border border-field bg-ink px-3 py-2 text-sm outline-none focus:border-accent disabled:opacity-50"
         />
         {running ? (
           <button
@@ -256,7 +257,7 @@ function TermsRow({ disabled }: { disabled: boolean }): React.JSX.Element {
       {terms.alsoRead.map((dir) => (
         <span key={dir} className="flex items-center gap-1 rounded bg-ink px-1.5 py-0.5 font-mono text-[10px] text-amber-200" title={`${dir} — readable, never written`}>
           reads {dir.split('/').slice(-2).join('/')}
-          <button type="button" disabled={disabled} onClick={() => removeReadRoot(dir)} className="text-muted hover:text-rose-300" title="Remove from the grant">×</button>
+          <button type="button" disabled={disabled} onClick={() => removeReadRoot(dir)} className="text-muted hover:text-rose-300" title="Remove from the grant" aria-label={`Stop granting ${dir}`}>×</button>
         </span>
       ))}
       <button type="button" disabled={disabled} onClick={() => void addReadRoot()} className="rounded border border-edge px-1.5 py-0.5 text-[11px] text-muted hover:text-slate-200 disabled:opacity-50" title="A folder outside the project the run may also read, never write.">
@@ -344,6 +345,7 @@ function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
       disabled={disabled || off}
       title={why}
       onClick={() => setMode(value)}
+      aria-pressed={mode === value}
       className={`rounded px-2 py-0.5 text-[11px] ${
         mode === value ? 'bg-ink text-slate-100' : 'text-muted hover:text-slate-200'
       } disabled:opacity-50`}
@@ -357,7 +359,7 @@ function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
   // measurement as the reason; the main process refuses it as well.
   const runOff = refused('run') ?? (sandbox !== null && !sandbox.ok ? (sandbox.reason ?? 'Commands cannot be contained here.') : null)
   return (
-    <div className="flex items-center gap-1 rounded border border-edge p-0.5">
+    <div role="group" aria-label="What the run may do" className="flex items-center gap-1 rounded border border-edge p-0.5">
       {option('inspect', 'Inspect', refused('inspect') !== null, refused('inspect') ?? '')}
       {option('edit', 'Edit in a copy', refused('edit') !== null, refused('edit') ?? '')}
       {option('run', 'Edit and run', runOff !== null, runOff ?? (sandbox === null ? 'Checking whether commands can be contained…' : sandbox.toolchain))}
@@ -628,15 +630,17 @@ function Changes({ run }: { run: CodingRunSummary }): React.JSX.Element {
           {commitPlan.on && (
             <>
               <input
+                aria-label="Commit message"
                 value={commitPlan.message}
                 onChange={(e) => setCommitPlan({ ...commitPlan, message: e.target.value })}
-                className="min-w-0 flex-1 rounded border border-edge bg-ink px-1.5 py-0.5 text-[11px]"
+                className="min-w-0 flex-1 rounded border border-field bg-ink px-1.5 py-0.5 text-[11px]"
                 placeholder="Commit message"
               />
               <input
+                aria-label="Branch to commit to"
                 value={commitPlan.branch}
                 onChange={(e) => setCommitPlan({ ...commitPlan, branch: e.target.value })}
-                className="w-48 rounded border border-edge bg-ink px-1.5 py-0.5 font-mono text-[11px]"
+                className="w-48 rounded border border-field bg-ink px-1.5 py-0.5 font-mono text-[11px]"
                 placeholder={`on ${git.branch ?? 'HEAD'}, or a new branch`}
                 title="Leave empty to commit on the current branch. A name here starts a new branch from it first."
               />
@@ -830,11 +834,11 @@ function FileDiff({ change }: { change: ChangeSet['files'][number] }): React.JSX
   const test = isTestPath(change.path)
   return (
     <li className="rounded border border-edge bg-panel">
-      <button type="button" onClick={() => setOpen(!open)} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs">
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs">
         <span className={`w-16 shrink-0 text-[11px] ${colour}`}>{change.kind}</span>
         <span className="truncate font-mono text-slate-200">{change.path}</span>
         {test && <span className="shrink-0 rounded bg-ink px-1.5 text-[10px] text-amber-200" title="A test file: a change here is a change to review, not proof the code is right.">test</span>}
-        <span className="ml-auto text-[11px] text-muted">{open ? '▾' : '▸'}</span>
+        <span aria-hidden="true" className="ml-auto text-[11px] text-muted">{open ? '▾' : '▸'}</span>
       </button>
       {open && change.diff && (
         <pre className="max-h-96 overflow-auto border-t border-edge px-3 py-2 font-mono text-[11px] leading-snug">

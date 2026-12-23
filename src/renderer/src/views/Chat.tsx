@@ -152,7 +152,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
             <div className="flex h-full items-center justify-center p-8 text-center">
               <div>
                 <p className="text-sm text-muted">Nothing here yet.</p>
-                <p className="mt-1 text-xs text-muted/70">
+                <p className="mt-1 text-xs text-muted">
                   Ask something below. Shift+Enter for a new line.
                 </p>
               </div>
@@ -180,22 +180,22 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
         </div>
 
         {error && (
-          <p
+          <p role="alert"
             onClick={clearError}
             className="cursor-pointer border-t border-rose-900 bg-rose-950/40 px-4 py-2 text-xs text-rose-200"
           >
-            {error} <span className="opacity-60">(click to dismiss)</span>
+            {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
           </p>
         )}
 
         <footer className="border-t border-edge p-3">
           <Attachments images={images} onRemove={(i) => setImages(images.filter((_, n) => n !== i))} />
           {attachError && (
-            <p
+            <p role="alert"
               onClick={() => setAttachError(null)}
               className="mx-auto max-w-3xl cursor-pointer pb-2 text-[11px] text-amber-300"
             >
-              {attachError} <span className="opacity-60">(click to dismiss)</span>
+              {attachError} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
             </p>
           )}
           <div className="mx-auto flex max-w-3xl items-end gap-2">
@@ -225,6 +225,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
               </>
             )}
             <textarea
+              aria-label="Message"
               ref={composerRef}
               rows={1}
               value={input}
@@ -258,7 +259,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
                   : 'Start a model to chat'
               }
               disabled={!ready}
-              className="flex-1 resize-none rounded-md border border-edge bg-ink px-3 py-2
+              className="flex-1 resize-none rounded-md border border-field bg-ink px-3 py-2
                          text-sm outline-none focus:border-accent disabled:opacity-50"
             />
             {streaming ? (

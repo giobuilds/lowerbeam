@@ -100,6 +100,7 @@ export function Message({
     return (
       <div className="group px-6 py-4">
         <textarea
+          aria-label="Edit message"
           ref={editRef}
           autoFocus
           rows={1}
@@ -150,6 +151,7 @@ export function Message({
               <button
                 type="button"
                 onClick={() => setShowReasoning((v) => !v)}
+                aria-expanded={showReasoning}
                 className="text-[11px] text-muted hover:text-accent"
               >
                 {showReasoning ? 'Hide' : 'Show'} reasoning
@@ -202,7 +204,7 @@ export function Message({
 
           {message.ranOutOfContext && <RanOutOfContext usage={message.usage} />}
 
-          <div className="mt-2 flex items-center gap-3 text-[11px] text-muted opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="mt-2 flex items-center gap-3 text-[11px] text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
             <button type="button" onClick={onCopy} className="hover:text-accent">
               Copy
             </button>

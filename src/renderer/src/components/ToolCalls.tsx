@@ -44,6 +44,7 @@ export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Eleme
                 <button
                   type="button"
                   onClick={() => setOpenId(open ? null : call.id)}
+                  aria-expanded={open}
                   className="shrink-0 text-muted hover:text-accent"
                 >
                   {open ? 'hide' : 'show'}

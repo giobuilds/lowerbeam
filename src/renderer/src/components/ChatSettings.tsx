@@ -159,19 +159,20 @@ export function ChatSettings({
         <ToolToggles onConfigure={onConfigureTools} />
         <CompactionToggle />
 
-        <label className="block">
+        <div className="block">
           <span className="flex items-center gap-2 text-[11px] font-medium text-muted">
             System prompt
             <Presets current={active.systemPrompt} onApply={(text) => void setSystemPrompt(text)} />
           </span>
           <textarea
+            aria-label="System prompt"
             value={active.systemPrompt}
             onChange={(e) => void setSystemPrompt(e.target.value)}
             rows={2}
             placeholder="Optional instructions that apply to the whole conversation"
-            className="mt-1 w-full resize-y rounded border border-edge bg-ink px-2 py-1.5 text-xs outline-none focus:border-accent"
+            className="mt-1 w-full resize-y rounded border border-field bg-ink px-2 py-1.5 text-xs outline-none focus:border-accent"
           />
-        </label>
+        </div>
 
         <OutputFormat />
 
@@ -193,9 +194,9 @@ export function ChatSettings({
               min={-1}
               value={s.maxTokens}
               onChange={(e) => void setSettings({ maxTokens: Number(e.target.value) })}
-              className="mt-1 w-full rounded border border-edge bg-ink px-2 py-1 text-xs outline-none focus:border-accent"
+              className="mt-1 w-full rounded border border-field bg-ink px-2 py-1 text-xs outline-none focus:border-accent"
             />
-            <span className="text-[10px] text-muted/70">-1 = until the model stops</span>
+            <span className="text-[10px] text-muted">-1 = until the model stops</span>
           </label>
         </div>
 
@@ -236,7 +237,7 @@ function Presets({ current, onApply }: { current: string; onApply: (text: string
             }
           }}
           placeholder="Name, then Enter"
-          className="w-36 rounded border border-edge bg-ink px-1.5 py-0.5 text-[11px] outline-none focus:border-accent"
+          className="w-36 rounded border border-field bg-ink px-1.5 py-0.5 text-[11px] outline-none focus:border-accent"
         />
       </span>
     )
@@ -245,12 +246,13 @@ function Presets({ current, onApply }: { current: string; onApply: (text: string
     <span className="ml-auto flex items-center gap-2 font-normal">
       {presets.length > 0 && (
         <select
+          aria-label="Presets"
           value={applied?.id ?? ''}
           onChange={(e) => {
             const p = presets.find((x) => x.id === e.target.value)
             if (p) onApply(p.text)
           }}
-          className="rounded border border-edge bg-ink px-1 py-0.5 text-[11px] text-slate-200 outline-none"
+          className="rounded border border-field bg-ink px-1 py-0.5 text-[11px] text-slate-200 outline-none"
         >
           <option value="">{applied ? applied.name : 'Presets…'}</option>
           {presets.map((p) => (
@@ -293,9 +295,10 @@ function OutputFormat(): React.JSX.Element | null {
       <span className="flex items-center gap-2 text-[11px] font-medium text-muted">
         Reply format
         <select
+          aria-label="Reply format"
           value={output.mode}
           onChange={(e) => void setOutput({ mode: e.target.value as OutputMode })}
-          className="rounded border border-edge bg-ink px-1 py-0.5 text-[11px] font-normal text-slate-200 outline-none"
+          className="rounded border border-field bg-ink px-1 py-0.5 text-[11px] font-normal text-slate-200 outline-none"
         >
           <option value="text">Free text</option>
           <option value="json">JSON matching a schema</option>
@@ -306,14 +309,15 @@ function OutputFormat(): React.JSX.Element | null {
       {output.mode !== 'text' && (
         <>
           <textarea
+            aria-label="Schema or grammar"
             value={text}
             onChange={(e) => void setOutput(output.mode === 'json' ? { schema: e.target.value } : { grammar: e.target.value })}
             rows={4}
             spellCheck={false}
             placeholder={output.mode === 'json' ? SCHEMA_EXAMPLE : GRAMMAR_EXAMPLE}
-            className="mt-1 w-full resize-y rounded border border-edge bg-ink px-2 py-1.5 font-mono text-[11px] outline-none focus:border-accent"
+            className="mt-1 w-full resize-y rounded border border-field bg-ink px-2 py-1.5 font-mono text-[11px] outline-none focus:border-accent"
           />
-          <span className={`text-[10px] ${check.ok ? 'text-muted/70' : 'text-rose-300'}`}>
+          <span className={`text-[10px] ${check.ok ? 'text-muted' : 'text-rose-300'}`}>
             {check.ok
               ? output.mode === 'json'
                 ? 'The reply will be JSON that matches this schema.'

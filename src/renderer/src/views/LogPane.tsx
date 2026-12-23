@@ -40,11 +40,12 @@ export function LogPane(): React.JSX.Element {
       <header className="flex items-center gap-3 border-b border-edge px-4 py-2">
         <h2 className="text-sm font-semibold">Server log</h2>
         <input
+          aria-label="Filter the server log"
           type="search"
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder="Filter…"
-          className="w-56 rounded-md border border-edge bg-ink px-2 py-1 text-xs outline-none focus:border-accent"
+          className="w-56 rounded-md border border-field bg-ink px-2 py-1 text-xs outline-none focus:border-accent"
         />
         <span className="text-[11px] text-muted">
           {visible.length.toLocaleString()}
