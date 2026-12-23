@@ -32,6 +32,7 @@ mod recorder;
 mod repeat_guard;
 mod repo_map;
 mod sandbox;
+mod snapshot;
 mod quit;
 mod runtime;
 mod settings;
