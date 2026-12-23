@@ -65,6 +65,7 @@ This page shows what we're working on and roughly in what order. Releases come o
   5. **Through `lowerbeam serve`.** Let apps like Chevron use the same memory.
 
   Saved only after a chat ends, kept on your machine, and you can see, correct, turn off and delete everything. Secrets are never kept. Measured against compaction for task completion, repeated failures, tokens and speed, including a forced compaction partway through a task.
+- **iOS companion app.** A lightweight iOS client that connects remotely to your home PC running `lowerbeam serve` (for example over Tailscale), so you can pick or start a model, send prompts or tasks, and watch responses and tool calls stream live while away from home.
 
 ## Ideas
 
