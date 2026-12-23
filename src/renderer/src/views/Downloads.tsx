@@ -54,11 +54,12 @@ export function Downloads(): React.JSX.Element {
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-2 border-b border-edge px-4 py-2">
           <input
+            aria-label="Search Hugging Face"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void search()}
             placeholder="Search Hugging Face for GGUF models…"
-            className="flex-1 rounded-md border border-edge bg-ink px-3 py-1.5 text-sm outline-none focus:border-accent"
+            className="flex-1 rounded-md border border-field bg-ink px-3 py-1.5 text-sm outline-none focus:border-accent"
           />
           <button
             type="button"
@@ -82,11 +83,11 @@ export function Downloads(): React.JSX.Element {
         </header>
 
         {error && (
-          <p
+          <p role="alert"
             onClick={clearError}
             className="cursor-pointer border-b border-rose-900 bg-rose-950/40 px-4 py-2 text-xs text-rose-200"
           >
-            {error} <span className="opacity-60">(click to dismiss)</span>
+            {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
           </p>
         )}
 
@@ -105,6 +106,7 @@ export function Downloads(): React.JSX.Element {
                 <button
                   type="button"
                   onClick={() => void expand(m.id)}
+                  aria-expanded={expanded === m.id}
                   className="flex w-full items-baseline gap-3 px-4 py-2.5 text-left hover:bg-panel/60"
                 >
                   <span className="min-w-0 flex-1 truncate text-sm text-slate-100">{m.id}</span>
@@ -117,7 +119,11 @@ export function Downloads(): React.JSX.Element {
                     </span>
                   )}
                   <span className="shrink-0 text-[11px] text-muted">
-                    ↓{compact(m.downloads)} · ♥{compact(m.likes)}
+                    <span aria-hidden="true">↓</span>
+                    {compact(m.downloads)}
+                    <span className="sr-only"> downloads,</span> · <span aria-hidden="true">♥</span>
+                    {compact(m.likes)}
+                    <span className="sr-only"> likes</span>
                   </span>
                 </button>
 
@@ -142,7 +148,7 @@ export function Downloads(): React.JSX.Element {
                             <select
                               value={sortBy}
                               onChange={(e) => setSortBy(e.target.value as 'size' | 'fit' | 'speed')}
-                              className="rounded border border-edge bg-ink px-1 py-0.5 text-[11px] outline-none focus:border-accent"
+                              className="rounded border border-field bg-ink px-1 py-0.5 text-[11px] outline-none focus:border-accent"
                             >
                               <option value="fit">best fit</option>
                               <option value="speed">fastest</option>
@@ -476,7 +482,7 @@ function JobRow({
 
       {job.state === 'running' && (
         <>
-          <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-edge">
+          <div role="progressbar" aria-label={`Downloading ${job.file}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} className="mt-1.5 h-1 overflow-hidden rounded-full bg-edge">
             <div className="h-full bg-accent transition-all" style={{ width: `${pct}%` }} />
           </div>
           <p className="mt-1 text-[10px] text-muted">

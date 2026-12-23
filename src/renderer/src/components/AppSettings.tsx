@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ThemeChoice } from '@shared/theme.js'
 import type { NetworkView } from '@shared/network.js'
 import { applyTheme } from '../theme.js'
+import { useDialog } from './useDialog.js'
 
 /**
  * Settings for the app itself.
@@ -10,6 +11,7 @@ import { applyTheme } from '../theme.js'
  * Later choices go here as further sections, not as new windows.
  */
 export function AppSettings({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const dialog = useDialog<HTMLDivElement>(onClose)
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
@@ -17,11 +19,16 @@ export function AppSettings({ onClose }: { onClose: () => void }): React.JSX.Ele
     >
       <div
         className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-edge bg-panel"
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="appsettings-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center border-b border-edge px-4 py-2.5">
           <div>
-            <h2 className="text-sm font-semibold">Settings</h2>
+            <h2 id="appsettings-title" className="text-sm font-semibold">Settings</h2>
             <p className="text-[11px] text-muted">Choices for this app, kept on this machine</p>
           </div>
           <button

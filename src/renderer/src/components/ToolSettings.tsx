@@ -4,6 +4,7 @@ import { useChatStore } from '../state/chatStore.js'
 import { splitCommand, slug } from '@shared/command.js'
 import { INHERITED_ENV, envLines, parseEnvLines } from '@shared/mcpEnv.js'
 import { Field, inputClass } from './Field.js'
+import { useDialog } from './useDialog.js'
 
 /**
  * Where tools come from: the search engine the built-in tools use, and any MCP
@@ -14,6 +15,7 @@ import { Field, inputClass } from './Field.js'
  * resulting tools to declare.
  */
 export function ToolSettings({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const dialog = useDialog<HTMLDivElement>(onClose)
   const [snapshot, setSnapshot] = useState<McpSnapshot>({ configs: [], states: [] })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -48,11 +50,16 @@ export function ToolSettings({ onClose }: { onClose: () => void }): React.JSX.El
     >
       <div
         className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-edge bg-panel"
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="toolsettings-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center border-b border-edge px-4 py-2.5">
           <div>
-            <h2 className="text-sm font-semibold">Tools</h2>
+            <h2 id="toolsettings-title" className="text-sm font-semibold">Tools</h2>
             <p className="text-[11px] text-muted">
               What the model can reach beyond the conversation
             </p>
@@ -276,7 +283,7 @@ function ServerRow({
 
       <p className="mt-1 text-[11px] text-muted">
         Environment: the basics{own.length > 0 ? `, and ${own.join(', ')}` : ', nothing of its own'}.{' '}
-        <button type="button" onClick={() => setEditingEnv(!editingEnv)} disabled={busy} className="hover:text-slate-200 disabled:opacity-50">
+        <button type="button" onClick={() => setEditingEnv(!editingEnv)} aria-expanded={editingEnv} disabled={busy} className="hover:text-slate-200 disabled:opacity-50">
           {editingEnv ? 'Close' : 'Edit'}
         </button>
       </p>
@@ -297,6 +304,7 @@ function ServerRow({
           <button
             type="button"
             onClick={() => setShowLog(!showLog)}
+            aria-expanded={showLog}
             className="mt-1 text-[11px] text-muted hover:text-slate-200"
           >
             {showLog ? 'Hide output' : 'Show output'}
@@ -408,6 +416,7 @@ function EnvEditor({ initial, onSave }: { initial: Record<string, string> | unde
   return (
     <div className="mt-1 space-y-1">
       <textarea
+        aria-label="Environment variables, one NAME=value per line"
         autoFocus
         value={text}
         onChange={(e) => setText(e.target.value)}

@@ -23,6 +23,7 @@ export function VramBar({ plan }: { plan: VramPlanView }): React.JSX.Element {
       </div>
 
       <div
+        aria-hidden="true"
         className="mt-2 flex h-3 overflow-hidden rounded-full bg-edge/60"
         title="weights · KV cache · compute · backend reserve"
       >

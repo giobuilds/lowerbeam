@@ -28,7 +28,7 @@ export function ContextMeter(): React.JSX.Element | null {
         <span className="text-[11px] text-amber-200">Compacting…</span>
       ) : (
         <>
-          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-ink">
+          <div aria-hidden="true" className="h-1.5 w-16 overflow-hidden rounded-full bg-ink">
             <div
               className={`h-full rounded-full ${nearlyFull ? 'bg-amber-400' : 'bg-accent'}`}
               style={{ width: `${Math.max(2, share * 100)}%` }}

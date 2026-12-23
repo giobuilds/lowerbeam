@@ -114,7 +114,7 @@ export function OfficialBuild({
 
       {busy && (
         <div className="mt-2">
-          <div className="h-1.5 overflow-hidden rounded-full bg-ink">
+          <div role="progressbar" aria-label="Downloading llama.cpp" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} className="h-1.5 overflow-hidden rounded-full bg-ink">
             <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
           </div>
           <p className="mt-1 text-[11px] text-muted">
@@ -385,7 +385,7 @@ export function OfficialUpdate({ disabled }: { disabled: boolean }): React.JSX.E
         </p>
       )}
       {busy && total > 0 && (
-        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-ink">
+        <div role="progressbar" aria-label="Downloading llama.cpp" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} className="mt-1 h-1.5 overflow-hidden rounded-full bg-ink">
           <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
         </div>
       )}

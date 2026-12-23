@@ -49,13 +49,14 @@ export function ChatSidebar(): React.JSX.Element {
           + New chat
         </button>
         <input
+          aria-label="Search chats"
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
           placeholder="Search chats"
           spellCheck={false}
-          className="mt-2 w-full rounded-md border border-edge bg-ink px-2.5 py-1 text-xs outline-none focus:border-accent"
+          className="mt-2 w-full rounded-md border border-field bg-ink px-2.5 py-1 text-xs outline-none focus:border-accent"
         />
       </div>
       <ul className="min-h-0 flex-1 overflow-y-auto">
@@ -94,8 +95,8 @@ export function ChatSidebar(): React.JSX.Element {
               type="button"
               title="Delete conversation"
               onClick={() => void remove(c.id)}
-              className="absolute right-1 top-1 hidden rounded px-1.5 text-[11px] text-muted
-                         hover:text-rose-300 group-hover:block"
+              className="absolute right-1 top-1 opacity-0 rounded px-1.5 text-[11px] text-muted
+                         hover:text-rose-300 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:opacity-100"
             >
               ✕
             </button>

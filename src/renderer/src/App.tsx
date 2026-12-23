@@ -158,6 +158,7 @@ export default function App(): React.JSX.Element {
           {activeDownloads > 0 && (
             <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[10px] text-ink">
               {activeDownloads}
+              <span className="sr-only"> {activeDownloads === 1 ? 'download' : 'downloads'} running</span>
             </span>
           )}
         </TabButton>
@@ -181,7 +182,7 @@ export default function App(): React.JSX.Element {
             </span>
           )}
           <NetworkBadge />
-          <StatusBadge phase={status?.phase ?? 'stopped'} />
+          <StatusBadge live phase={status?.phase ?? 'stopped'} />
         </div>
       </nav>
 
@@ -245,6 +246,7 @@ function TabButton({
     <button
       type="button"
       onClick={onClick}
+      aria-current={active ? 'page' : undefined}
       className={`rounded px-3 py-1 text-xs font-medium transition-colors ${
         active ? 'bg-ink text-slate-100' : 'text-muted hover:text-slate-200'
       }`}
@@ -269,6 +271,7 @@ function ModelPicker(): React.JSX.Element | null {
   const shown = generation.some((m) => m.id === active) ? active : (generation.find((m) => m.state === 'loaded')?.id ?? generation[0]?.id ?? '')
   return (
     <select
+      aria-label="Model to send requests to"
       value={shown}
       onChange={(e) => setActiveModel(e.target.value)}
       title="The model chat and coding use. One that is not loaded is loaded on the next request. An embedding model is not listed."

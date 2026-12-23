@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useServerStore } from '../state/serverStore.js'
+import { useDialog } from './useDialog.js'
 
 /**
  * Searchable reference for the flags the *installed* binary supports.
@@ -9,6 +10,7 @@ import { useServerStore } from '../state/serverStore.js'
  * copied list would eventually describe flags that do not exist.
  */
 export function FlagReference({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const dialog = useDialog<HTMLDivElement>(onClose)
   const binary = useServerStore((s) => s.binary)
   const [query, setQuery] = useState('')
 
@@ -41,11 +43,16 @@ export function FlagReference({ onClose }: { onClose: () => void }): React.JSX.E
     >
       <div
         className="flex h-full w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-edge bg-panel"
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="flagreference-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
       >
         <header className="flex items-center gap-3 border-b border-edge px-4 py-2.5">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold">llama.cpp flags</h2>
+            <h2 id="flagreference-title" className="text-sm font-semibold">llama.cpp flags</h2>
             <p className="truncate text-[11px] text-muted">
               {binary?.path
                 ? `${total} options, read from ${binary.label}`
@@ -53,11 +60,12 @@ export function FlagReference({ onClose }: { onClose: () => void }): React.JSX.E
             </p>
           </div>
           <input
+            aria-label="Search flags"
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search flags and descriptions…"
-            className="ml-auto w-72 rounded-md border border-edge bg-ink px-3 py-1.5 text-xs outline-none focus:border-accent"
+            className="ml-auto w-72 rounded-md border border-field bg-ink px-3 py-1.5 text-xs outline-none focus:border-accent"
           />
           <button
             type="button"

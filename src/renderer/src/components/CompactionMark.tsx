@@ -28,6 +28,7 @@ export function CompactionMark({
         <button
           type="button"
           onClick={() => setOpen(!open)}
+          aria-expanded={open}
           className="rounded-full border border-edge px-2.5 py-0.5 text-[11px] text-muted hover:text-slate-200"
         >
           {compaction.messageCount} earlier messages kept as a record for the model
@@ -37,7 +38,7 @@ export function CompactionMark({
               · {missing.length} not in the transcript
             </span>
           )}
-          <span className="ml-1 opacity-60">{open ? '▾' : '▸'}</span>
+          <span aria-hidden="true" className="ml-1">{open ? '▾' : '▸'}</span>
         </button>
         <span className="h-px flex-1 bg-edge" />
       </div>

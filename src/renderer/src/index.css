@@ -4,6 +4,8 @@
   --color-ink: #0b0d12;
   --color-panel: #12161f;
   --color-edge: #222836;
+  /* The border of anything you type into or pick from: 3:1 against the page, which edge is not. */
+  --color-field: #5f6a80;
   --color-muted: #8b97ad;
   --color-accent: #6ea8fe;
 }
@@ -68,13 +70,14 @@ body {
   cursor: pointer; font-size: 11px; padding: 0 0.2em;
 }
 .markdown .code-copy:hover { color: var(--color-accent); }
+.markdown .code-copy:focus-visible { color: var(--color-accent); }
 .markdown .code-block pre { margin: 0; padding: 0.7em 0.8em; overflow-x: auto; }
 .markdown .code-block code {
   background: none; border: none; padding: 0; font-size: 12.5px; line-height: 1.55;
 }
 
 /* highlight.js tokens, tuned to the app palette rather than importing a theme. */
-.hljs-comment, .hljs-quote { color: #6b7688; font-style: italic; }
+.hljs-comment, .hljs-quote { color: #7c879a; font-style: italic; }
 .hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-type { color: #c792ea; }
 .hljs-string, .hljs-attr, .hljs-addition { color: #a5d6a7; }
 .hljs-number, .hljs-symbol, .hljs-bullet { color: #f5c77e; }
@@ -84,6 +87,19 @@ body {
 .hljs-meta, .hljs-deletion { color: #ff9cac; }
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: 600; }
+
+/*
+ * Keyboard focus you can see. Unlayered, so it wins over Tailwind's
+ * outline-none on inputs; :focus-visible keeps it off mouse clicks on buttons.
+ */
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+/* A dialog takes focus itself only when it has nothing focusable; it needs no ring. */
+[role='dialog']:focus-visible {
+  outline: none;
+}
 
 /*
  * Dark is the default. Light applies when <html data-theme="light"> is set,
@@ -109,6 +125,7 @@ body {
   --color-ink: #f4f6f8;
   --color-panel: #ffffff;
   --color-edge: #d5dbe3;
+  --color-field: #7d8796;
   --color-muted: #526070;
   --color-accent: #1d4f91;
 }
@@ -121,17 +138,21 @@ body {
 :root[data-theme='light'] .text-slate-200 { color: #1c2430; }
 :root[data-theme='light'] .text-slate-300,
 :root[data-theme='light'] .text-slate-400 { color: #243044; }
+:root[data-theme='light'] .hover\:text-slate-100:hover,
 :root[data-theme='light'] .hover\:text-slate-200:hover { color: #1c2430; }
+:root[data-theme='light'] .text-orange-200 { color: #9a3412; }
 
 /* Pale text that was tuned for a dark page. The /80 forms are separate
    classes, so they have to be named or the yellow and lavender stay. */
 :root[data-theme='light'] .text-rose-100,
 :root[data-theme='light'] .text-rose-200,
 :root[data-theme='light'] .text-rose-300,
+:root[data-theme='light'] .text-rose-400,
 :root[data-theme='light'] .hover\:text-rose-100:hover,
 :root[data-theme='light'] .hover\:text-rose-200:hover,
 :root[data-theme='light'] .hover\:text-rose-300:hover { color: #9f1239; }
 :root[data-theme='light'] .bg-rose-900,
+:root[data-theme='light'] .bg-rose-900\/50,
 :root[data-theme='light'] .bg-rose-950\/40,
 :root[data-theme='light'] .bg-rose-950\/50 { background-color: #fff1f2; }
 :root[data-theme='light'] .border-rose-800,
@@ -142,6 +163,7 @@ body {
 :root[data-theme='light'] .text-amber-100,
 :root[data-theme='light'] .text-amber-200,
 :root[data-theme='light'] .text-amber-200\/80,
+:root[data-theme='light'] .text-amber-200\/90,
 :root[data-theme='light'] .text-amber-300 { color: #92400e; }
 :root[data-theme='light'] .bg-amber-900\/50,
 :root[data-theme='light'] .bg-amber-950\/20,
@@ -150,9 +172,12 @@ body {
 :root[data-theme='light'] .border-amber-800,
 :root[data-theme='light'] .border-amber-900\/60 { border-color: #fcd34d; }
 
+:root[data-theme='light'] .text-emerald-100,
 :root[data-theme='light'] .text-emerald-200,
+:root[data-theme='light'] .text-emerald-400,
 :root[data-theme='light'] .text-emerald-300,
 :root[data-theme='light'] .text-emerald-300\/80 { color: #047857; }
+:root[data-theme='light'] .bg-emerald-800\/70,
 :root[data-theme='light'] .bg-emerald-900\/40,
 :root[data-theme='light'] .bg-emerald-900\/50,
 :root[data-theme='light'] .bg-emerald-950\/25,
@@ -166,8 +191,10 @@ body {
 :root[data-theme='light'] .bg-violet-950\/20 { background-color: #f5f3ff; }
 :root[data-theme='light'] .border-violet-900\/70 { border-color: #ddd6fe; }
 
+:root[data-theme='light'] .text-sky-100,
 :root[data-theme='light'] .text-sky-200,
 :root[data-theme='light'] .text-sky-300 { color: #075985; }
+:root[data-theme='light'] .bg-sky-900\/60 { background-color: #e0f2fe; }
 :root[data-theme='light'] .bg-sky-950\/40 { background-color: #f0f9ff; }
 :root[data-theme='light'] .border-sky-800 { border-color: #bae6fd; }
 

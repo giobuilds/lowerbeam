@@ -23,6 +23,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - "Try the next quant up". When a launch is ready and leaves VRAM unused, the Server panel offers the same model one quant higher if it would fit with a 1 GiB margin left. It first looks for one already on disk, then in the Hugging Face repo the model was downloaded from. The offer gives the extra memory and about how much slower generation would be. A launch with experts in system RAM or layers on the CPU gets no offer, and full-precision files are never offered.
+- Accessibility pass. Keyboard focus is now drawn in both themes, and controls that only appeared on hover can be reached from the keyboard. Every search box, composer and unlabelled select has a name for screen readers, and expandable rows say whether they are open. Error banners are announced and have a Dismiss button, the server status is announced when it changes, and the active tab and mode are exposed. The four dialogs close on Escape, keep Tab inside, and return focus to whatever opened them. Field borders, faded hints and a handful of light-theme colours that were nearly invisible on white now meet WCAG contrast, and a test checks contrast from the stylesheet.
 
 ### Fixed
 
