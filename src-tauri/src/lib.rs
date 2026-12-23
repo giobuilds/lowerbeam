@@ -6,6 +6,7 @@ mod chat_stream;
 mod commands;
 mod conversations;
 mod edit_match;
+mod evidence;
 mod fit;
 mod gguf;
 mod gpu;

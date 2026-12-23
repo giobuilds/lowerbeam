@@ -226,7 +226,7 @@ pub fn coding_evidence(state: State<AppState>, run_id: String, identity: Option<
 
 #[tauri::command(async)]
 pub fn coding_check_baseline(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
-    coding_evidence(state, run_id, identity)
+    from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.check_baseline(&run_id)))
 }
 
 #[tauri::command(async)]
