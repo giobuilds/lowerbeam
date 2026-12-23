@@ -54,7 +54,7 @@ pub struct Runtime {
     pub coding: Arc<crate::coding::CodingSupervisor>,
     pub updater: Arc<crate::updater::Updater>,
     pub slots: crate::phase5::SlotCache,
-    pub bench: crate::phase5::BenchRunner,
+    pub bench: crate::bench::BenchRunner,
     pub reader: crate::phase5::Reader,
 }
 
@@ -149,7 +149,7 @@ impl Runtime {
             coding,
             updater,
             slots: crate::phase5::SlotCache::open(data_dir.join("slots")),
-            bench: crate::phase5::BenchRunner::new(),
+            bench: crate::bench::BenchRunner::new(),
             reader: crate::phase5::Reader::new(),
         }
     }

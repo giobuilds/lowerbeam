@@ -32,6 +32,7 @@ mod recorder;
 mod repeat_guard;
 mod repo_map;
 mod sandbox;
+mod bench;
 mod snapshot;
 mod speed;
 mod quit;
