@@ -265,8 +265,11 @@ fn path_str(path: &Path) -> String {
 /// the project's node_modules read only at the workspace path. Nothing else
 /// exists inside, unless the grant's terms say so: an extra root is bound
 /// read only and the network is shared back in. With install, the project's
-/// tree is not lent, and the copy's own, which starts empty, is what an
-/// install writes. Whatever is lent from outside the copy has its
+/// node_modules becomes the read-only lower layer of an overlay whose writes
+/// land in the copy, so an install adds to what the project has and the
+/// project's tree is never written. Where the kernel will not mount an
+/// overlay unprivileged, the project's tree is not lent and the copy's own,
+/// which starts empty, is what an install writes. Whatever is lent from outside the copy has its
 /// credentials masked over, so a command cannot read what the grant refuses.
 pub fn bwrap_args(workspace: &Path, project_root: &Path, terms: &GrantTerms) -> Result<Vec<String>, String> {
     let mut args = Vec::new();
@@ -301,10 +304,21 @@ pub fn bwrap_args(workspace: &Path, project_root: &Path, terms: &GrantTerms) -> 
     let ws = path_str(workspace);
     push(&mut args, &["--bind", &ws, &ws]);
     let deps = project_root.join("node_modules");
-    if deps.exists() && !terms.install {
+    if deps.exists() {
         let at = workspace.join("node_modules");
-        push(&mut args, &["--ro-bind", &path_str(&deps), &path_str(&at)]);
-        args.extend(mask_secrets(&deps, &at)?.args);
+        if !terms.install {
+            push(&mut args, &["--ro-bind", &path_str(&deps), &path_str(&at)]);
+            args.extend(mask_secrets(&deps, &at)?.args);
+        } else if overlay_supported() {
+            // Writes go beside the copy's files, not among them, so a change
+            // listing never walks an installed tree.
+            let upper = workspace.join(DEPS_DIR).join("upper");
+            let work = workspace.join(DEPS_DIR).join("work");
+            fs::create_dir_all(&upper).map_err(|e| e.to_string())?;
+            fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+            push(&mut args, &["--overlay-src", &path_str(&deps), "--overlay", &path_str(&upper), &path_str(&work), &path_str(&at)]);
+            args.extend(mask_secrets(&deps, &at)?.args);
+        }
     }
     for dir in &terms.also_read {
         let dir = Path::new(dir);
@@ -315,6 +329,42 @@ pub fn bwrap_args(workspace: &Path, project_root: &Path, terms: &GrantTerms) -> 
     }
     push(&mut args, &["--chdir", &ws]);
     Ok(args)
+}
+
+/// Where an install's writes are kept, beside the copy's own files. Never a change.
+pub const DEPS_DIR: &str = ".lowerbeam-deps";
+
+/// Whether this kernel mounts an overlay for an unprivileged user inside
+/// bubblewrap: Linux 5.11 and later do, and bubblewrap has had the option
+/// since 0.10. Tried once, on a throwaway directory, and remembered.
+pub fn overlay_supported() -> bool {
+    static OVERLAY: OnceLock<bool> = OnceLock::new();
+    *OVERLAY.get_or_init(|| {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let base = std::env::temp_dir().join(format!("lowerbeam-overlay-{}-{nanos}", std::process::id()));
+        let works = (|| {
+            for dir in ["lower", "upper", "work", "dest"] {
+                fs::create_dir_all(base.join(dir)).ok()?;
+            }
+            fs::write(base.join("lower/probe"), "").ok()?;
+            let mut args: Vec<String> = Vec::new();
+            push(&mut args, &["--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "--die-with-parent"]);
+            for dir in ["/lib64", "/lib", "/bin"] {
+                if Path::new(dir).exists() {
+                    push(&mut args, &["--ro-bind", dir, dir]);
+                }
+            }
+            let dest = path_str(&base.join("dest"));
+            push(&mut args, &["--overlay-src", &path_str(&base.join("lower")), "--overlay", &path_str(&base.join("upper")), &path_str(&base.join("work")), &dest]);
+            let script = format!("test -f {dest}/probe && touch {dest}/written");
+            push(&mut args, &["--", "sh", "-c", &script]);
+            Command::new("bwrap").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?;
+            Some(base.join("upper/written").exists())
+        })()
+        .unwrap_or(false);
+        let _ = fs::remove_dir_all(&base);
+        works
+    })
 }
 
 /// How far a walk for credentials goes before it gives up and refuses the folder.
@@ -745,6 +795,27 @@ mod tests {
         assert!(read.stdout.starts_with("ok"), "{read:?}");
         assert!(!read.stdout.contains("SECRET"), "{read:?}");
         assert!(!project.join("node_modules/pkg/new").exists());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_install_adds_to_the_projects_dependencies_in_the_copy_and_never_writes_the_project() {
+        if !boxed() || !overlay_supported() {
+            return;
+        }
+        let base = scratch("install");
+        let (ws, project) = (base.join("ws"), base.join("project"));
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(project.join("node_modules/pkg")).unwrap();
+        fs::write(project.join("node_modules/pkg/index.js"), "ok").unwrap();
+        fs::write(project.join("node_modules/pkg/.env"), "SECRET=1").unwrap();
+        fs::create_dir_all(ws.join("node_modules")).unwrap();
+        let install = GrantTerms { install: true, ..terms() };
+        let done = run(&ws, &project, "cat node_modules/pkg/index.js; cat node_modules/pkg/.env; mkdir node_modules/added && touch node_modules/added/x", &install);
+        assert!(done.stdout.starts_with("ok"), "the project's tree is the lower layer: {done:?}");
+        assert!(!done.stdout.contains("SECRET"), "{done:?}");
+        assert!(!project.join("node_modules/added").exists(), "the project is never written");
+        assert!(ws.join(DEPS_DIR).join("upper/added/x").exists(), "the install lands beside the copy's files");
         let _ = fs::remove_dir_all(&base);
     }
 }
