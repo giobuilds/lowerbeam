@@ -222,7 +222,7 @@ pub fn binary_select(state: State<AppState>, path: String) -> Value {
 
 #[tauri::command(async)]
 pub fn binary_health_check(state: State<AppState>, model_path: String, gpu_layers: i64) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.health_check(&model_path, gpu_layers)))
+    from_result(runtime(&state).and_then(|runtime| runtime.health_check(&state.settings, &model_path, gpu_layers)))
 }
 
 #[tauri::command(async)]
@@ -370,7 +370,7 @@ pub fn downloads_fit(state: State<AppState>, repo: String) -> Value {
         let _hold = state.network.hold(crate::network::NetReason::Models)?;
         let client = crate::hf::HfClient::production(runtime.offline.clone());
         let files = client.list_files(&repo)?;
-        client.estimate_fit(&repo, &files, &runtime.supervisor.binary_info())
+        client.estimate_fit(&repo, &files, &runtime.supervisor.binary_info(), state.settings.current().get("calibration"))
     })())
 }
 

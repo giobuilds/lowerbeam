@@ -376,25 +376,44 @@ impl Runtime {
     }
 
     pub fn machine_profile(&self, settings: &SettingsStore) -> MachineProfileView {
-        let derived = derive_calibration(settings.current().get("calibration"));
+        let derived = crate::speed::derive(settings.current().get("calibration"));
         let vram = self.supervisor.binary_info().devices.first().map(|d| d.free_mi_b).unwrap_or(0.0);
         MachineProfileView {
-            gpu_bytes_per_second: derived.0,
-            cpu_bytes_per_second: derived.1,
-            ceiling_tokens_per_second: derived.2,
-            gpu_samples: derived.3,
-            cpu_samples: derived.4,
+            gpu_bytes_per_second: derived.gpu_bytes_per_second,
+            cpu_bytes_per_second: derived.cpu_bytes_per_second,
+            ceiling_tokens_per_second: derived.ceiling_tokens_per_second,
+            gpu_samples: derived.gpu_samples as i64,
+            cpu_samples: derived.cpu_samples as i64,
             vram_bytes: vram * 1024.0 * 1024.0,
             ram_bytes: total_ram_bytes() as f64,
-            cpu_assumed: derived.1.is_none(),
+            cpu_assumed: derived.cpu_bytes_per_second.is_none(),
         }
     }
 
-    pub fn health_check(&self, model_path: &str, gpu_layers: i64) -> Result<crate::types::HealthCheckResult, String> {
+    /// Fold a measured generation speed for a model into the calibration.
+    pub fn observe_speed(&self, settings: &SettingsStore, model_path: &str, tokens_per_second: f64, on_gpu: bool) {
+        if !(tokens_per_second.is_finite() && tokens_per_second > 0.0) {
+            return;
+        }
+        let Ok(meta) = crate::gguf::read_gguf_metadata(std::path::Path::new(model_path)) else { return };
+        let Some(active_bytes) = crate::speed::active_bytes(&meta, meta.file_size as f64) else { return };
+        let sample = crate::speed::Sample { active_bytes, seconds_per_token: 1.0 / tokens_per_second, on_gpu, at: crate::logs::now_ms() as f64 };
+        let next = crate::speed::add_sample(settings.current().get("calibration"), sample, crate::logs::now_ms() as f64);
+        let _ = settings.patch(&json!({ "calibration": next }));
+    }
+
+    /// The check generates tokens from a model of known size, which is a
+    /// bandwidth measurement: it goes into the calibration.
+    pub fn health_check(&self, settings: &SettingsStore, model_path: &str, gpu_layers: i64) -> Result<crate::types::HealthCheckResult, String> {
         if self.supervisor.status().pid.is_some() {
             return Err("Stop the running server before testing the binary.".into());
         }
-        Ok(run_health_check(&self.supervisor.binary_info(), model_path, gpu_layers))
+        let binary = self.supervisor.binary_info();
+        let result = run_health_check(&binary, model_path, gpu_layers);
+        if let (true, Some(speed)) = (result.ok, result.tokens_per_second) {
+            self.observe_speed(settings, model_path, speed, gpu_layers > 0 && !binary.devices.is_empty());
+        }
+        Ok(result)
     }
 
     pub fn start(&self, settings: &SettingsStore, config: LaunchConfig) -> Result<ServerStatus, String> {
@@ -539,46 +558,6 @@ fn projector_bytes(path: &Option<String>, offload: Option<bool>) -> Option<u64> 
         return None;
     }
     std::fs::metadata(path).ok().map(|m| m.len())
-}
-
-fn derive_calibration(value: Option<&Value>) -> (Option<f64>, Option<f64>, Option<f64>, i64, i64) {
-    let samples = value
-        .and_then(|v| v.get("samples"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let gpu: Vec<&Value> = samples.iter().filter(|s| s.get("onGpu").and_then(Value::as_bool) == Some(true)).collect();
-    let cpu: Vec<&Value> = samples.iter().filter(|s| s.get("onGpu").and_then(Value::as_bool) != Some(true)).collect();
-    let gpu_fit = fit_samples(&gpu);
-    let cpu_fit = fit_samples(&cpu);
-    (gpu_fit.0, cpu_fit.0, gpu_fit.1, gpu.len() as i64, cpu.len() as i64)
-}
-
-fn fit_samples(samples: &[&Value]) -> (Option<f64>, Option<f64>) {
-    if samples.is_empty() {
-        return (None, None);
-    }
-    if samples.len() == 1 {
-        let bytes = samples[0].get("activeBytes").and_then(Value::as_f64).unwrap_or(0.0);
-        let secs = samples[0].get("secondsPerToken").and_then(Value::as_f64).unwrap_or(0.0);
-        if secs > 0.0 {
-            return (Some(bytes / secs), None);
-        }
-        return (None, None);
-    }
-    let best = samples.iter().max_by(|a, b| {
-        let ra = a.get("activeBytes").and_then(Value::as_f64).unwrap_or(0.0)
-            / a.get("secondsPerToken").and_then(Value::as_f64).unwrap_or(1.0);
-        let rb = b.get("activeBytes").and_then(Value::as_f64).unwrap_or(0.0)
-            / b.get("secondsPerToken").and_then(Value::as_f64).unwrap_or(1.0);
-        ra.partial_cmp(&rb).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let bandwidth = best.and_then(|s| {
-        let bytes = s.get("activeBytes").and_then(Value::as_f64)?;
-        let secs = s.get("secondsPerToken").and_then(Value::as_f64)?;
-        (secs > 0.0).then_some(bytes / secs)
-    });
-    (bandwidth, None)
 }
 
 pub fn gpu_sensors() -> Vec<crate::types::GpuSensor> {

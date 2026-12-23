@@ -11,7 +11,8 @@ use crate::network::OFFLINE_MESSAGE;
 use crate::probe::read_devices;
 use crate::settings::SettingsStore;
 use crate::types::BinaryInfo;
-use crate::vram_planner::{plan_vram, ComputeProfile, PlanInput};
+use crate::speed::{comfort_of, estimate_speed, MachineProfile};
+use crate::vram_planner::{kv_cache_bytes, plan_vram, ComputeProfile, PlanInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -186,9 +187,11 @@ impl HfClient {
         Ok(files)
     }
 
-    pub fn estimate_fit(&self, repo: &str, files: &[HfFile], binary: &BinaryInfo) -> Result<Vec<RemoteFit>, String> {
+    /// `calibration` is this machine's measured speed; without it no speed is claimed.
+    pub fn estimate_fit(&self, repo: &str, files: &[HfFile], binary: &BinaryInfo, calibration: Option<&Value>) -> Result<Vec<RemoteFit>, String> {
         self.guard()?;
         let free = read_devices(binary).first().map(|d| d.free_mi_b);
+        let machine = free.and_then(|free| MachineProfile::from_calibration(calibration, free, crate::memory::total_ram_bytes() as f64));
         let profile = if binary.kind == "unified" {
             ComputeProfile::Modern
         } else {
@@ -220,7 +223,7 @@ impl HfClient {
                     &PlanInput {
                         meta: meta.clone(),
                         gpu_layers: 999,
-                        context_size: 4096,
+                        context_size: CONTEXT_FOR_ESTIMATE,
                         cache_type_k: "f16".into(),
                         cache_type_v: "f16".into(),
                         ubatch: 512,
@@ -238,24 +241,29 @@ impl HfClient {
                 } else {
                     plan.max_gpu_layers.unwrap_or(0)
                 };
-                let verdict = if plan.total_layers > 0 && offloaded >= plan.total_layers {
-                    "full"
-                } else if offloaded > 0 {
-                    "partial"
-                } else {
-                    "cpu"
-                };
+                // Speed is a separate question from fit: a mixture of experts that
+                // does not fit in VRAM can still be usable, so the verdict follows
+                // the placement when there is one.
+                let speed = machine.as_ref().map(|machine| estimate_speed(&meta, machine, file.size as f64));
+                let placement = speed.as_ref().map(|s| s.placement).unwrap_or("");
+                let short_context = shape
+                    .context_length
+                    .filter(|n| *n > 0 && *n < CONTEXT_FOR_ESTIMATE)
+                    .map(|n| format!("trained for {n} tokens"));
+                let kv = (placement == "hybrid-moe").then(|| hybrid_kv_note(&meta, free_mib)).flatten();
+                let note = [short_context, kv].into_iter().flatten().collect::<Vec<_>>().join(" ");
+                let tokens_per_second = speed.as_ref().and_then(|s| s.tokens_per_second);
                 out.push(RemoteFit {
                     file: file.path.clone(),
-                    verdict: verdict.into(),
+                    verdict: verdict_for(offloaded, plan.total_layers, placement).into(),
                     total_mi_b: Some(plan.total_mi_b.round()),
                     max_gpu_layers: plan.max_gpu_layers,
-                    note: None,
-                    tokens_per_second: None,
-                    comfort: "unknown".into(),
-                    moe: meta.expert_count.unwrap_or(0) > 0,
-                    placement: "gpu".into(),
-                    speed_notes: Vec::new(),
+                    note: (!note.is_empty()).then_some(note),
+                    tokens_per_second,
+                    comfort: comfort_of(tokens_per_second).into(),
+                    moe: speed.as_ref().map(|s| s.moe).unwrap_or(meta.expert_count.unwrap_or(0) > 0),
+                    placement: speed.as_ref().map(|s| s.placement).unwrap_or("gpu").into(),
+                    speed_notes: speed.map(|s| s.notes).unwrap_or_default(),
                 });
             }
         }
@@ -992,6 +1000,40 @@ fn hex_digest(bytes: impl AsRef<[u8]>) -> String {
     bytes.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The context a repo's fit and speed are estimated at.
+const CONTEXT_FOR_ESTIMATE: i64 = 4096;
+
+/// A mixture of experts in system RAM is `hybrid`; one too large for VRAM
+/// and RAM together will not load and stays `cpu`. Without a speed estimate
+/// the verdict is the VRAM layer count.
+fn verdict_for(offloaded: i64, total: i64, placement: &str) -> &'static str {
+    match placement {
+        "wont-load" => "cpu",
+        "hybrid-moe" => "hybrid",
+        _ if total > 0 && offloaded >= total => "full",
+        _ if offloaded > 0 => "partial",
+        _ => "cpu",
+    }
+}
+
+/// The speed figure is for a short context. The KV cache of a long trained
+/// context stays on the GPU with the attention, and on a small card it can
+/// cost more than the expert weights moved to system RAM.
+fn hybrid_kv_note(meta: &GgufMetadata, free_mib: f64) -> Option<String> {
+    let trained = meta.context_length.filter(|n| *n >= 32_768)?;
+    let mib = 1024.0 * 1024.0;
+    let lead = format!("Estimate is for {CONTEXT_FOR_ESTIMATE} tokens. The trained {trained}-token context");
+    let Some(kv) = kv_cache_bytes(meta, trained, "f16", "f16", None) else {
+        return Some(format!("{lead} keeps its KV cache on the GPU, which can erase the hybrid speed. A shorter context or q8_0 KV keeps it."));
+    };
+    let kv_mib = kv / mib;
+    if kv_mib < 1024.0 && kv_mib < free_mib * 0.35 {
+        return None;
+    }
+    let q8 = kv_cache_bytes(meta, trained, "q8_0", "q8_0", None).map(|q8| format!(" ({} MiB at q8_0)", (q8 / mib).round())).unwrap_or_default();
+    Some(format!("{lead} needs about {} MiB of f16 KV cache{q8}, on the GPU, which can erase the hybrid speed.", kv_mib.round()))
+}
+
 fn unknown_fit(file: &str) -> RemoteFit {
     RemoteFit {
         file: file.to_string(),
@@ -1066,6 +1108,34 @@ fn _keep_hf_api() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_usable_hybrid_is_not_labelled_a_slow_partial() {
+        use super::verdict_for;
+        assert_eq!(verdict_for(10, 48, "hybrid-moe"), "hybrid");
+        assert_eq!(verdict_for(48, 48, "wont-load"), "cpu");
+        assert_eq!(verdict_for(48, 48, ""), "full");
+        assert_eq!(verdict_for(10, 48, "partial"), "partial");
+        assert_eq!(verdict_for(0, 48, ""), "cpu");
+    }
+
+    #[test]
+    fn a_long_trained_context_warns_that_its_kv_cache_can_erase_the_hybrid_speed() {
+        let mut meta = super::GgufMetadata {
+            block_count: Some(48),
+            embedding_length: Some(2048),
+            head_count: Some(32),
+            head_count_kv: Some(4),
+            key_length: Some(128),
+            value_length: Some(128),
+            context_length: Some(262_144),
+            ..Default::default()
+        };
+        let note = super::hybrid_kv_note(&meta, 8000.0).unwrap();
+        assert!(note.contains("262144-token context") && note.contains("MiB at q8_0"), "{note}");
+        meta.context_length = Some(8192);
+        assert_eq!(super::hybrid_kv_note(&meta, 8000.0), None);
+    }
+
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
