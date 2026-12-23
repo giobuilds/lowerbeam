@@ -1,4 +1,5 @@
 mod atomic;
+mod bench;
 mod bridge;
 mod cli;
 mod chat_stream;
