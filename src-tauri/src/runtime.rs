@@ -29,7 +29,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Save the MCP server list through the app's settings store. Writing the
 /// file beside it would leave the store's cache without the change, and the
@@ -127,6 +127,7 @@ impl Runtime {
                 let _ = app_measure.emit("coding:measure", progress);
             }),
         );
+        coding.set_corpus(crate::measure::corpus_in(app.path().resource_dir().ok()));
         let packaged = !cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() || crate::updater::test_feed().is_some();
         let updater = Arc::new(crate::updater::Updater::new(
             current.get("updateChecks").and_then(Value::as_bool).unwrap_or(true),

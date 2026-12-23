@@ -22,6 +22,7 @@ mod llama_release;
 mod llama_update;
 mod local;
 mod logs;
+mod measure;
 mod memory;
 mod menu;
 mod migrate;

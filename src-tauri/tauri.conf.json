@@ -48,6 +48,7 @@
   "bundle": {
     "active": true,
     "category": "DeveloperTool",
+    "resources": { "../resources/measure/corpus/": "measure/corpus/" },
     "targets": ["appimage", "deb", "rpm"],
     "icon": [
       "icons/32x32.png",

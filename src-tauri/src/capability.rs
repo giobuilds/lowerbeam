@@ -28,32 +28,55 @@ pub fn curated_for(sha256: &str) -> Option<&'static Value> {
     curated().iter().find(|entry| entry["sha256"] == sha256)
 }
 
+/// A model the running server answers for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Served {
+    pub id: String,
+    pub path: String,
+    pub context_per_slot: Option<i64>,
+    pub supports_tools: bool,
+    loaded: bool,
+    embed: bool,
+}
+
 /// The model a request would use: the one asked for if the server has it,
 /// otherwise a loaded generation model, otherwise the first. An embedding
-/// model only when named. Its file and the context each slot has.
-pub fn served_model(status: &ServerStatus, wanted: Option<&str>) -> Option<(String, String, Option<i64>)> {
+/// model only when named.
+pub fn served_model(status: &ServerStatus, wanted: Option<&str>) -> Option<Served> {
     if status.phase == "stopped" || status.phase == "crashed" {
         return None;
     }
-    let models: Vec<(String, String, bool, bool, Option<i64>)> = if let Some(router) = &status.router {
+    let models: Vec<Served> = if let Some(router) = &status.router {
         router
             .models
             .iter()
-            .map(|m| (m.id.clone(), m.model_path.clone(), m.state == "loaded", m.embed.unwrap_or(false), m.context_per_slot))
+            .map(|m| Served {
+                id: m.id.clone(),
+                path: m.model_path.clone(),
+                context_per_slot: m.context_per_slot,
+                supports_tools: m.supports_tools,
+                loaded: m.state == "loaded",
+                embed: m.embed.unwrap_or(false),
+            })
             .collect()
     } else if let Some(config) = &status.config {
         let base = config.model_path.rsplit('/').next().unwrap_or(&config.model_path);
-        let id = config.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| strip_gguf(base).to_string());
-        vec![(id, config.model_path.clone(), status.phase == "ready" || status.phase == "degraded", config.embed, status.context_per_slot)]
+        vec![Served {
+            id: config.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| strip_gguf(base).to_string()),
+            path: config.model_path.clone(),
+            context_per_slot: status.context_per_slot,
+            supports_tools: status.supports_tools,
+            loaded: status.phase == "ready" || status.phase == "degraded",
+            embed: config.embed,
+        }]
     } else {
         return None;
     };
-    let pick = |m: &(String, String, bool, bool, Option<i64>)| Some((m.0.clone(), m.1.clone(), m.4));
-    if let Some(named) = wanted.and_then(|w| models.iter().find(|m| m.0 == w)) {
-        return pick(named);
+    if let Some(named) = wanted.and_then(|w| models.iter().find(|m| m.id == w)) {
+        return Some(named.clone());
     }
-    let generation: Vec<_> = models.iter().filter(|m| !m.3).collect();
-    generation.iter().find(|m| m.2).or(generation.first()).and_then(|m| pick(m))
+    let generation: Vec<&Served> = models.iter().filter(|m| !m.embed).collect();
+    generation.iter().find(|m| m.loaded).or(generation.first()).map(|m| (*m).clone())
 }
 
 fn strip_gguf(name: &str) -> &str {
@@ -113,7 +136,6 @@ impl Identifier {
     }
 
     /// Keep an entry the app measured itself. Never for a file the curated record holds.
-    #[cfg(test)]
     pub fn put_local(&self, entry: &Value) -> Result<(), String> {
         let sha256 = entry["sha256"].as_str().ok_or("The entry has no file hash.")?;
         if curated_for(sha256).is_some() {
@@ -230,9 +252,9 @@ mod tests {
         assert!(served_model(&status, None).is_none());
         status.phase = "ready".into();
         status.router = Some(RouterStatus { models_max: 2, models: vec![served("embed", "loaded", true), served("a", "unloaded", false), served("b", "loaded", false)] });
-        assert_eq!(served_model(&status, Some("a")).unwrap().1, "/m/a.gguf");
-        assert_eq!(served_model(&status, None).unwrap().0, "b");
-        assert_eq!(served_model(&status, Some("embed")).unwrap().0, "embed");
+        assert_eq!(served_model(&status, Some("a")).unwrap().path, "/m/a.gguf");
+        assert_eq!(served_model(&status, None).unwrap().id, "b");
+        assert_eq!(served_model(&status, Some("embed")).unwrap().id, "embed");
         status.router = None;
         status.context_per_slot = Some(8192);
         status.config = Some(LaunchConfig {
@@ -255,6 +277,7 @@ mod tests {
             mmproj_offload: None,
             embed: false,
         });
-        assert_eq!(served_model(&status, None), Some(("Qwen".into(), "/models/Qwen.GGUF".into(), Some(8192))));
+        let single = served_model(&status, None).unwrap();
+        assert_eq!((single.id.as_str(), single.path.as_str(), single.context_per_slot), ("Qwen", "/models/Qwen.GGUF", Some(8192)));
     }
 }

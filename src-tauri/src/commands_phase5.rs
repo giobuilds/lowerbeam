@@ -216,7 +216,7 @@ pub fn coding_capability(state: State<AppState>, model: Option<String>) -> Value
         let status = runtime.supervisor.status();
         // In a router, the model the tab picked: its file is known before it is loaded.
         let served = if status.phase == "ready" { crate::capability::served_model(&status, model.as_deref()) } else { None };
-        runtime.coding.capability(served.map(|(_, path, context)| (path, context)))
+        runtime.coding.capability(served.map(|served| (served.path, served.context_per_slot)))
     }))
 }
 
@@ -237,15 +237,27 @@ pub fn coding_check_baseline(state: State<AppState>, run_id: String, identity: O
 
 #[tauri::command(async)]
 pub fn coding_measure(state: State<AppState>, model: Option<String>) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.coding.measure(model.as_deref())))
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        let status = runtime.supervisor.status();
+        let port = status.port.filter(|_| status.phase == "ready").ok_or("Start a model on the Server tab first: a measurement needs one loaded.")?;
+        let served = crate::capability::served_model(&status, model.as_deref()).ok_or("No model is loaded.")?;
+        let config = status.config.clone().ok_or("The launch this model runs under is not known.")?;
+        runtime.coding.measure(crate::coding::MeasureOn {
+            base_url: format!("http://127.0.0.1:{port}"),
+            api_key: status.api_key.clone(),
+            context: served.context_per_slot.filter(|n| *n > 0).unwrap_or(config.context_size),
+            supports_tools: served.supports_tools,
+            model_path: served.path,
+            build: runtime.supervisor.binary_info().version,
+            launch: crate::measure::launch_of(&config),
+        })
+    })())
 }
 
 #[tauri::command(async)]
 pub fn coding_cancel_measure(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| {
-        runtime.coding.cancel_measure();
-        Value::Null
-    }))
+    from_result(runtime(&state).map(|runtime| runtime.coding.cancel_measure()))
 }
 
 #[tauri::command(async)]
