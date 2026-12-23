@@ -86,8 +86,10 @@ pub fn check_supported(req: &CodingStartRequest) -> Result<(), String> {
         }
         other => return Err(format!("Unknown mode: {other}.")),
     }
-    if req.snapshot {
-        return Err("Snapshot compaction is not available in this build yet.".into());
+    for share in [req.snapshot_trigger_share, req.snapshot_keep_share].into_iter().flatten() {
+        if !(share.is_finite() && (0.05..=0.95).contains(&share)) {
+            return Err(format!("A snapshot share must be between 0.05 and 0.95, not {share}."));
+        }
     }
     Ok(())
 }
@@ -244,7 +246,14 @@ impl CodingSupervisor {
         let task = req.task.clone();
         let mode = req.mode.clone();
         let project_root = PathBuf::from(&req.project_root);
-        let map = MapUse { with_task: req.repo_map, as_tool: req.repo_map_tool };
+        let map = Harness {
+            map_with_task: req.repo_map,
+            map_tool: req.repo_map_tool,
+            snapshot: req.snapshot.then(|| Shares {
+                trigger: crate::snapshot::share_or(req.snapshot_trigger_share, crate::snapshot::SNAPSHOT_TRIGGER_SHARE),
+                keep: crate::snapshot::share_or(req.snapshot_keep_share, crate::snapshot::SNAPSHOT_KEEP_SHARE),
+            }),
+        };
         thread::spawn(move || {
             this.drive(id, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort);
         });
@@ -260,7 +269,7 @@ impl CodingSupervisor {
         task: String,
         mode: String,
         terms: GrantTerms,
-        map: MapUse,
+        map: Harness,
         base_url: String,
         api_key: Option<String>,
         abort: Arc<AtomicBool>,
@@ -295,10 +304,10 @@ impl CodingSupervisor {
             "grant": terms
         }));
         let mut tools = agent_tools(&mode);
-        if map.as_tool {
+        if map.map_tool {
             tools.push(crate::repo_map::tool_definition());
         }
-        let opening = if map.with_task {
+        let opening = if map.map_with_task {
             let rendered = crate::repo_map::render(
                 &grant,
                 &crate::repo_map::Options { task: &task, budget: Some(crate::repo_map::REPO_MAP_FACT_TOKENS), ..Default::default() },
@@ -321,15 +330,45 @@ impl CodingSupervisor {
         let run_started = now_ms();
         let mut prompt_tokens = 0u64;
         let mut predicted_tokens = 0u64;
-        for round in 1..=MAX_ROUNDS {
+        let context = map.snapshot.and_then(|_| crate::recorder::context_at(&base_url, api_key.as_deref()));
+        let mut previous_snapshot = None;
+        let mut occupancy: Option<u64> = None;
+        let mut appended_chars = 0usize;
+        let mut budget = MAX_ROUNDS;
+        let mut round = 0u32;
+        while round < budget {
+            round += 1;
             if abort.load(Ordering::SeqCst) {
                 outcome = "cancelled";
                 break;
             }
             rounds = round;
+            if let (Some(shares), Some(context), Some(occupied)) = (map.snapshot, context, occupancy) {
+                let projected = occupied as f64 + appended_chars as f64 / 3.0;
+                if projected > context as f64 * shares.trigger {
+                    let result = compact(&base_url, api_key.as_deref(), &mut messages, &mut previous_snapshot, &self.events(&id), shares.keep);
+                    emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
+                    budget = (budget + 2).min(MAX_ROUNDS + 4);
+                    occupancy = None;
+                    appended_chars = 0;
+                }
+            }
             emit(json!({"type":"model.request","round":round,"turns":messages.len(),"tools": tools.iter().map(|t| t["function"]["name"].clone()).collect::<Vec<_>>()}));
             let started = now_ms();
-            let response = match chat_complete(&base_url, api_key.as_deref(), &messages, &tools) {
+            let mut response = chat_complete(&base_url, api_key.as_deref(), &messages, &tools);
+            if let (Some(shares), Err(err)) = (map.snapshot, &response) {
+                if is_overflow(err) {
+                    let result = compact(&base_url, api_key.as_deref(), &mut messages, &mut previous_snapshot, &self.events(&id), shares.keep);
+                    let accepted = result.is_ok();
+                    emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
+                    if accepted {
+                        budget = (budget + 2).min(MAX_ROUNDS + 4);
+                        appended_chars = 0;
+                        response = chat_complete(&base_url, api_key.as_deref(), &messages, &tools);
+                    }
+                }
+            }
+            let response = match response {
                 Ok(value) => value,
                 Err(err) => {
                     outcome = "error";
@@ -344,6 +383,8 @@ impl CodingSupervisor {
             if let Some((prompt, predicted)) = usage {
                 prompt_tokens += prompt;
                 predicted_tokens += predicted;
+                occupancy = Some(prompt + predicted);
+                appended_chars = 0;
             }
             emit(model_response_event(round, &content, tool_calls.len(), usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
             if tool_calls.is_empty() {
@@ -385,7 +426,7 @@ impl CodingSupervisor {
                         break;
                     }
                     result
-                } else if name == "repo_map" && map.as_tool {
+                } else if name == "repo_map" && map.map_tool {
                     let (ok, content) = crate::repo_map::tool(&grant, &args, &touched);
                     ToolOut { ok, denied: false, content }
                 } else {
@@ -411,6 +452,7 @@ impl CodingSupervisor {
                     Some(note) => format!("{}\n\n{note}", result.content),
                     None => result.content.clone(),
                 };
+                appended_chars += shown.chars().count();
                 messages.push(json!({"role":"tool","tool_call_id": call_id, "content": shown}));
                 if let Some(stop) = notice.filter(|n| n.reason.is_some()) {
                     outcome = stop.reason.unwrap_or("repeating");
@@ -422,7 +464,7 @@ impl CodingSupervisor {
             if stopped {
                 break;
             }
-            if round == MAX_ROUNDS {
+            if round == budget {
                 outcome = "rounds";
             }
         }
@@ -924,11 +966,63 @@ fn system_prompt(mode: &str) -> String {
     }
 }
 
-/// Whether a run gets the repo map with its task, and as a tool.
+/// What a run gets besides the tools: the repo map with its task or as a
+/// tool, and snapshot compaction.
 #[derive(Clone, Copy)]
-struct MapUse {
-    with_task: bool,
-    as_tool: bool,
+struct Harness {
+    map_with_task: bool,
+    map_tool: bool,
+    snapshot: Option<Shares>,
+}
+
+#[derive(Clone, Copy)]
+struct Shares {
+    trigger: f64,
+    keep: f64,
+}
+
+/// A request the server refused because the turns no longer fit.
+fn is_overflow(error: &str) -> bool {
+    let text = error.to_lowercase();
+    text.match_indices("exceed").any(|(at, word)| {
+        let rest = &text[at + word.len()..];
+        let rest = rest.strip_prefix(['s', '_']).unwrap_or(rest);
+        rest.char_indices().take(21).any(|(offset, _)| rest[offset..].starts_with("context size"))
+    })
+}
+
+/// Replace the middle turns with a checked snapshot. On refusal the turns
+/// are left as they were and the reason is returned.
+fn compact(
+    base_url: &str,
+    api_key: Option<&str>,
+    messages: &mut Vec<Value>,
+    previous: &mut Option<crate::snapshot::RunSnapshot>,
+    events: &[Value],
+    keep_share: f64,
+) -> Result<(), String> {
+    let kept = crate::snapshot::kept_turn_indexes(messages, keep_share);
+    if kept.len() == messages.len() {
+        return Err("There were no turns to replace.".into());
+    }
+    let replaced = crate::snapshot::replaced_text(messages, &kept);
+    let body = json!({
+        "messages": [{ "role": "user", "content": crate::snapshot::prompt(previous.as_ref(), &replaced) }],
+        "temperature": 0.2,
+        "max_tokens": 1024,
+        "response_format": { "type": "json_schema", "json_schema": { "name": "run_snapshot", "schema": crate::snapshot::schema() } },
+        "chat_template_kwargs": { "enable_thinking": false }
+    });
+    let response = post_chat(base_url, api_key, &body)?;
+    let content = response.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
+    let proposed = serde_json::from_str::<Value>(content).ok().and_then(|value| crate::snapshot::parse(&value));
+    let snapshot = crate::snapshot::accept(proposed, previous.as_ref(), events, &replaced)?;
+    let mut next = vec![messages[0].clone(), messages[1].clone()];
+    next.push(json!({ "role": "user", "content": crate::snapshot::render(&snapshot) }));
+    next.extend(kept[2..].iter().map(|&index| messages[index].clone()));
+    *messages = next;
+    *previous = Some(snapshot);
+    Ok(())
 }
 
 struct CommandPlace<'a> {
@@ -1033,23 +1127,39 @@ fn tool(name: &str, description: &str, properties: Value) -> Value {
 }
 
 fn chat_complete(base_url: &str, api_key: Option<&str>, messages: &[Value], tools: &[Value]) -> Result<Value, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut req = client
-        .post(format!("{base_url}/v1/chat/completions"))
-        .json(&json!({
+    post_chat(
+        base_url,
+        api_key,
+        &json!({
             "messages": messages,
             "tools": tools,
             "temperature": 0.2,
             "max_tokens": 1024
-        }));
+        }),
+    )
+}
+
+/// A chat completion, with the server's own error message when it refuses.
+fn post_chat(base_url: &str, api_key: Option<&str>, body: &Value) -> Result<Value, String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.post(format!("{base_url}/v1/chat/completions")).json(body);
     if let Some(key) = api_key {
         req = req.bearer_auth(key);
     }
     let response = req.send().map_err(|e| e.to_string())?;
-    response.json().map_err(|e| e.to_string())
+    let status = response.status();
+    let value: Value = response.json().map_err(|e| e.to_string())?;
+    if let Some(error) = value.get("error") {
+        let message = error.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| error.to_string());
+        return Err(message);
+    }
+    if !status.is_success() {
+        return Err(format!("The server answered {status}."));
+    }
+    Ok(value)
 }
 
 pub fn git_state(root: &Path) -> Value {
@@ -1198,7 +1308,110 @@ mod tests {
         assert!(check_supported(&map).is_ok(), "the repo map is supported");
         let mut snapshot = request("edit");
         snapshot.snapshot = true;
-        assert!(check_supported(&snapshot).unwrap_err().contains("Snapshot"));
+        assert!(check_supported(&snapshot).is_ok());
+        snapshot.snapshot_keep_share = Some(1.5);
+        assert!(check_supported(&snapshot).unwrap_err().contains("between 0.05 and 0.95"));
+    }
+
+    #[test]
+    fn an_overflow_error_is_recognised_in_the_servers_wording() {
+        assert!(is_overflow("the request exceeds the available context size, try increasing it"));
+        assert!(is_overflow("Exceed_context_size_error: context size"));
+        assert!(!is_overflow("context size is 4096"));
+        assert!(!is_overflow("connection refused"));
+    }
+
+    /// Distinct reads, so the repeat guard stays quiet while the turns grow.
+    fn read_call(round: usize) -> Value {
+        let path = if round % 2 == 0 { "big.txt" } else { "note.txt" };
+        json!({ "id": format!("c{round}"), "type": "function", "function": { "name": "read", "arguments": json!({ "path": path, "n": round }).to_string() } })
+    }
+
+    fn snapshot_reply() -> Value {
+        let snapshot = json!({
+            "goal": "look", "constraints": ["read only"], "decisions": [], "filesChanged": [],
+            "commands": [], "openQuestions": [], "nextStep": "answer"
+        });
+        json!({ "choices": [{ "message": { "role": "assistant", "content": snapshot.to_string() }, "finish_reason": "stop" }] })
+    }
+
+    fn tool_reply(call: Value, prompt_tokens: u64) -> Value {
+        json!({
+            "choices": [{ "message": { "role": "assistant", "content": "", "tool_calls": [call] }, "finish_reason": "tool_calls" }],
+            "usage": { "prompt_tokens": prompt_tokens, "completion_tokens": 10 }
+        })
+    }
+
+    fn answer_reply() -> Value {
+        json!({ "choices": [{ "message": { "role": "assistant", "content": "done" }, "finish_reason": "stop" }] })
+    }
+
+    #[test]
+    fn an_overflow_is_compacted_once_and_the_round_retried() {
+        let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let seen = bodies.clone();
+        let model = scripted_model(Arc::new(move |path, body| {
+            if path == "/props" {
+                return (200, json!({ "default_generation_settings": { "n_ctx": 1_000_000 } }));
+            }
+            if body.get("response_format").is_some() {
+                return (200, snapshot_reply());
+            }
+            let mut seen = seen.lock().unwrap();
+            seen.push(body.clone());
+            match seen.len() {
+                n @ 1..=4 => (200, tool_reply(read_call(n), 100)),
+                5 => (400, json!({ "error": { "code": 400, "message": "the request exceeds the available context size", "type": "exceed_context_size_error" } })),
+                _ => (200, answer_reply()),
+            }
+        }));
+        let (run, events) = drive_with("snapshot-overflow", "inspect", model, true, |_, _, _| {});
+        assert_eq!((run.outcome.as_str(), run.answer.as_str()), ("answered", "done"));
+        let snapshots: Vec<&Value> = events.iter().filter(|e| e["type"] == "snapshot").collect();
+        assert_eq!(snapshots.len(), 1, "{snapshots:?}");
+        assert_eq!(snapshots[0]["trigger"], "overflow");
+        assert_eq!(snapshots[0]["accepted"], true, "{:?}", snapshots[0]);
+        let bodies = bodies.lock().unwrap();
+        let before = bodies[4]["messages"].as_array().unwrap();
+        let retried = bodies[5]["messages"].as_array().unwrap();
+        assert!(retried.len() < before.len());
+        assert_eq!(retried[1]["content"], "look", "the task stays verbatim");
+        let note = retried[2]["content"].as_str().unwrap();
+        assert!(note.starts_with("Snapshot of this run") && note.contains("Constraints: read only."), "{note}");
+        assert_eq!(retried.last(), before.last(), "the newest turn stays verbatim");
+    }
+
+    #[test]
+    fn a_full_window_is_compacted_before_the_next_request() {
+        let model = scripted_model(Arc::new(move |path, body| {
+            if path == "/props" {
+                return (200, json!({ "default_generation_settings": { "n_ctx": 4096 } }));
+            }
+            if body.get("response_format").is_some() {
+                return (200, snapshot_reply());
+            }
+            let turns = body["messages"].as_array().map(Vec::len).unwrap_or(0);
+            let compacted = body["messages"][2]["content"].as_str().is_some_and(|c| c.starts_with("Snapshot"));
+            if compacted {
+                return (200, answer_reply());
+            }
+            (200, tool_reply(read_call(turns), if turns >= 8 { 3000 } else { 500 }))
+        }));
+        let (run, events) = drive_with("snapshot-occupancy", "inspect", model, true, |_, _, _| {});
+        assert_eq!(run.answer, "done", "{events:?}");
+        let snapshot = events.iter().find(|e| e["type"] == "snapshot").unwrap();
+        assert_eq!((snapshot["trigger"].as_str(), snapshot["accepted"].as_bool()), (Some("occupancy"), Some(true)));
+    }
+
+    #[test]
+    fn without_snapshot_an_overflow_ends_the_run_with_the_servers_message() {
+        let model = scripted_model(Arc::new(move |_, _| {
+            (400, json!({ "error": { "message": "the request exceeds the available context size" } }))
+        }));
+        let (run, events) = drive_with("snapshot-off", "inspect", model, false, |_, _, _| {});
+        assert_eq!(run.outcome, "error");
+        assert!(run.answer.contains("context size"));
+        assert!(!events.iter().any(|e| e["type"] == "snapshot"));
     }
 
     #[test]
@@ -1350,8 +1563,11 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// A model that answers every request with the same tool call, on a real socket.
-    fn model_that_repeats(call: Value) -> (String, Arc<AtomicBool>) {
+    type Script = dyn Fn(&str, &Value) -> (u16, Value) + Send + Sync;
+
+    /// A model on a real socket: `script` gets each request's path and body
+    /// and gives the status and JSON reply.
+    fn scripted_model(script: Arc<Script>) -> (String, Arc<AtomicBool>) {
         use std::io::{BufRead, BufReader, Read};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -1365,10 +1581,14 @@ mod tests {
                 let Ok(mut stream) = stream else { break };
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut length = 0usize;
+                let mut path = String::new();
                 loop {
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
                         break;
+                    }
+                    if path.is_empty() {
+                        path = line.split_whitespace().nth(1).unwrap_or("").to_string();
                     }
                     if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
                         length = value.trim().parse().unwrap_or(0);
@@ -1376,29 +1596,44 @@ mod tests {
                 }
                 let mut body = vec![0u8; length];
                 let _ = reader.read_exact(&mut body);
-                let reply = json!({
-                    "choices": [{ "message": { "role": "assistant", "content": "", "tool_calls": [call.clone()] }, "finish_reason": "tool_calls" }]
-                })
-                .to_string();
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                let (status, reply) = script(&path, &serde_json::from_slice(&body).unwrap_or(Value::Null));
+                let reply = reply.to_string();
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
             }
         });
         (url, done)
+    }
+
+    /// A model that answers every request with the same tool call.
+    fn model_that_repeats(call: Value) -> (String, Arc<AtomicBool>) {
+        scripted_model(Arc::new(move |_, _| {
+            (200, json!({ "choices": [{ "message": { "role": "assistant", "content": "", "tool_calls": [call.clone()] }, "finish_reason": "tool_calls" }] }))
+        }))
     }
 
     fn drive_to_the_end(label: &str, call: Value) -> (CodingRunSummary, Vec<Value>) {
         drive_in_mode(label, "inspect", call, |_, _, _| {})
     }
 
-    /// `check` sees the project, the coding folder and the run id before they are removed.
     fn drive_in_mode(label: &str, mode: &str, call: Value, check: impl FnOnce(&Path, &Path, &str)) -> (CodingRunSummary, Vec<Value>) {
+        drive_with(label, mode, model_that_repeats(call), false, check)
+    }
+
+    /// `check` sees the project, the coding folder and the run id before they are removed.
+    fn drive_with(
+        label: &str,
+        mode: &str,
+        (url, done): (String, Arc<AtomicBool>),
+        snapshot: bool,
+        check: impl FnOnce(&Path, &Path, &str),
+    ) -> (CodingRunSummary, Vec<Value>) {
         let base = scratch(label);
         fs::create_dir_all(base.join("project")).unwrap();
         fs::write(base.join("project/note.txt"), "hello\n").unwrap();
         // Beside the project, not inside it: the app refuses its own data folder as a project.
         let data = base.with_file_name(format!("{}-data", base.file_name().unwrap().to_string_lossy()));
         let supervisor = Arc::new(CodingSupervisor::open(data.join("coding")));
-        let (url, done) = model_that_repeats(call);
+        fs::write(base.join("project/big.txt"), "a line of the big file\n".repeat(200)).unwrap();
         let (run, _) = supervisor
             .start(
                 CodingStartRequest {
@@ -1409,7 +1644,7 @@ mod tests {
                     grant: None,
                     repo_map: false,
                     repo_map_tool: false,
-                    snapshot: false,
+                    snapshot,
                     snapshot_trigger_share: None,
                     snapshot_keep_share: None,
                 },

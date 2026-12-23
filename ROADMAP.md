@@ -42,7 +42,7 @@ This page shows what we're working on and roughly in what order. Releases come o
 
 ## 0.20 "Easier for everyone" (next)
 
-- **Catching up after the move to Tauri.** The Tauri build left a few things behind that the Electron builds had: the text tool format for models without native tool calls, checked snapshot compaction in Coding mode, and matching your card against the shared profiles. They are being ported, and Coding mode refuses a switch for one it does not have yet instead of pretending. `lowerbeam serve` and `lowerbeam run` are back in 0.19.1, and Edit and run, with commands in a bubblewrap sandbox, and the project map are back on `main`.
+- **Catching up after the move to Tauri.** The Tauri build left a few things behind that the Electron builds had: the text tool format for models without native tool calls and matching your card against the shared profiles. They are being ported, and Coding mode refuses a switch for one it does not have yet instead of pretending. `lowerbeam serve` and `lowerbeam run` are back in 0.19.1, and Edit and run, with commands in a bubblewrap sandbox, the project map and checked snapshot compaction are back on `main`.
 - **Rust + Tauri v2 desktop app (landed on `main`).** Replaced Electron with a native Rust + Tauri v2 backend for much smaller packages, faster startup and lower idle memory, while keeping the same UI and local-first architecture.
 - **Accessibility pass.** Labels for screen readers, keyboard focus you can see, and checked contrast in both themes, so the app works for more people.
 - **"Try the next quant up".** After a launch, if there's VRAM to spare, Lowerbeam suggests the next higher-quality version of the same model that would still fit. A free quality gain on a card where every gigabyte counts.

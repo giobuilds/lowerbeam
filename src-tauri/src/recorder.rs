@@ -86,11 +86,15 @@ pub fn profile_for(status: &ServerStatus, actual_context: Option<i64>, now: u64)
 /// Under auto-fit the requested context is unset, so what llama.cpp chose is
 /// only discoverable by asking the running server.
 pub fn actual_context(port: u16, api_key: Option<&str>) -> Option<i64> {
+    context_at(&format!("http://127.0.0.1:{port}"), api_key)
+}
+
+pub fn context_at(base_url: &str, api_key: Option<&str>) -> Option<i64> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(3))
         .build()
         .ok()?;
-    let mut request = client.get(format!("http://127.0.0.1:{port}/props"));
+    let mut request = client.get(format!("{base_url}/props"));
     if let Some(key) = api_key.filter(|key| !key.is_empty()) {
         request = request.bearer_auth(key);
     }

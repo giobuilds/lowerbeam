@@ -268,14 +268,8 @@ function TermsRow({ disabled }: { disabled: boolean }): React.JSX.Element {
   )
 }
 
-/** Flip when snapshot compaction runs in the Rust backend. */
-const SNAPSHOT_IN_THIS_BUILD = false
-
 /** Repo map and snapshot compaction. Both off unless this run is asked to use them. */
 function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Element {
-  // The backend refuses snapshot compaction until it is ported, so its
-  // switches say so instead of looking like they work.
-  const snapshotDisabled = busy || !SNAPSHOT_IN_THIS_BUILD
   const repoMap = useCodingStore((s) => s.repoMap)
   const snapshot = useCodingStore((s) => s.snapshot)
   const trigger = useCodingStore((s) => s.snapshotTriggerShare)
@@ -296,19 +290,18 @@ function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Elemen
       </label>
       <label
         className="flex items-center gap-1"
-        title={SNAPSHOT_IN_THIS_BUILD ? 'Compact into a checked snapshot instead of a prose note. Off, the run keeps the prose note.' : 'Not in this build yet.'}
+        title="When the window fills, replace the middle turns with a checked snapshot. Off, a run that fills the window ends with the server's error."
       >
-        <input type="checkbox" disabled={snapshotDisabled} checked={snapshot} onChange={(e) => setSnapshot(e.target.checked)} className="accent-emerald-300" />
+        <input type="checkbox" disabled={busy} checked={snapshot} onChange={(e) => setSnapshot(e.target.checked)} className="accent-emerald-300" />
         Snapshot
       </label>
-      {!SNAPSHOT_IN_THIS_BUILD && <span>Snapshot is not in this build yet.</span>}
       {snapshot && (
         <>
           <label className="flex items-center gap-1" title="Compact once the next request would use this much of the window.">
             Trigger
             <input
               type="number"
-              disabled={snapshotDisabled}
+              disabled={busy}
               min={0.05}
               max={0.95}
               step={0.05}
@@ -317,11 +310,11 @@ function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Elemen
               className="w-16 rounded border border-edge bg-ink px-1 py-0.5 text-[11px] text-slate-200"
             />
           </label>
-          <label className="flex items-center gap-1" title="The newest share of turns left verbatim, besides the first message.">
+          <label className="flex items-center gap-1" title="The newest share of turns left verbatim, besides the first two messages.">
             Keep
             <input
               type="number"
-              disabled={snapshotDisabled}
+              disabled={busy}
               min={0.05}
               max={0.95}
               step={0.05}
