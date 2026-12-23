@@ -20,6 +20,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-23
+
 ### Added
 
 - "Try the next quant up". When a launch is ready and leaves VRAM unused, the Server panel offers the same model one quant higher if it would fit with a 1 GiB margin left. It first looks for one already on disk, then in the Hugging Face repo the model was downloaded from. The offer gives the extra memory and about how much slower generation would be. A launch with experts in system RAM or layers on the CPU gets no offer, and full-precision files are never offered.
