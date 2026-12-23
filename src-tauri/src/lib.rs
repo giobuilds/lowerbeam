@@ -37,6 +37,7 @@ mod repo_map;
 mod sandbox;
 mod slots;
 mod snapshot;
+mod spec_measure;
 mod speed;
 mod quit;
 mod runtime;
