@@ -33,6 +33,7 @@ mod repeat_guard;
 mod repo_map;
 mod sandbox;
 mod snapshot;
+mod speed;
 mod quit;
 mod runtime;
 mod settings;

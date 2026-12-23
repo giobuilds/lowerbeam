@@ -62,8 +62,12 @@ impl PlanInput {
 #[derive(Debug, Clone)]
 pub struct ActiveParams {
     pub total: f64,
+    /// Read for every token: for a mixture of experts, only the experts in use.
+    pub active: f64,
     pub moe: bool,
     pub expert: f64,
+    /// Of `active`, the share held in expert blocks.
+    pub active_expert: f64,
 }
 
 pub fn kv_bytes_per_element(kind: &str) -> f64 {
@@ -178,6 +182,7 @@ pub fn active_parameters(meta: &GgufMetadata) -> Option<ActiveParams> {
     let dense_ff = meta.feed_forward_length.unwrap_or(0) as f64;
     let moe = experts_total > 1.0 && experts_used > 0.0 && expert_ff > 0.0;
     let experts_per_layer = if moe { 3.0 * embd * expert_ff * experts_total } else { 0.0 };
+    let active_experts_per_layer = if moe { 3.0 * embd * expert_ff * experts_used } else { 0.0 };
     let dense_per_layer = if moe { 0.0 } else { 3.0 * embd * dense_ff };
     let output = meta.vocab_size.unwrap_or(0) as f64 * embd;
     let total = block_count * (attn + dense_per_layer + experts_per_layer) + output;
@@ -186,8 +191,10 @@ pub fn active_parameters(meta: &GgufMetadata) -> Option<ActiveParams> {
     }
     Some(ActiveParams {
         total,
+        active: block_count * (attn + dense_per_layer + active_experts_per_layer) + output,
         moe,
         expert: block_count * experts_per_layer,
+        active_expert: block_count * active_experts_per_layer,
     })
 }
 
