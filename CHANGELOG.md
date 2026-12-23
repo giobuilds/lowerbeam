@@ -22,6 +22,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Edit and run works again. A coding run in run mode can call `run_command`, which runs a shell command in the workspace copy inside bubblewrap: the system read only, the copy read-write, the project's `node_modules` lent read only with credentials masked, a private `/tmp`, no network, a two-minute limit and capped output. Stopping the run kills the command's whole process tree. The full output is kept beside the run's record and the model sees its tail. Where the box cannot start (no bubblewrap, user namespaces off, or Ubuntu's AppArmor restriction), the Coding view says which.
 - Server > Open server opens the running llama-server's page again. The Tauri build only learned the address when the app quit, so the menu item did nothing.
 
 ## [0.19.1] - 2026-12-22
