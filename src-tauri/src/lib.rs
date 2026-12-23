@@ -16,6 +16,7 @@ mod instance;
 mod llama_manage;
 mod library;
 mod llama_release;
+mod llama_update;
 mod local;
 mod logs;
 mod memory;
@@ -303,6 +304,18 @@ pub fn run() {
                 app.state::<AppState>().profiles.clone(),
             ));
             let _ = app.state::<AppState>().runtime.set(runtime.clone());
+
+            // The day's llama.cpp check: asks at most once a day, only while it
+            // is on and the managed build is selected, and never offline.
+            let schedule = app.handle().clone();
+            std::thread::spawn(move || loop {
+                if let (Some(state), Some(runtime)) = (schedule.try_state::<AppState>(), schedule.try_state::<AppState>().and_then(|s| s.runtime.get().cloned())) {
+                    if runtime.check_llama_update(&state.settings, &state.network) != llama_update::Outcome::Skipped {
+                        let _ = schedule.emit("official:update", runtime.llama_update_view(&state.settings));
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(600));
+            });
 
             let handle = app.handle().clone();
             app.state::<AppState>().quit.register(move || {
