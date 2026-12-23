@@ -122,6 +122,7 @@ pub struct CodingSupervisor {
     identities: Mutex<HashMap<String, String>>,
     live: Mutex<HashMap<String, Arc<AtomicBool>>>,
     workspaces: Mutex<HashMap<String, PathBuf>>,
+    identifier: crate::capability::Identifier,
     measure: Mutex<Option<Value>>,
     on_event: Mutex<Option<Arc<dyn Fn(Value) + Send + Sync>>>,
     on_runs: Mutex<Option<Arc<dyn Fn(Vec<CodingRunSummary>) + Send + Sync>>>,
@@ -132,6 +133,7 @@ impl CodingSupervisor {
     pub fn open(dir: PathBuf) -> Self {
         let _ = ensure_private_dir(&dir);
         let supervisor = Self {
+            identifier: crate::capability::Identifier::new(&dir),
             dir,
             runs: Mutex::new(HashMap::new()),
             identities: Mutex::new(HashMap::new()),
@@ -203,7 +205,24 @@ impl CodingSupervisor {
         base_url: String,
         api_key: Option<String>,
         model_name: String,
+        model_path: Option<&str>,
     ) -> Result<(CodingRunSummary, String), String> {
+        // A mode the record refuses for this model is refused here, with the
+        // measurement, whatever the interface offered. An unmeasured model is
+        // offered every mode; the journal is the evidence.
+        let capability = model_path.map(|path| self.identifier.status(Some(path)));
+        let text_tools = capability.as_ref().is_some_and(|status| crate::capability::tool_format_of(status) == "text");
+        if let Some(status) = &capability {
+            let (verdict, evidence) = crate::capability::verdict_for(status, &req.mode);
+            if verdict == "refused" {
+                let doing = match req.mode.as_str() {
+                    "run" => "edit and run commands",
+                    "edit" => "edit",
+                    _ => "inspect",
+                };
+                return Err(format!("This model is not cleared to {doing}: {evidence}"));
+            }
+        }
         check_project_root(&req.project_root, &self.dir)?;
         let terms = req.grant.clone().unwrap_or_default();
         for extra in &terms.also_read {
@@ -253,6 +272,7 @@ impl CodingSupervisor {
                 trigger: crate::snapshot::share_or(req.snapshot_trigger_share, crate::snapshot::SNAPSHOT_TRIGGER_SHARE),
                 keep: crate::snapshot::share_or(req.snapshot_keep_share, crate::snapshot::SNAPSHOT_KEEP_SHARE),
             }),
+            text_tools,
         };
         thread::spawn(move || {
             this.drive(id, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort);
@@ -301,7 +321,8 @@ impl CodingSupervisor {
             "model": self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|r| r.model.clone()).unwrap_or_default(),
             "grantRoot": grant_root,
             "mode": mode,
-            "grant": terms
+            "grant": terms,
+            "toolFormat": if map.text_tools { "text" } else { "native" }
         }));
         let mut tools = agent_tools(&mode);
         if map.map_tool {
@@ -316,8 +337,16 @@ impl CodingSupervisor {
         } else {
             task.clone()
         };
+        let system = if map.text_tools {
+            format!("{}\n\n{}", system_prompt(&mode), crate::text_tools::render_prompt(&tools))
+        } else {
+            system_prompt(&mode)
+        };
+        let grammar = map.text_tools.then(|| crate::text_tools::grammar(&tools));
+        let offered: &[Value] = if map.text_tools { &[] } else { &tools };
+        let mut format_misses = 0u32;
         let mut messages = vec![
-            json!({"role":"system","content": system_prompt(&mode)}),
+            json!({"role":"system","content": system}),
             json!({"role":"user","content": opening}),
         ];
         let mut touched: Vec<String> = Vec::new();
@@ -355,7 +384,7 @@ impl CodingSupervisor {
             }
             emit(json!({"type":"model.request","round":round,"turns":messages.len(),"tools": tools.iter().map(|t| t["function"]["name"].clone()).collect::<Vec<_>>()}));
             let started = now_ms();
-            let mut response = chat_complete(&base_url, api_key.as_deref(), &messages, &tools);
+            let mut response = chat_complete(&base_url, api_key.as_deref(), &messages, offered, grammar.as_deref());
             if let (Some(shares), Err(err)) = (map.snapshot, &response) {
                 if is_overflow(err) {
                     let result = compact(&base_url, api_key.as_deref(), &mut messages, &mut previous_snapshot, &self.events(&id), shares.keep);
@@ -364,7 +393,7 @@ impl CodingSupervisor {
                     if accepted {
                         budget = (budget + 2).min(MAX_ROUNDS + 4);
                         appended_chars = 0;
-                        response = chat_complete(&base_url, api_key.as_deref(), &messages, &tools);
+                        response = chat_complete(&base_url, api_key.as_deref(), &messages, offered, grammar.as_deref());
                     }
                 }
             }
@@ -378,7 +407,7 @@ impl CodingSupervisor {
             };
             let choice = response.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
             let content = choice.get("content").and_then(Value::as_str).unwrap_or("").to_string();
-            let tool_calls = choice.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default();
+            let mut tool_calls = choice.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default();
             let usage = usage_of(&response);
             if let Some((prompt, predicted)) = usage {
                 prompt_tokens += prompt;
@@ -387,17 +416,46 @@ impl CodingSupervisor {
                 appended_chars = 0;
             }
             emit(model_response_event(round, &content, tool_calls.len(), usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
+            if map.text_tools {
+                match crate::text_tools::parse(&content, &tools) {
+                    crate::text_tools::Parsed::Invalid(reason) => {
+                        format_misses += 1;
+                        messages.push(json!({"role":"assistant","content": content}));
+                        if format_misses >= 2 {
+                            outcome = "bad_tool_format";
+                            answer = reason;
+                            break;
+                        }
+                        let correction = format!("That reply was not a tool call or a final answer ({reason}). Reply with one ```tool block, or with the final answer and no tool block.");
+                        appended_chars += correction.chars().count();
+                        messages.push(json!({"role":"user","content": correction}));
+                        if round == budget {
+                            outcome = "rounds";
+                        }
+                        continue;
+                    }
+                    crate::text_tools::Parsed::Answer(text) => {
+                        answer = text;
+                        break;
+                    }
+                    crate::text_tools::Parsed::Call { name, args } => {
+                        format_misses = 0;
+                        tool_calls = vec![json!({ "id": uuid_v4(), "type": "function", "function": { "name": name, "arguments": args.to_string() } })];
+                    }
+                }
+            }
             if tool_calls.is_empty() {
                 answer = content;
                 break;
             }
-            if let Some(stop) = guard.observe_prose(&content) {
+            let prose = if map.text_tools { crate::text_tools::prose_of(&content) } else { content.clone() };
+            if let Some(stop) = guard.observe_prose(&prose) {
                 emit(stop.event());
                 outcome = stop.reason.unwrap_or("repeating_text");
                 answer = stop.stop_answer().to_string();
                 break;
             }
-            messages.push(choice);
+            messages.push(if map.text_tools { json!({"role":"assistant","content": content}) } else { choice });
             let mut stopped = false;
             for call in tool_calls {
                 let call_id = call.get("id").and_then(Value::as_str).unwrap_or("call").to_string();
@@ -453,7 +511,11 @@ impl CodingSupervisor {
                     None => result.content.clone(),
                 };
                 appended_chars += shown.chars().count();
-                messages.push(json!({"role":"tool","tool_call_id": call_id, "content": shown}));
+                messages.push(if map.text_tools {
+                    json!({"role":"user","content": format!("Tool {name} returned:\n{shown}")})
+                } else {
+                    json!({"role":"tool","tool_call_id": call_id, "content": shown})
+                });
                 if let Some(stop) = notice.filter(|n| n.reason.is_some()) {
                     outcome = stop.reason.unwrap_or("repeating");
                     answer = stop.stop_answer().to_string();
@@ -591,16 +653,18 @@ impl CodingSupervisor {
         crate::sandbox::probe().to_json()
     }
 
-    pub fn capability(&self, _model: Option<&str>) -> Value {
-        json!({ "state": "none" })
+    /// What the record says about the model a request would use, and the context it runs with.
+    pub fn capability(&self, served: Option<(String, Option<i64>)>) -> Value {
+        let Some((path, context_per_slot)) = served else { return json!({ "state": "none" }) };
+        let mut status = self.identifier.status(Some(&path));
+        if status["state"] == "measured" {
+            status["contextPerSlot"] = json!(context_per_slot);
+        }
+        status
     }
 
     pub fn capability_of(&self, path: &str) -> Value {
-        if path.is_empty() || !Path::new(path).exists() {
-            return json!({ "state": "none" });
-        }
-        let bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        json!({ "state": "unmeasured", "path": path, "bytes": bytes, "sha256": crate::workspace::hash_file(Path::new(path)).unwrap_or_default() })
+        self.identifier.status(Some(path))
     }
 
     pub fn evidence(&self, id: &str) -> Option<Value> {
@@ -1060,6 +1124,8 @@ struct Harness {
     map_with_task: bool,
     map_tool: bool,
     snapshot: Option<Shares>,
+    /// Tools described in the prompt and the reply held to a grammar, for a model without native tool calling.
+    text_tools: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1180,50 +1246,54 @@ fn run_command(place: &CommandPlace, command: &str, abort: &AtomicBool, artifact
 
 fn agent_tools(mode: &str) -> Vec<Value> {
     let mut tools = vec![
-        tool("list_files", "List files", json!({"path":{"type":"string"}})),
-        tool("search", "Search", json!({"query":{"type":"string"},"path":{"type":"string"}})),
-        tool("read", "Read a file", json!({"path":{"type":"string"}})),
+        tool("list_files", "List files", json!({"path":{"type":"string"}}), &[]),
+        tool("search", "Search", json!({"query":{"type":"string"},"path":{"type":"string"}}), &["query"]),
+        tool("read", "Read a file", json!({"path":{"type":"string"}}), &["path"]),
     ];
     if mode == "edit" || mode == "run" {
         tools.push(tool(
             "edit_file",
             "Replace one passage in a file. `find` must appear exactly once, so include enough surrounding lines to make it unique. Read the file first; if the edit is refused as not found or ambiguous, read it again and retry with the text as it actually is. A trailing space or a curly quote can still match; a change in relative indentation cannot.",
             json!({"path":{"type":"string"},"find":{"type":"string"},"replace":{"type":"string"}}),
+            &["path", "find", "replace"],
         ));
-        tools.push(tool("write_file", "Write a file", json!({"path":{"type":"string"},"content":{"type":"string"}})));
+        tools.push(tool("write_file", "Write a file", json!({"path":{"type":"string"},"content":{"type":"string"}}), &["path", "content"]));
     }
     if mode == "run" {
         tools.push(tool(
             "run_command",
             "Run a shell command in the project copy, inside a sandbox: no network, a time limit, output truncated to its tail. Use it to run the tests, e.g. `npm test` or `cargo test`. The exit code is reported; in a pipeline it is the first failing command's.",
             json!({"command":{"type":"string","description":"The command line, run with sh -c from the project root."}}),
+            &["command"],
         ));
     }
     tools
 }
 
-fn tool(name: &str, description: &str, properties: Value) -> Value {
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    let mut parameters = json!({ "type": "object", "properties": properties });
+    if !required.is_empty() {
+        parameters["required"] = json!(required);
+    }
     json!({
         "type": "function",
-        "function": {
-            "name": name,
-            "description": description,
-            "parameters": { "type": "object", "properties": properties }
-        }
+        "function": { "name": name, "description": description, "parameters": parameters }
     })
 }
 
-fn chat_complete(base_url: &str, api_key: Option<&str>, messages: &[Value], tools: &[Value]) -> Result<Value, String> {
-    post_chat(
-        base_url,
-        api_key,
-        &json!({
-            "messages": messages,
-            "tools": tools,
-            "temperature": 0.2,
-            "max_tokens": 1024
-        }),
-    )
+fn chat_complete(base_url: &str, api_key: Option<&str>, messages: &[Value], tools: &[Value], grammar: Option<&str>) -> Result<Value, String> {
+    let mut body = json!({
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": 1024
+    });
+    if !tools.is_empty() {
+        body["tools"] = json!(tools);
+    }
+    if let Some(grammar) = grammar {
+        body["grammar"] = json!(grammar);
+    }
+    post_chat(base_url, api_key, &body)
 }
 
 /// A chat completion, with the server's own error message when it refuses.
@@ -1691,6 +1761,10 @@ mod tests {
         (url, done)
     }
 
+    fn model_that_says(content: &'static str) -> (String, Arc<AtomicBool>) {
+        scripted_model(Arc::new(move |_, _| (200, json!({ "choices": [{ "message": { "role": "assistant", "content": content }, "finish_reason": "stop" }] }))))
+    }
+
     /// A model that answers every request with the same tool call.
     fn model_that_repeats(call: Value) -> (String, Arc<AtomicBool>) {
         scripted_model(Arc::new(move |_, _| {
@@ -1710,8 +1784,20 @@ mod tests {
     fn drive_with(
         label: &str,
         mode: &str,
+        model: (String, Arc<AtomicBool>),
+        snapshot: bool,
+        check: impl FnOnce(&Path, &Path, &str),
+    ) -> (CodingRunSummary, Vec<Value>) {
+        drive_full(label, mode, model, snapshot, false, check)
+    }
+
+    /// With `text_tools`, the model's file has a local record that asks for the text tool format.
+    fn drive_full(
+        label: &str,
+        mode: &str,
         (url, done): (String, Arc<AtomicBool>),
         snapshot: bool,
+        text_tools: bool,
         check: impl FnOnce(&Path, &Path, &str),
     ) -> (CodingRunSummary, Vec<Value>) {
         let base = scratch(label);
@@ -1721,6 +1807,12 @@ mod tests {
         let data = base.with_file_name(format!("{}-data", base.file_name().unwrap().to_string_lossy()));
         let supervisor = Arc::new(CodingSupervisor::open(data.join("coding")));
         fs::write(base.join("project/big.txt"), "a line of the big file\n".repeat(200)).unwrap();
+        let model_file = data.join("model.gguf");
+        if text_tools {
+            fs::write(&model_file, b"weights").unwrap();
+            let sha = crate::workspace::hash_file(&model_file).unwrap();
+            supervisor.identifier.put_local(&json!({ "sha256": sha, "toolFormat": "text", "modes": {} })).unwrap();
+        }
         let (run, _) = supervisor
             .start(
                 CodingStartRequest {
@@ -1738,6 +1830,7 @@ mod tests {
                 url.clone(),
                 None,
                 "mock".into(),
+                text_tools.then(|| model_file.to_str().unwrap()),
             )
             .unwrap();
         let started = std::time::Instant::now();
@@ -1837,6 +1930,80 @@ mod tests {
             assert_eq!(supervisor.evidence(id).unwrap()["baseline"]["source"], "rerun", "the rerun is kept");
             assert!(!coding.join("workspaces").join(format!("{id}-baseline")).exists(), "the copy is removed");
         });
+    }
+
+    #[test]
+    fn a_mode_the_record_refuses_is_refused_at_start_with_the_measurement() {
+        let base = scratch("refused");
+        fs::create_dir_all(base.join("project")).unwrap();
+        let data = base.with_file_name(format!("{}-data", base.file_name().unwrap().to_string_lossy()));
+        let supervisor = Arc::new(CodingSupervisor::open(data.join("coding")));
+        let model = data.join("m.gguf");
+        fs::write(&model, b"weights").unwrap();
+        let sha = crate::workspace::hash_file(&model).unwrap();
+        supervisor
+            .identifier
+            .put_local(&json!({ "sha256": sha, "modes": { "edit": { "verdict": "refused", "evidence": "never edited in 12 runs" } } }))
+            .unwrap();
+        let request = |mode: &str| CodingStartRequest {
+            project_root: base.join("project").to_string_lossy().into_owned(),
+            task: "fix".into(),
+            mode: mode.into(),
+            model: None,
+            grant: None,
+            repo_map: false,
+            repo_map_tool: false,
+            snapshot: false,
+            snapshot_trigger_share: None,
+            snapshot_keep_share: None,
+        };
+        let err = supervisor.start(request("edit"), "http://127.0.0.1:9".into(), None, "m".into(), model.to_str()).unwrap_err();
+        assert_eq!(err, "This model is not cleared to edit: never edited in 12 runs");
+        assert!(supervisor.list().is_empty(), "nothing was started");
+        let measured = supervisor.capability(Some((model.to_string_lossy().into_owned(), Some(4096))));
+        assert_eq!((measured["state"].as_str(), measured["contextPerSlot"].as_i64()), (Some("measured"), Some(4096)));
+        assert_eq!(supervisor.capability(None)["state"], "none");
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_model_recorded_for_text_tools_calls_them_in_a_fenced_block_under_a_grammar() {
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let record = seen.clone();
+        let say = |content: &str| (200, json!({ "choices": [{ "message": { "role": "assistant", "content": content }, "finish_reason": "stop" }] }));
+        let model = scripted_model(Arc::new(move |_, body| {
+            record.lock().unwrap().push(body.clone());
+            match step.fetch_add(1, Ordering::SeqCst) {
+                0 => say("```tool\n{\"name\": \"read\", \"arguments\": {\"path\": \"note.txt\"}}\n```"),
+                1 => say("```tool\n{\"name\": \"read\", \"arguments\": {}}\n```"),
+                _ => say("It says hello."),
+            }
+        }));
+        let (run, events) = drive_full("text-tools", "inspect", model, false, true, |_, _, _| {});
+        assert_eq!((run.outcome.as_str(), run.answer.as_str()), ("answered", "It says hello."));
+        let started = events.iter().find(|e| e["type"] == "run.started").unwrap();
+        assert_eq!(started["toolFormat"], "text");
+        let result = events.iter().find(|e| e["type"] == "tool.result").unwrap();
+        assert_eq!(result["ok"], true, "{result}");
+
+        let bodies = seen.lock().unwrap();
+        assert!(bodies[0].get("tools").is_none(), "no native tools are offered");
+        assert!(bodies[0]["grammar"].as_str().unwrap().contains("call-read"));
+        assert!(bodies[0]["messages"][0]["content"].as_str().unwrap().contains("- read(path: string)"));
+        let second = bodies[1]["messages"].as_array().unwrap();
+        let shown = second.last().unwrap()["content"].as_str().unwrap();
+        assert!(shown.starts_with("Tool read returned:\n") && shown.contains("hello"), "{second:?}");
+        let third = bodies[2]["messages"].as_array().unwrap();
+        assert!(third.last().unwrap()["content"].as_str().unwrap().contains("read needs path."), "the miss is corrected: {third:?}");
+    }
+
+    #[test]
+    fn two_replies_in_a_row_that_are_neither_a_call_nor_an_answer_end_the_run() {
+        let model = model_that_says("```tool\n{\"name\": \"nope\", \"arguments\": {}}\n```");
+        let (run, _) = drive_full("text-tools-bad", "inspect", model, false, true, |_, _, _| {});
+        assert_eq!((run.outcome.as_str(), run.answer.as_str(), run.rounds), ("bad_tool_format", "There is no tool called nope.", 2));
     }
 
     #[test]

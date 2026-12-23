@@ -129,6 +129,7 @@ pub fn coding_start(state: State<AppState>, req: Value) -> Value {
             format!("http://127.0.0.1:{port}"),
             status.api_key.clone(),
             model,
+            status.config.as_ref().map(|config| config.model_path.as_str()),
         )?;
         let _ = state.settings.patch(&json!({ "lastProject": req.project_root }));
         Ok(json!({ "run": run, "identity": identity }))
@@ -211,7 +212,12 @@ pub fn coding_sandbox(state: State<AppState>) -> Value {
 
 #[tauri::command(async)]
 pub fn coding_capability(state: State<AppState>, model: Option<String>) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.coding.capability(model.as_deref())))
+    from_result(runtime(&state).map(|runtime| {
+        let status = runtime.supervisor.status();
+        // In a router, the model the tab picked: its file is known before it is loaded.
+        let served = if status.phase == "ready" { crate::capability::served_model(&status, model.as_deref()) } else { None };
+        runtime.coding.capability(served.map(|(_, path, context)| (path, context)))
+    }))
 }
 
 #[tauri::command(async)]
