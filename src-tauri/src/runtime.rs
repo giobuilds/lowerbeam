@@ -53,7 +53,7 @@ pub struct Runtime {
     pub mcp: Arc<crate::mcp::McpRegistry>,
     pub coding: Arc<crate::coding::CodingSupervisor>,
     pub updater: Arc<crate::updater::Updater>,
-    pub slots: crate::phase5::SlotCache,
+    pub slots: crate::slots::SlotCache,
     pub bench: crate::phase5::BenchRunner,
     pub reader: crate::phase5::Reader,
 }
@@ -133,7 +133,7 @@ impl Runtime {
             offline.clone(),
             packaged,
         ));
-        Self {
+        let runtime = Self {
             supervisor,
             discovered: Mutex::new(discovered),
             models: Mutex::new(None),
@@ -148,10 +148,12 @@ impl Runtime {
             mcp,
             coding,
             updater,
-            slots: crate::phase5::SlotCache::open(data_dir.join("slots")),
+            slots: crate::slots::SlotCache::open(data_dir.join("slots")),
             bench: crate::phase5::BenchRunner::new(),
             reader: crate::phase5::Reader::new(),
-        }
+        };
+        runtime.slots.sweep(|id| runtime.conversations.get(id).is_some());
+        runtime
     }
 
     pub fn selection(&self) -> BinarySelection {

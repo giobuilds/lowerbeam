@@ -402,23 +402,24 @@ pub fn data_delete_all(state: State<AppState>) -> Value {
     })())
 }
 
+fn slot_server(runtime: &crate::runtime::Runtime) -> Option<crate::slots::SlotServer> {
+    crate::slots::SlotServer::of(&runtime.supervisor.status(), &runtime.supervisor.binary_info().version)
+}
+
 #[tauri::command(async)]
 pub fn slots_prepare(state: State<AppState>, conversation_id: String) -> Value {
-    from_result(runtime(&state).map(|runtime| {
-        let parallel = runtime.supervisor.status().config.as_ref().map(|c| c.parallel.max(1) as u32).unwrap_or(1);
-        runtime.slots.prepare(&conversation_id, parallel)
-    }))
+    from_result(runtime(&state).map(|runtime| runtime.slots.prepare(&conversation_id, slot_server(&runtime))))
 }
 
 #[tauri::command(async)]
 pub fn slots_leave(state: State<AppState>, conversation_id: String, tokens: Option<f64>) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.slots.leave(&conversation_id, tokens.unwrap_or(0.0) as u32)))
+    from_result(runtime(&state).map(|runtime| runtime.slots.leave(&conversation_id, tokens.unwrap_or(0.0) as u32, slot_server(&runtime))))
 }
 
 #[tauri::command(async)]
 pub fn slots_report(state: State<AppState>, conversation_id: String, cache_tokens: Option<f64>) -> Value {
     from_result(runtime(&state).map(|runtime| {
-        runtime.slots.report(&conversation_id, cache_tokens.unwrap_or(0.0) as u32);
+        runtime.slots.report(&conversation_id, cache_tokens.unwrap_or(0.0) as u64, slot_server(&runtime));
         Value::Null
     }))
 }
