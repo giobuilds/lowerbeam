@@ -14,7 +14,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SKIP: &[&str] = &[".git", "node_modules", "dist", "out", ".build", ".lowerbeam-deps"];
+const SKIP: &[&str] = &[".git", "node_modules", "dist", "out", ".build", crate::sandbox::DEPS_DIR];
 const LINK: &str = "link:";
 const UNDO_DIR: &str = ".lowerbeam-undo";
 
