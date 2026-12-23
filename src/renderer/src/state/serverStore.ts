@@ -21,6 +21,7 @@ import { DEFAULT_LAUNCH_CONFIG } from '@shared/types.js'
 import { draftFromOffer, type SharedProfileOffer } from '@shared/sharedProfile.js'
 import { embeddingLaunch } from '@shared/embed.js'
 import { servedModel } from '@shared/served.js'
+import { nextQuantUp, repoOf, type QuantStep } from '@shared/nextQuant.js'
 
 /** Bumps when the selected model changes, so a slow shared-profile lookup cannot land on the next one. */
 let selectSeq = 0
@@ -69,6 +70,8 @@ interface ServerState {
   projectorChoice: string | null
   /** Speculative decoding measured with and without, for the draft being edited. */
   speculation: { running: boolean; step: string | null; result: SpeculationMeasure | null; error: string | null }
+  /** A higher quant of the model that is running, when the VRAM it left free would hold it. */
+  nextQuant: NextQuantOffer | null
   busy: boolean
   error: string | null
 
@@ -97,6 +100,15 @@ interface ServerState {
   stop: () => Promise<void>
   refreshDevices: () => Promise<void>
   clearError: () => void
+  dismissNextQuant: () => void
+}
+
+export interface NextQuantOffer extends QuantStep {
+  /** The model that is running, which this is one step up from. */
+  forPath: string
+  freeMiB: number
+  /** Where to download it from; null when it is already on disk. */
+  repo: string | null
 }
 
 export const useServerStore = create<ServerState>((set, get) => ({
@@ -126,6 +138,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
   activeModel: null,
   speculation: { running: false, step: null, result: null, error: null },
   projectorChoice: null,
+  nextQuant: null,
   busy: false,
   error: null,
 
@@ -537,8 +550,48 @@ export const useServerStore = create<ServerState>((set, get) => ({
 
   clearError() {
     set({ error: null })
+  },
+
+  dismissNextQuant() {
+    const offer = get().nextQuant
+    if (offer) dismissedSteps.add(`${offer.forPath}\n${offer.path}`)
+    set({ nextQuant: null })
   }
 }))
+
+/** Offers turned down this session, as `running\noffered`. */
+const dismissedSteps = new Set<string>()
+
+/**
+ * The next quant up for a launch that just became ready: one on disk first,
+ * else one in the repo it was downloaded from. A launch with experts in
+ * system RAM, or with layers left on the CPU, has no VRAM to spare.
+ */
+async function findNextQuant(config: LaunchConfig): Promise<NextQuantOffer | null> {
+  const store = useServerStore
+  const { models } = store.getState()
+  const current = models.find((m) => m.path === config.modelPath)
+  if (!current || config.cpuMoeLayers !== 0) return null
+  if (!config.autoFit && current.blockCount != null && config.gpuLayers >= 0 && config.gpuLayers <= current.blockCount) return null
+  await store.getState().refreshDevices()
+  const freeMiB = store.getState().devices[0]?.freeMiB
+  if (freeMiB == null) return null
+  const mine = { path: current.path, size: current.fileSize }
+  const kept = (step: QuantStep | null): step is QuantStep => step != null && !dismissedSteps.has(`${current.path}\n${step.path}`)
+  const local = nextQuantUp(mine, models.map((m) => ({ path: m.path, size: m.fileSize, isProjector: m.isProjector })), freeMiB)
+  if (kept(local)) return { ...local, forPath: current.path, freeMiB, repo: null }
+  try {
+    const repo = repoOf(current.path, await window.llama.downloads.list())
+    if (!repo) return null
+    const onDisk = new Set(models.map((m) => m.fileName.toLowerCase()))
+    const files = (await window.llama.downloads.files(repo)).filter((f) => !onDisk.has((f.path.split('/').pop() ?? f.path).toLowerCase()))
+    const remote = nextQuantUp(mine, files, freeMiB)
+    return kept(remote) ? { ...remote, forPath: current.path, freeMiB, repo } : null
+  } catch {
+    // Offline, or the repo is gone: there is nothing to offer, which is not an error.
+    return null
+  }
+}
 
 /**
  * Each of the router's models with the launch it last worked with — its
@@ -624,6 +677,14 @@ export function subscribeToMain(): () => void {
     }
     const nowReady = status.phase === 'ready'
     const modelPath = status.config?.modelPath
+    if (nowReady && !wasReady && modelPath && !status.router && status.config && !status.adopted) {
+      const config = status.config
+      store.setState({ nextQuant: null })
+      void findNextQuant(config).then((nextQuant) => {
+        const now = store.getState().status
+        if (nextQuant && now?.phase === 'ready' && now.config?.modelPath === config.modelPath) store.setState({ nextQuant })
+      })
+    }
     if (nowReady && !wasReady && modelPath && !status.router) {
       const snap = store.getState()
       // Only the launch that started from an exact or close shared profile is checked.

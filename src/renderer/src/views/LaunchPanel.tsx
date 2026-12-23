@@ -67,6 +67,8 @@ export function LaunchPanel(): React.JSX.Element {
         </p>
       )}
 
+      {phase === 'ready' && <NextQuantNote />}
+
       <LaunchModeToggle disabled={live} />
 
       {launchMode === 'single' ? (
@@ -879,5 +881,64 @@ function ProjectorPlacement({ disabled, projectorMiB }: { disabled: boolean; pro
       </p>
       {why && <p className="mt-0.5 text-[11px] leading-snug text-violet-200/80">{why}</p>}
     </div>
+  )
+}
+
+const gib = (mib: number): string => `${(mib / 1024).toFixed(1)} GiB`
+
+/** "Try the next quant up": shown once a launch is ready and left VRAM unused. */
+function NextQuantNote(): React.JSX.Element | null {
+  const offer = useServerStore((s) => s.nextQuant)
+  const running = useServerStore((s) => s.status?.config?.modelPath)
+  const selectModel = useServerStore((s) => s.selectModel)
+  const dismiss = useServerStore((s) => s.dismissNextQuant)
+  const [started, setStarted] = useState<string | null>(null)
+  if (!offer || offer.forPath !== running) return null
+  const download = async (): Promise<void> => {
+    if (!offer.repo) return
+    try {
+      await window.llama.downloads.start(offer.repo, offer.path, offer.size)
+      setStarted(offer.path)
+    } catch (err) {
+      setStarted(`error:${(err as Error).message}`)
+    }
+  }
+  const name = offer.path.split(/[/\\]/).pop()
+  return (
+    <section className="rounded-md border border-sky-800 bg-sky-950/40 p-2.5 text-xs text-sky-200">
+      <p>
+        <span className="font-medium">{offer.quant}</span> of this model would fit too: about {gib(offer.extraMiB)} more, with{' '}
+        {gib(offer.freeMiB)} free now. It is a higher-quality quant; generation would be about {Math.round(offer.slower * 100)}% slower.
+        {offer.repo ? ` It is a ${gib(offer.size / (1024 * 1024))} download from ${offer.repo}.` : ' It is already on disk.'}
+      </p>
+      {started === offer.path ? (
+        <p className="mt-1.5 text-[11px] text-sky-300">Downloading {name}. Pick it in the model list when it is done.</p>
+      ) : started?.startsWith('error:') ? (
+        <p className="mt-1.5 text-[11px] text-rose-300">{started.slice(6)}</p>
+      ) : null}
+      <div className="mt-2 flex gap-3">
+        {offer.repo ? (
+          started !== offer.path && (
+            <button type="button" className="hover:underline" onClick={() => void download()}>
+              Download it
+            </button>
+          )
+        ) : (
+          <button
+            type="button"
+            className="hover:underline"
+            onClick={() => {
+              void selectModel(offer.path)
+              dismiss()
+            }}
+          >
+            Pick it for the next launch
+          </button>
+        )}
+        <button type="button" className="text-sky-300/70 hover:underline" onClick={dismiss}>
+          Not now
+        </button>
+      </div>
+    </section>
   )
 }

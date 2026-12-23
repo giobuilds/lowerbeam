@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- "Try the next quant up". When a launch is ready and leaves VRAM unused, the Server panel offers the same model one quant higher if it would fit with a 1 GiB margin left. It first looks for one already on disk, then in the Hugging Face repo the model was downloaded from. The offer gives the extra memory and about how much slower generation would be. A launch with experts in system RAM or layers on the CPU gets no offer, and full-precision files are never offered.
+
 ### Fixed
 
 - Coding mode reads the capability record again. The loaded model's file is identified by its SHA-256, hashed once and remembered against its size and modification time (the Electron build's cache still counts). The Coding view shows each mode's verdict with the measurement behind it, and a run in a mode the record refuses is refused when it starts, whatever the interface offered. The Tauri build called every model unmeasured and hashed the whole file on every check. The curated record is now one JSON file that the interface and the backend share.
