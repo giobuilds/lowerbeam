@@ -1,5 +1,5 @@
 //! Remaining Phase 5 services: web tools, slots, bench, data usage, reader,
-//! llama.cpp update offers, shared profiles, speculation measure, dialogs.
+//! llama.cpp update offers, shared profiles, dialogs.
 
 use crate::network::{NetworkGate, NetReason, OFFLINE_MESSAGE};
 use crate::supervisor::Supervisor;
@@ -239,18 +239,6 @@ pub fn confirm_local_speed(supervisor: &Supervisor) -> Option<f64> {
     } else {
         None
     }
-}
-
-pub fn measure_speculation() -> Value {
-    json!({
-        "baselineTokPerSec": null,
-        "speculativeTokPerSec": null,
-        "rewriteGain": null,
-        "storyGain": null,
-        "accepted": null,
-        "drafted": null,
-        "error": "Speculation measurement needs a free GPU and a loaded comparison launch."
-    })
 }
 
 pub fn context_menu_send(command: &Value) {

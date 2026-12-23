@@ -561,8 +561,20 @@ pub fn official_restore_update(app: AppHandle, state: State<AppState>) -> Value 
 }
 
 #[tauri::command(async)]
-pub fn models_measure_speculation() -> Value {
-    ok(phase5::measure_speculation())
+pub fn models_measure_speculation(app: AppHandle, state: State<AppState>, config: Value) -> Value {
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        if runtime.supervisor.status().pid.is_some() {
+            return Err("Stop the running server first: measuring launches the model twice on its own.".into());
+        }
+        let config: crate::types::LaunchConfig = serde_json::from_value(config).map_err(|e| e.to_string())?;
+        let binary = runtime.supervisor.binary_info();
+        let launch = crate::spec_measure::launch_server(&binary);
+        let on_progress = |step: &str| {
+            let _ = app.emit("models:measure-speculation-progress", step);
+        };
+        crate::spec_measure::measure(config, &on_progress, &launch)
+    })())
 }
 
 #[tauri::command(async)]

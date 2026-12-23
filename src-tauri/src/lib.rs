@@ -39,6 +39,7 @@ mod sandbox;
 mod text_tools;
 mod slots;
 mod snapshot;
+mod spec_measure;
 mod speed;
 mod quit;
 mod runtime;
