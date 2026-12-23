@@ -551,6 +551,7 @@ impl CodingSupervisor {
         let _ = self.discard(id);
         let _ = fs::remove_file(self.file(id));
         let _ = fs::remove_file(self.dir.join(format!("{id}.words.jsonl")));
+        let _ = fs::remove_file(self.dir.join(format!("{id}.baseline.json")));
         if let Ok(entries) = fs::read_dir(&self.dir) {
             let prefix = format!("{id}.cmd-");
             for entry in entries.flatten() {
@@ -606,7 +607,93 @@ impl CodingSupervisor {
         if !self.runs.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
             return None;
         }
-        Some(json!({ "run": id, "events": self.events(id).len() }))
+        let events = self.events(id);
+        let count = events.iter().filter(|e| e.get("type").and_then(Value::as_str) == Some("command.finished")).count();
+        let mut outputs = HashMap::new();
+        for k in 1..=count {
+            // The first line is the command echoed; the output follows.
+            if let Ok(text) = fs::read_to_string(self.dir.join(format!("{id}.cmd-{k}.txt"))) {
+                outputs.insert(k, text.split_once('\n').map(|(_, rest)| rest.to_string()).unwrap_or_default());
+            }
+        }
+        let changed: Vec<String> = self
+            .changes(id)
+            .ok()
+            .flatten()
+            .and_then(|set| set.get("files").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|f| f.get("path").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let evidence = crate::evidence::evidence_from(&events, &outputs, &changed);
+        let rerun = fs::read_to_string(self.dir.join(format!("{id}.baseline.json")))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        Some(match rerun {
+            Some(rerun) => crate::evidence::with_rerun(evidence, &rerun),
+            None => evidence,
+        })
+    }
+
+    /// Run the verification command once on the project as it is now, in a
+    /// fresh copy checked file by file against the run's baseline manifest;
+    /// what changed since is named. The copy goes afterwards; the output stays.
+    pub fn check_baseline(&self, id: &str) -> Result<Value, String> {
+        let workspace = self.workspace_path(id).and_then(|path| Workspace::open(&path).ok());
+        let (Some(workspace), Some(evidence)) = (workspace, self.evidence(id)) else {
+            return Err("This run has no workspace to check against.".into());
+        };
+        let Some(command) = evidence["verification"]["command"].as_str().map(str::to_string) else {
+            return Err("The run ran nothing after its last edit, so there is nothing to compare.".into());
+        };
+        if self.live.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
+            return Err("Wait for the run to finish, or stop it, before checking.".into());
+        }
+        let terms = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|run| run.grant.clone()).unwrap_or_default();
+        let project_root = PathBuf::from(&workspace.manifest.project_root);
+        let dir = self.dir.join("workspaces").join(format!("{id}-baseline"));
+        let _ = fs::remove_dir_all(&dir);
+        let copy = Workspace::create(&project_root, &dir)?;
+        let ran = (|| {
+            let before = &workspace.manifest.files;
+            let after = &copy.manifest.files;
+            let mut drifted: Vec<String> = before.iter().filter(|(path, hash)| after.get(*path) != Some(hash)).map(|(path, _)| path.clone()).collect();
+            drifted.extend(after.keys().filter(|path| !before.contains_key(*path)).cloned());
+            drifted.sort();
+            // Under the same terms the run had: a baseline that could not reach what the run could would not be the same test.
+            let done = crate::sandbox::run_in_sandbox(
+                &crate::sandbox::SandboxCommand {
+                    workspace: &copy.root,
+                    project_root: &project_root,
+                    command: &command,
+                    timeout: COMMAND_TIMEOUT,
+                    max_output_bytes: COMMAND_OUTPUT_BYTES,
+                    terms: &terms,
+                },
+                &AtomicBool::new(false),
+            )?;
+            let rerun = json!({
+                "command": command,
+                "exitCode": done.exit_code,
+                "timedOut": done.timed_out,
+                "output": done.output(),
+                "drifted": drifted,
+                "at": now_ms()
+            });
+            crate::atomic::write_file_atomic(&self.dir.join(format!("{id}.baseline.json")), &rerun.to_string()).map_err(|e| e.to_string())?;
+            Ok::<Value, String>(rerun)
+        })();
+        let _ = copy.discard();
+        let _ = fs::remove_dir_all(&dir);
+        Ok(crate::evidence::with_rerun(evidence, &ran?))
+    }
+
+    fn workspace_path(&self, id: &str) -> Option<PathBuf> {
+        if let Some(path) = self.workspaces.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+            return Some(path.clone());
+        }
+        let copy = self.dir.join("workspaces").join(id);
+        copy.join(".lowerbeam-baseline.json").exists().then_some(copy)
     }
 
     pub fn measure_state(&self) -> Option<Value> {
@@ -1716,6 +1803,40 @@ mod tests {
         assert_eq!(finished[0]["timedOut"], false);
         let started = events.iter().find(|e| e["type"] == "model.request").unwrap();
         assert!(started["tools"].as_array().unwrap().iter().any(|t| t == "run_command"));
+    }
+
+    #[test]
+    fn evidence_tells_the_runs_failures_from_those_already_there_and_a_rerun_names_drift() {
+        if !crate::sandbox::available_for_tests() {
+            return;
+        }
+        let check = "grep -q bad note.txt && echo 'FAIL new'; echo 'FAIL old'";
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        let call = |name: &str, args: Value| json!({ "choices": [{ "message": { "role": "assistant", "content": "", "tool_calls": [{ "id": format!("c{name}"), "type": "function", "function": { "name": name, "arguments": args.to_string() } }] }, "finish_reason": "tool_calls" }] });
+        let model = scripted_model(Arc::new(move |_, _| {
+            let reply = match step.fetch_add(1, Ordering::SeqCst) {
+                0 => call("run_command", json!({ "command": check })),
+                1 => call("edit_file", json!({ "path": "note.txt", "find": "hello", "replace": "bad" })),
+                2 => call("run_command", json!({ "command": format!("{check} 2>&1 | tail -5") })),
+                _ => json!({ "choices": [{ "message": { "role": "assistant", "content": "done" }, "finish_reason": "stop" }] }),
+            };
+            (200, reply)
+        }));
+        drive_with("evidence", "run", model, false, |project, coding, id| {
+            let supervisor = CodingSupervisor::open(coding.to_path_buf());
+            let evidence = supervisor.evidence(id).unwrap();
+            assert_eq!(evidence["baseline"]["source"], "record", "{evidence}");
+            assert_eq!(evidence["newFailures"], json!(["FAIL new"]));
+            assert_eq!(evidence["preexisting"], json!(["FAIL old"]));
+
+            fs::write(project.join("extra.txt"), "since\n").unwrap();
+            let checked = supervisor.check_baseline(id).unwrap();
+            assert_eq!(checked["baseline"]["source"], "rerun", "{checked}");
+            assert_eq!(checked["newFailures"], json!(["FAIL new"]));
+            assert_eq!(checked["drifted"], json!(["extra.txt"]));
+            assert_eq!(supervisor.evidence(id).unwrap()["baseline"]["source"], "rerun", "the rerun is kept");
+            assert!(!coding.join("workspaces").join(format!("{id}-baseline")).exists(), "the copy is removed");
+        });
     }
 
     #[test]
