@@ -466,17 +466,109 @@ impl Runtime {
                 &installed.llama_path.to_string_lossy(),
                 &installed.digest,
             )?;
-            self.supervisor.set_binary(installed.binary.clone())?;
-            let mut discovered = self.discovered.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(slot) = discovered.iter_mut().find(|b| b.path == installed.binary.path) {
-                *slot = installed.binary;
-            } else {
-                discovered.insert(0, installed.binary);
-            }
-            Ok(self.selection())
+            self.place_binary(installed.binary)
         })();
         self.download_running.store(false, Ordering::SeqCst);
         result
+    }
+
+    fn place_binary(&self, binary: BinaryInfo) -> Result<BinarySelection, String> {
+        self.supervisor.set_binary(binary.clone())?;
+        let mut discovered = self.discovered.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = discovered.iter_mut().find(|b| b.path == binary.path) {
+            *slot = binary;
+        } else {
+            discovered.insert(0, binary);
+        }
+        drop(discovered);
+        Ok(self.selection())
+    }
+
+    pub fn llama_update_view(&self, settings: &SettingsStore) -> Value {
+        crate::llama_update::view(&settings.current(), &self.supervisor.binary_info().path)
+    }
+
+    /// The day's check, when it is on and due. Resolves the pinned tag; does not download.
+    pub fn check_llama_update(&self, settings: &SettingsStore, network: &NetworkGate) -> crate::llama_update::Outcome {
+        let path = self.supervisor.binary_info().path;
+        crate::llama_update::run_check(settings, &path, crate::logs::now_ms(), &|backend| {
+            let hold = network.hold(crate::network::NetReason::Llama).ok()?;
+            let client = ReleaseClient::github(self.offline.clone(), Arc::new(AtomicBool::new(false)));
+            let answer = client.resolve(backend, "pinned").map(|asset| asset.tag);
+            drop(hold);
+            (!network.is_offline()).then_some(answer)
+        })
+    }
+
+    /// Install the pinned build the check offered. Settings change only after
+    /// the new binary has passed its probe; the replaced build is kept to go back to.
+    pub fn install_llama_update(&self, settings: &SettingsStore, network: &NetworkGate, app: &AppHandle) -> Result<BinarySelection, String> {
+        if network.is_offline() {
+            return Err(crate::network::OFFLINE_MESSAGE.into());
+        }
+        self.assert_stopped()?;
+        let current = settings.current();
+        let managed = managed_from_settings(&current)
+            .filter(|m| m.path == self.supervisor.binary_info().path)
+            .ok_or_else(|| "A build you chose yourself is left as it is.".to_string())?;
+        if self.llama_update_view(settings)["offerTag"].is_null() {
+            return Err("No newer official build is available.".into());
+        }
+        if self.download_running.swap(true, Ordering::SeqCst) {
+            return Err("A download is already running.".into());
+        }
+        self.download_cancel.store(false, Ordering::SeqCst);
+        let result = (|| {
+            let _hold = network.hold(crate::network::NetReason::Llama)?;
+            let client = ReleaseClient::github(self.offline.clone(), self.download_cancel.clone());
+            let asset = client.resolve(&managed.backend, "pinned")?;
+            let installed_number = crate::llama_update::tag_build_number(&managed.tag);
+            let now = crate::llama_manage::iso_of(crate::logs::now_ms());
+            if crate::llama_update::newer_official_build(installed_number, crate::llama_update::tag_build_number(&asset.tag)).is_none() || asset.backend != managed.backend {
+                settings.patch(&json!({ "llamaCheckedAt": now, "llamaUpdateOffer": null }))?;
+                return Err("No newer official build is available.".into());
+            }
+            settings.patch(&json!({ "llamaCheckedAt": now, "llamaUpdateOffer": { "tag": asset.tag, "backend": managed.backend } }))?;
+            let last = std::sync::Mutex::new(0u64);
+            let installed = client.install_resolved(&llama_root(&self.data_dir), &asset, &|received, total| {
+                let now = crate::logs::now_ms();
+                let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+                if received != total && now.saturating_sub(*last) < 100 {
+                    return;
+                }
+                *last = now;
+                let _ = app.emit("official:progress", crate::types::LlamaDownloadProgress { received, total });
+            })?;
+            settings.patch(&crate::llama_update::after_install(&managed))?;
+            remember_managed_build(settings, &installed.tag, &installed.backend, &installed.llama_path.to_string_lossy(), &installed.digest)?;
+            self.place_binary(installed.binary)
+        })();
+        self.download_running.store(false, Ordering::SeqCst);
+        result
+    }
+
+    /// Select the build an update replaced. It is already on disk, so this
+    /// probes it and does not download; a failed probe leaves the current build.
+    pub fn restore_llama_update(&self, settings: &SettingsStore) -> Result<BinarySelection, String> {
+        self.assert_stopped()?;
+        if self.download_running.load(Ordering::SeqCst) {
+            return Err("A download is already running.".into());
+        }
+        let current = settings.current();
+        let left = managed_from_settings(&current)
+            .filter(|m| m.path == self.supervisor.binary_info().path)
+            .ok_or_else(|| "A build you chose yourself is left as it is.".to_string())?;
+        let previous: crate::types::ManagedBuild = current
+            .get("llamaRollback")
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .filter(|p: &crate::types::ManagedBuild| p.path != left.path)
+            .ok_or_else(|| "There is no earlier official build to go back to.".to_string())?;
+        managed_directory(&llama_root(&self.data_dir), &previous.path)?;
+        let binary = crate::probe::probe_binary(&crate::probe::Candidate { path: previous.path.clone(), kind: "unified".into() })?;
+        settings.patch(&json!({ "binaryPath": previous.path, "managedBuild": previous }))?;
+        settings.patch(&crate::llama_update::after_restore(&left, &previous.tag))?;
+        self.place_binary(binary)
     }
 
     pub fn cancel_download(&self) {

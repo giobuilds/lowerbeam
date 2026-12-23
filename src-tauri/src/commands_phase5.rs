@@ -516,42 +516,41 @@ pub fn reader_decide_held(app: AppHandle, state: State<AppState>, open: bool) ->
 
 #[tauri::command(async)]
 pub fn official_update(state: State<AppState>) -> Value {
-    ok(phase5::llama_update_view(&state.settings))
+    from_result(runtime(&state).map(|runtime| runtime.llama_update_view(&state.settings)))
 }
 
 #[tauri::command(async)]
-pub fn official_set_update(state: State<AppState>, choice: String) -> Value {
+pub fn official_set_update(app: AppHandle, state: State<AppState>, choice: String) -> Value {
     from_result((|| {
+        if choice != "on" && choice != "off" {
+            return Err("Choose on or off.".into());
+        }
+        let runtime = runtime(&state)?;
         state.settings.patch(&json!({ "llamaUpdateCheck": choice == "on" }))?;
-        Ok(phase5::llama_update_view(&state.settings))
+        runtime.check_llama_update(&state.settings, &state.network);
+        let view = runtime.llama_update_view(&state.settings);
+        let _ = app.emit("official:update", &view);
+        Ok(view)
     })())
 }
 
 #[tauri::command(async)]
 pub fn official_install_update(app: AppHandle, state: State<AppState>) -> Value {
     from_result((|| {
-        if state.network.is_offline() {
-            return Err(crate::network::OFFLINE_MESSAGE.into());
-        }
         let runtime = runtime(&state)?;
-        runtime.assert_stopped()?;
-        let backend = state
-            .settings
-            .current()
-            .pointer("/llamaUpdateOffer/backend")
-            .and_then(Value::as_str)
-            .unwrap_or("vulkan")
-            .to_string();
-        runtime.install_official(&state.settings, &state.network, &app, &backend, "pinned")
+        let selection = runtime.install_llama_update(&state.settings, &state.network, &app)?;
+        let _ = app.emit("official:update", runtime.llama_update_view(&state.settings));
+        Ok(selection)
     })())
 }
 
 #[tauri::command(async)]
-pub fn official_restore_update(state: State<AppState>) -> Value {
+pub fn official_restore_update(app: AppHandle, state: State<AppState>) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
-        runtime.assert_stopped()?;
-        Err::<Value, String>("There is no previous official build to restore.".into())
+        let selection = runtime.restore_llama_update(&state.settings)?;
+        let _ = app.emit("official:update", runtime.llama_update_view(&state.settings));
+        Ok(selection)
     })())
 }
 

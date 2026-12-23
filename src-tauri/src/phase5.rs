@@ -2,7 +2,6 @@
 //! llama.cpp update offers, shared profiles, speculation measure, dialogs.
 
 use crate::network::{NetworkGate, NetReason, OFFLINE_MESSAGE};
-use crate::settings::SettingsStore;
 use crate::supervisor::Supervisor;
 use serde_json::{json, Value};
 use std::fs;
@@ -217,15 +216,6 @@ fn closed_reader() -> Value {
         "canGoBack": false,
         "error": "",
         "held": null
-    })
-}
-
-pub fn llama_update_view(settings: &SettingsStore) -> Value {
-    let current = settings.current();
-    json!({
-        "enabled": current.get("llamaUpdateCheck").and_then(Value::as_bool).unwrap_or(false),
-        "offerTag": current.pointer("/llamaUpdateOffer/tag").cloned().unwrap_or(Value::Null),
-        "rollbackTag": current.pointer("/llamaRollback/tag").cloned().unwrap_or(Value::Null)
     })
 }
 
