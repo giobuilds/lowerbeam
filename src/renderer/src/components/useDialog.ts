@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { openDialog } from './dialogStack'
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -17,8 +18,10 @@ export function useDialog<T extends HTMLElement>(onClose: () => void): React.Ref
   useEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const panel = ref.current
+    const dialog = openDialog()
     if (panel && !panel.contains(document.activeElement)) (panel.querySelector<HTMLElement>(FOCUSABLE) ?? panel).focus()
     const onKey = (e: KeyboardEvent): void => {
+      if (!dialog.isTop()) return
       if (e.key === 'Escape') {
         e.stopPropagation()
         close.current()
@@ -41,6 +44,7 @@ export function useDialog<T extends HTMLElement>(onClose: () => void): React.Ref
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('keydown', onKey)
+      dialog.close()
       opener?.focus()
     }
   }, [])

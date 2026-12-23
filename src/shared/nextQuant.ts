@@ -70,6 +70,21 @@ export function nextQuantUp(current: QuantFile, files: readonly QuantFile[], fre
 }
 
 /**
+ * What to offer: the fitting quant on disk, else one from the repo. A quant on
+ * disk that was turned down ends it, rather than reaching past it for a
+ * bigger download.
+ */
+export async function chooseNextQuant(
+  local: QuantStep | null,
+  declined: (step: QuantStep) => boolean,
+  fromRepo: () => Promise<QuantStep | null>
+): Promise<{ step: QuantStep; fromRepo: boolean } | null> {
+  if (local) return declined(local) ? null : { step: local, fromRepo: false }
+  const remote = await fromRepo()
+  return remote && !declined(remote) ? { step: remote, fromRepo: true } : null
+}
+
+/**
  * The Hugging Face repo a local file came from: the download that wrote it,
  * or the hub cache's `models--org--name` folder.
  */
