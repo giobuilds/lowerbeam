@@ -456,6 +456,7 @@ pub fn chat_save(state: State<AppState>, conversation: Value) -> Value {
 pub fn chat_remove(state: State<AppState>, id: String) -> Value {
     from_result(runtime(&state).and_then(|runtime| {
         runtime.conversations.remove(&id)?;
+        runtime.slots.drop_conversation(&id);
         Ok(Value::Null)
     }))
 }

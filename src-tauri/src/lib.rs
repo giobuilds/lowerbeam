@@ -1,4 +1,5 @@
 mod atomic;
+mod bench;
 mod bridge;
 mod cli;
 mod chat_stream;
@@ -32,7 +33,7 @@ mod recorder;
 mod repeat_guard;
 mod repo_map;
 mod sandbox;
-mod bench;
+mod slots;
 mod snapshot;
 mod speed;
 mod quit;

@@ -6,7 +6,7 @@ use crate::settings::SettingsStore;
 use crate::supervisor::Supervisor;
 use serde_json::{json, Value};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -140,67 +140,6 @@ fn size_of(path: &Path) -> u64 {
         return meta.len();
     }
     list_names(path).iter().map(|name| size_of(&path.join(name))).sum()
-}
-
-pub struct SlotCache {
-    dir: PathBuf,
-    holder: Mutex<std::collections::HashMap<u32, String>>,
-    slot_of: Mutex<std::collections::HashMap<String, u32>>,
-}
-
-impl SlotCache {
-    pub fn open(dir: PathBuf) -> Self {
-        let _ = crate::atomic::ensure_private_dir(&dir);
-        Self {
-            dir,
-            holder: Mutex::new(std::collections::HashMap::new()),
-            slot_of: Mutex::new(std::collections::HashMap::new()),
-        }
-    }
-
-    pub fn prepare(&self, conversation_id: &str, parallel: u32) -> Option<Value> {
-        if parallel == 0 {
-            return None;
-        }
-        let mut slot_of = self.slot_of.lock().unwrap_or_else(|e| e.into_inner());
-        let mut holder = self.holder.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(slot) = slot_of.get(conversation_id).copied() {
-            return Some(json!({ "slot": slot, "restored": null }));
-        }
-        for slot in 0..parallel {
-            if !holder.contains_key(&slot) {
-                holder.insert(slot, conversation_id.to_string());
-                slot_of.insert(conversation_id.to_string(), slot);
-                return Some(json!({ "slot": slot, "restored": null }));
-            }
-        }
-        None
-    }
-
-    pub fn leave(&self, conversation_id: &str, tokens: u32) -> bool {
-        let _ = (conversation_id, tokens, &self.dir);
-        true
-    }
-
-    pub fn report(&self, _conversation_id: &str, _cache_tokens: u32) {}
-
-    pub fn drop_conversation(&self, conversation_id: &str) {
-        if let Some(slot) = self.slot_of.lock().unwrap_or_else(|e| e.into_inner()).remove(conversation_id) {
-            self.holder.lock().unwrap_or_else(|e| e.into_inner()).remove(&slot);
-        }
-        let _ = fs::remove_file(self.dir.join(format!("{conversation_id}.bin")));
-    }
-
-    pub fn clear(&self) {
-        self.holder.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.slot_of.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        let _ = fs::remove_dir_all(&self.dir);
-        let _ = crate::atomic::ensure_private_dir(&self.dir);
-    }
-
-    pub fn usage(&self) -> Value {
-        json!({ "count": list_names(&self.dir).len(), "bytes": size_of(&self.dir) })
-    }
 }
 
 pub struct Reader {
