@@ -75,15 +75,23 @@ pub fn capture(bin: &str, args: &[String]) -> Result<String, String> {
     let mut cmd = Command::new(bin);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    // Drained while it runs: a help text bigger than the pipe (llama's is 66 KB)
+    // otherwise blocks the binary on write until the timeout kills it.
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_end(&mut out);
+            }
+            out
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn std::io::Read + Send>));
     let start = std::time::Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => {
-                let output = child.wait_with_output().map_err(|e| e.to_string())?;
-                let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-                text.push_str(&String::from_utf8_lossy(&output.stderr));
-                return Ok(text);
-            }
+            Ok(Some(_)) => break,
             Ok(None) if start.elapsed() > Duration::from_secs(30) => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -93,6 +101,9 @@ pub fn capture(bin: &str, args: &[String]) -> Result<String, String> {
             Err(err) => return Err(err.to_string()),
         }
     }
+    let mut text = String::from_utf8_lossy(&stdout.join().unwrap_or_default()).into_owned();
+    text.push_str(&String::from_utf8_lossy(&stderr.join().unwrap_or_default()));
+    Ok(text)
 }
 
 pub fn parse_flags(help: &str) -> Vec<String> {
@@ -196,11 +207,17 @@ pub fn detect_kind(bare_help: &str, fallback: &str) -> String {
     }
 }
 
-pub fn argv_prefix_for(kind: &str) -> Vec<String> {
-    if kind == "unified" {
-        vec!["serve".into()]
-    } else {
+/// How a unified `llama` binary runs one server in the foreground. Since build
+/// 13499 `llama serve` hands the model to a detached `llama service` that
+/// outlives it and refuses the next launch on another port; `serve-child` is
+/// the plain server, so it is used whenever `help all` lists it.
+pub fn argv_prefix_for(kind: &str, help_all: &str) -> Vec<String> {
+    if kind != "unified" {
         Vec::new()
+    } else if help_all.lines().any(|l| l.trim_start().split_whitespace().next() == Some("serve-child")) {
+        vec!["serve-child".into()]
+    } else {
+        vec!["serve".into()]
     }
 }
 
@@ -259,7 +276,8 @@ pub fn parse_flag_docs(help: &str) -> Vec<FlagDoc> {
 pub fn probe_binary(candidate: &Candidate) -> Result<BinaryInfo, String> {
     let bare_help = capture(&candidate.path, &["--help".into()])?;
     let kind = detect_kind(&bare_help, &candidate.kind);
-    let prefix = argv_prefix_for(&kind);
+    let help_all = if kind == "unified" { capture(&candidate.path, &["help".into(), "all".into()]).unwrap_or_default() } else { String::new() };
+    let prefix = argv_prefix_for(&kind, &help_all);
     let version_text = capture(&candidate.path, &["--version".into()]).unwrap_or_default();
     let help_text = if prefix.is_empty() {
         bare_help
@@ -320,6 +338,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_help_text_bigger_than_the_pipe_is_read_whole_and_at_once() {
+        let started = std::time::Instant::now();
+        let script = "head -c 200000 /dev/zero | tr '\\0' a; head -c 100000 /dev/zero | tr '\\0' b >&2";
+        let text = capture("sh", &["-c".into(), script.into()]).unwrap();
+        assert_eq!(text.len(), 300000);
+        assert!(text.starts_with('a') && text.ends_with('b'));
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    }
+
+    #[test]
     fn parses_devices_version_and_flags() {
         let devices = parse_devices("  ROCm0: AMD Radeon RX 6600 (8176 MiB, 8142 MiB free)\n");
         assert_eq!(devices.len(), 1);
@@ -331,5 +359,11 @@ mod tests {
         assert!(flags.iter().any(|f| f == "--ctx-size"));
         assert_eq!(parse_flash_attn_style("--flash-attn [on|off|auto]"), "value");
         assert_eq!(detect_kind("Available commands:\n  serve\n", "llama-server"), "unified");
+        assert_eq!(argv_prefix_for("unified", "Available commands:\n  serve           HTTP API server\n"), vec!["serve"]);
+        assert_eq!(
+            argv_prefix_for("unified", "Available commands:\n  serve           HTTP API server\n  serve-child     HTTP API server instance started by a router\n"),
+            vec!["serve-child"]
+        );
+        assert!(argv_prefix_for("llama-server", "  serve-child\n").is_empty());
     }
 }
