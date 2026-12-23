@@ -128,12 +128,14 @@ fn is_managed_dir(name: &str) -> bool {
 }
 
 fn iso_now() -> String {
-    // UTC timestamp with millisecond precision, matching Electron's toISOString.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    let secs = now.as_secs();
-    let millis = now.subsec_millis();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    iso_of(now.as_millis() as u64)
+}
+
+/// A UTC timestamp with millisecond precision, matching Electron's toISOString.
+pub fn iso_of(ms: u64) -> String {
+    let secs = ms / 1000;
+    let millis = ms % 1000;
     let days = secs / 86400;
     let tod = secs % 86400;
     let (year, month, day) = civil_from_days(days as i64);
@@ -143,6 +145,29 @@ fn iso_now() -> String {
         (tod % 3600) / 60,
         tod % 60
     )
+}
+
+/// Milliseconds since the epoch for `YYYY-MM-DDTHH:MM:SS[.sss]Z`, or None.
+pub fn parse_iso(text: &str) -> Option<u64> {
+    let text = text.strip_suffix('Z')?;
+    let (date, time) = text.split_once('T')?;
+    let mut date = date.split('-').map(|part| part.parse::<i64>().ok());
+    let (year, month, day) = (date.next()??, date.next()??, date.next()??);
+    let (clock, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    let mut clock = clock.split(':').map(|part| part.parse::<i64>().ok());
+    let (hour, minute, second) = (clock.next()??, clock.next()??, clock.next()??);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let millis: i64 = format!("{fraction:0<3}")[..3].parse().ok()?;
+    let (y, m) = if month <= 2 { (year - 1, month + 9) } else { (year, month - 3) };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * m + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let ms = ((days * 86400 + hour * 3600 + minute * 60 + second) * 1000) + millis;
+    u64::try_from(ms).ok()
 }
 
 fn civil_from_days(days: i64) -> (i32, u32, u32) {

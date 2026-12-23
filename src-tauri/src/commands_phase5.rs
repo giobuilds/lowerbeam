@@ -425,13 +425,31 @@ pub fn slots_report(state: State<AppState>, conversation_id: String, cache_token
 }
 
 #[tauri::command(async)]
-pub fn bench_start(state: State<AppState>, request: Value) -> Value {
+pub fn bench_start(app: AppHandle, state: State<AppState>, request: Value) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
         if runtime.supervisor.status().pid.is_some() {
             return Err("Stop the running server before benchmarking — it would skew the results.".into());
         }
-        runtime.bench.start(&runtime.supervisor.binary_info().path, request)
+        let binary = runtime.supervisor.binary_info();
+        let has_gpu = !binary.devices.is_empty();
+        let settings = state.settings.clone();
+        let measured = runtime.clone();
+        runtime.bench.start(
+            &binary,
+            &request,
+            std::sync::Arc::new(move |run| {
+                let _ = app.emit("bench:changed", run);
+            }),
+            // A benchmark is the most accurate measurement the app takes, and a
+            // sweep with -ngl 0 measures the CPU too. Prompt rows are compute-bound
+            // and say nothing about how fast weights are read.
+            Box::new(move |request, results| {
+                for row in results.iter().filter(|row| row.kind == "generation") {
+                    measured.observe_speed(&settings, &request.model_path, row.tokens_per_second, has_gpu && row.gpu_layers != 0);
+                }
+            }),
+        )
     })())
 }
 
@@ -498,42 +516,41 @@ pub fn reader_decide_held(app: AppHandle, state: State<AppState>, open: bool) ->
 
 #[tauri::command(async)]
 pub fn official_update(state: State<AppState>) -> Value {
-    ok(phase5::llama_update_view(&state.settings))
+    from_result(runtime(&state).map(|runtime| runtime.llama_update_view(&state.settings)))
 }
 
 #[tauri::command(async)]
-pub fn official_set_update(state: State<AppState>, choice: String) -> Value {
+pub fn official_set_update(app: AppHandle, state: State<AppState>, choice: String) -> Value {
     from_result((|| {
+        if choice != "on" && choice != "off" {
+            return Err("Choose on or off.".into());
+        }
+        let runtime = runtime(&state)?;
         state.settings.patch(&json!({ "llamaUpdateCheck": choice == "on" }))?;
-        Ok(phase5::llama_update_view(&state.settings))
+        runtime.check_llama_update(&state.settings, &state.network);
+        let view = runtime.llama_update_view(&state.settings);
+        let _ = app.emit("official:update", &view);
+        Ok(view)
     })())
 }
 
 #[tauri::command(async)]
 pub fn official_install_update(app: AppHandle, state: State<AppState>) -> Value {
     from_result((|| {
-        if state.network.is_offline() {
-            return Err(crate::network::OFFLINE_MESSAGE.into());
-        }
         let runtime = runtime(&state)?;
-        runtime.assert_stopped()?;
-        let backend = state
-            .settings
-            .current()
-            .pointer("/llamaUpdateOffer/backend")
-            .and_then(Value::as_str)
-            .unwrap_or("vulkan")
-            .to_string();
-        runtime.install_official(&state.settings, &state.network, &app, &backend, "pinned")
+        let selection = runtime.install_llama_update(&state.settings, &state.network, &app)?;
+        let _ = app.emit("official:update", runtime.llama_update_view(&state.settings));
+        Ok(selection)
     })())
 }
 
 #[tauri::command(async)]
-pub fn official_restore_update(state: State<AppState>) -> Value {
+pub fn official_restore_update(app: AppHandle, state: State<AppState>) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
-        runtime.assert_stopped()?;
-        Err::<Value, String>("There is no previous official build to restore.".into())
+        let selection = runtime.restore_llama_update(&state.settings)?;
+        let _ = app.emit("official:update", runtime.llama_update_view(&state.settings));
+        Ok(selection)
     })())
 }
 
