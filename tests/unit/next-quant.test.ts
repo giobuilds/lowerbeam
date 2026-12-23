@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { modelStem, nextQuantUp, repoOf } from '../../src/shared/nextQuant.js'
+import { chooseNextQuant, modelStem, nextQuantUp, repoOf } from '../../src/shared/nextQuant.js'
 
 let n = 0
 const ok = (m: string) => {
@@ -44,6 +44,25 @@ console.log('the next quant up')
   assert.equal(repoOf('/home/u/.cache/huggingface/hub/models--bartowski--Qwen3.8-9B-GGUF/snapshots/abc/Qwen3.8-9B-Q4_K_M.gguf', []), 'bartowski/Qwen3.8-9B-GGUF')
   assert.equal(repoOf('/elsewhere/Qwen3.8-9B-Q4_K_M.gguf', jobs), null)
   ok('the repo comes from the download that wrote the file or the hub cache folder')
+}
+{
+  const onDisk = { path: '/m/Qwen3.8-9B-Q5_K_M.gguf', size: 6.5 * GiB, quant: 'Q5_K_M', extraMiB: 1024, slower: 0.15 }
+  const inRepo = { path: 'Qwen3.8-9B-Q6_K.gguf', size: 7.4 * GiB, quant: 'Q6_K', extraMiB: 2000, slower: 0.25 }
+  let asked = 0
+  const repo = async () => {
+    asked++
+    return inRepo
+  }
+  const declined = new Set<string>()
+  const isDeclined = (s: { path: string }) => declined.has(s.path)
+  assert.deepEqual(await chooseNextQuant(onDisk, isDeclined, repo), { step: onDisk, fromRepo: false })
+  declined.add(onDisk.path)
+  assert.equal(await chooseNextQuant(onDisk, isDeclined, repo), null)
+  assert.equal(asked, 0, 'the repo is not asked once a quant on disk was found')
+  assert.deepEqual(await chooseNextQuant(null, isDeclined, repo), { step: inRepo, fromRepo: true })
+  declined.add(inRepo.path)
+  assert.equal(await chooseNextQuant(null, isDeclined, repo), null)
+  ok('a quant on disk turned down is not followed by a bigger one from the repo')
 }
 
 console.log(`\n${n} assertions passed`)

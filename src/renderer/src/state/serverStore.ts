@@ -21,7 +21,7 @@ import { DEFAULT_LAUNCH_CONFIG } from '@shared/types.js'
 import { draftFromOffer, type SharedProfileOffer } from '@shared/sharedProfile.js'
 import { embeddingLaunch } from '@shared/embed.js'
 import { servedModel } from '@shared/served.js'
-import { nextQuantUp, repoOf, type QuantStep } from '@shared/nextQuant.js'
+import { chooseNextQuant, nextQuantUp, repoOf, type QuantStep } from '@shared/nextQuant.js'
 
 /** Bumps when the selected model changes, so a slow shared-profile lookup cannot land on the next one. */
 let selectSeq = 0
@@ -577,16 +577,21 @@ async function findNextQuant(config: LaunchConfig): Promise<NextQuantOffer | nul
   const freeMiB = store.getState().devices[0]?.freeMiB
   if (freeMiB == null) return null
   const mine = { path: current.path, size: current.fileSize }
-  const kept = (step: QuantStep | null): step is QuantStep => step != null && !dismissedSteps.has(`${current.path}\n${step.path}`)
   const local = nextQuantUp(mine, models.map((m) => ({ path: m.path, size: m.fileSize, isProjector: m.isProjector })), freeMiB)
-  if (kept(local)) return { ...local, forPath: current.path, freeMiB, repo: null }
+  let repo: string | null = null
   try {
-    const repo = repoOf(current.path, await window.llama.downloads.list())
-    if (!repo) return null
-    const onDisk = new Set(models.map((m) => m.fileName.toLowerCase()))
-    const files = (await window.llama.downloads.files(repo)).filter((f) => !onDisk.has((f.path.split('/').pop() ?? f.path).toLowerCase()))
-    const remote = nextQuantUp(mine, files, freeMiB)
-    return kept(remote) ? { ...remote, forPath: current.path, freeMiB, repo } : null
+    const offer = await chooseNextQuant(
+      local,
+      (step) => dismissedSteps.has(`${current.path}\n${step.path}`),
+      async () => {
+        repo = repoOf(current.path, await window.llama.downloads.list())
+        if (!repo) return null
+        const onDisk = new Set(models.map((m) => m.fileName.toLowerCase()))
+        const files = (await window.llama.downloads.files(repo)).filter((f) => !onDisk.has((f.path.split('/').pop() ?? f.path).toLowerCase()))
+        return nextQuantUp(mine, files, freeMiB)
+      }
+    )
+    return offer && { ...offer.step, forPath: current.path, freeMiB, repo: offer.fromRepo ? repo : null }
   } catch {
     // Offline, or the repo is gone: there is nothing to offer, which is not an error.
     return null

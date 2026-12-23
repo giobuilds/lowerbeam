@@ -27,6 +27,7 @@ import {
   searchOpen,
   type SearchBudget
 } from '@shared/searchBudget.js'
+import { inOrder } from '@shared/inOrder.js'
 
 const DEFAULT_SETTINGS: ChatSettingsView = {
   temperature: 0.8,
@@ -519,7 +520,7 @@ async function runCompletion(
   }
   // Its place in the server: the slot that still holds it, or one its saved
   // state was put back into (src/main/slots.ts). One-model servers only.
-  const placed = status.router ? null : await window.llama.slots.prepare(conversationId).catch(() => null)
+  const placed = status.router ? null : await slotWork(() => window.llama.slots.prepare(conversationId)).catch(() => null)
   const baseUrl = { url: `http://127.0.0.1:${status.port}`, apiKey: status.apiKey, model: served.id, slot: placed?.slot ?? null }
   // Checked here too, since a regenerate reaches this without passing send().
   // llama.cpp does not decode under a grammar and offer tools in one request,
@@ -765,10 +766,17 @@ function maybeCompactAhead(conversationId: string, get: Getter): void {
  * keeps its place in the server: its slot is saved, to be put back when it
  * is next used and its slot has gone to another chat. Not while it is still
  * replying: the slot is busy, and the reply is not finished.
+ *
+ * Saving and placing go through the server one at a time, in the order asked:
+ * a chat sent to straight after leaving a long one would otherwise take its
+ * slot before the save, and the save would find the slot gone.
  */
+const slotWork = inOrder()
+
 useChatStore.subscribe((state, previous) => {
   const leaving = previous.activeId
   if (!leaving || leaving === state.activeId || state.streams[leaving]) return
   const last = [...(state.byId[leaving]?.messages ?? [])].reverse().find((m) => m.usage)
-  if (last?.usage) void window.llama.slots.leave(leaving, windowUsed({ ...last.usage, cacheTokens: last.usage.cacheTokens ?? 0 })).catch(() => {})
+  const tokens = last?.usage ? windowUsed({ ...last.usage, cacheTokens: last.usage.cacheTokens ?? 0 }) : null
+  if (tokens != null) void slotWork(() => window.llama.slots.leave(leaving, tokens)).catch(() => {})
 })

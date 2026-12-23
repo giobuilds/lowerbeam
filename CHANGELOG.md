@@ -27,6 +27,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A long chat keeps its saved place in the server when you switch to another chat and send straight away. The new chat could take the slot before the save finished, so the long one had to be re-read from scratch next time (#273).
+- "Not now" on a "Try the next quant up" offer for a quant on disk no longer leads to a bigger one from Hugging Face on the next launch (#274).
+- A model file name with non-ASCII characters can no longer crash the capability lookup (#275).
+- Escape closes only the top dialog when one is open over another (#276).
 - File > Quit, View > Full Screen and Window > Minimize and Close work on Linux. GTK does not support the predefined menu items they were built from, so all four were greyed out. They are ordinary items now: Quit (Ctrl+Q) still stops the server on the way out, and the others use F11, Ctrl+M and Ctrl+W.
 - Starting a server with a recent unified `llama` (build 13499 and later) works again. `llama serve` now hands the model to a background `llama service` that outlives it, so every launch after the first failed at once on a port clash. Lowerbeam now runs `llama serve-child`, the plain foreground server, whenever the binary has it. Older unified builds still use `serve`.
 - The app no longer takes about 30 seconds to start with a recent `llama`. Its `serve --help` is 66 KB, more than a pipe holds, and the probe read the output only after the binary exited. The binary sat blocked until the probe timed out, and the flag list came back empty, which also broke the launch arguments. Output is now read while the binary runs.

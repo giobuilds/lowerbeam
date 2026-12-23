@@ -80,10 +80,10 @@ pub fn served_model(status: &ServerStatus, wanted: Option<&str>) -> Option<Serve
 }
 
 fn strip_gguf(name: &str) -> &str {
-    if name.len() > 5 && name[name.len() - 5..].eq_ignore_ascii_case(".gguf") {
-        &name[..name.len() - 5]
-    } else {
-        name
+    let cut = name.len().saturating_sub(5);
+    match name.get(cut..) {
+        Some(tail) if cut > 0 && tail.eq_ignore_ascii_case(".gguf") => &name[..cut],
+        _ => name,
     }
 }
 
@@ -181,6 +181,15 @@ pub fn tool_format_of(status: &Value) -> &'static str {
 mod tests {
     use super::*;
     use crate::types::{LaunchConfig, RouterStatus, ServedModel};
+
+    #[test]
+    fn a_name_is_trimmed_of_gguf_without_cutting_a_character_in_half() {
+        assert_eq!(strip_gguf("Qwen3-9B-Q4_K_M.GGUF"), "Qwen3-9B-Q4_K_M");
+        assert_eq!(strip_gguf("模型abc"), "模型abc");
+        assert_eq!(strip_gguf("模型.gguf"), "模型");
+        assert_eq!(strip_gguf(".gguf"), ".gguf");
+        assert_eq!(strip_gguf("gguf"), "gguf");
+    }
 
     fn scratch(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lowerbeam-capability-{label}-{}", std::process::id()));

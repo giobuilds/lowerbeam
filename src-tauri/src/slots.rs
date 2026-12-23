@@ -529,6 +529,27 @@ mod tests {
     }
 
     #[test]
+    fn with_one_slot_a_chat_left_is_saved_before_the_next_one_takes_its_slot() {
+        let dir = scratch("one-slot");
+        let (port, fake) = fake_server(dir.clone());
+        let cache = SlotCache::open(dir.clone());
+        let at = || server(port, "/m/model.gguf", 16384, 1);
+        fake.lock().unwrap().busy[1] = true;
+        assert_eq!(cache.prepare(A, at()).unwrap()["slot"], 0);
+        fake.lock().unwrap().tokens[0] = 9000;
+
+        assert!(cache.leave(A, 9000, at()));
+        assert_eq!(cache.prepare(B, at()).unwrap()["slot"], 0);
+        assert_eq!(bins(&dir), vec![format!("{A}.bin")]);
+        assert_eq!(fake.lock().unwrap().calls, vec!["save 0".to_string()]);
+        assert!(!cache.leave(A, 9000, at()), "the slot is B's now: a late save would be refused");
+
+        fake.lock().unwrap().tokens[0] = 100;
+        assert_eq!(cache.prepare(A, at()).unwrap()["restored"], 9000);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_restore_that_did_not_help_stops_saving_for_that_model() {
         let dir = scratch("ineffective");
         let (port, fake) = fake_server(dir.clone());
