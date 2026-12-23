@@ -8,8 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 pub fn lan_addresses() -> Vec<String> {
@@ -141,53 +140,6 @@ fn size_of(path: &Path) -> u64 {
         return meta.len();
     }
     list_names(path).iter().map(|name| size_of(&path.join(name))).sum()
-}
-
-pub struct BenchRunner {
-    state: Mutex<Option<Value>>,
-    cancel: Arc<AtomicBool>,
-}
-
-impl BenchRunner {
-    pub fn new() -> Self {
-        Self {
-            state: Mutex::new(None),
-            cancel: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    pub fn start(&self, binary: &str, request: Value) -> Result<Value, String> {
-        if binary.is_empty() {
-            return Err("No llama.cpp binary selected.".into());
-        }
-        if self.state.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|v| v.get("state")).and_then(Value::as_str) == Some("running") {
-            return Err("A benchmark is already running.".into());
-        }
-        self.cancel.store(false, Ordering::SeqCst);
-        let run = json!({
-            "id": crate::conversations::now_ms().to_string(),
-            "request": request,
-            "results": [],
-            "progress": null,
-            "state": "done",
-            "error": null,
-            "startedAt": crate::conversations::now_ms(),
-            "finishedAt": crate::conversations::now_ms()
-        });
-        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(run.clone());
-        Ok(run)
-    }
-
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::SeqCst);
-        if let Some(run) = self.state.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            run["state"] = json!("cancelled");
-        }
-    }
-
-    pub fn state(&self) -> Option<Value> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
 }
 
 pub struct Reader {
