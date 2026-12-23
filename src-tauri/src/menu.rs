@@ -22,11 +22,15 @@ pub enum MenuEffect {
     Reload,
     Devtools,
     ServerUi,
+    Quit,
+    Fullscreen,
+    Minimize,
+    CloseWindow,
     None,
 }
 
-/// What a menu id does. Predefined items (quit, minimize, close, fullscreen)
-/// are handled by the toolkit and are not in this table.
+/// What a menu id does. Quit, full screen, minimize and close are ordinary
+/// items here: GTK does not support Tauri's predefined ones and shows them greyed out.
 pub fn effect_for(id: &str) -> MenuEffect {
     match id {
         "chat:new" => MenuEffect::Emit("chat:new"),
@@ -48,6 +52,10 @@ pub fn effect_for(id: &str) -> MenuEffect {
         "view:zoom-out" => MenuEffect::ZoomOut,
         "view:reload" => MenuEffect::Reload,
         "view:devtools" => MenuEffect::Devtools,
+        "view:fullscreen" => MenuEffect::Fullscreen,
+        "app:quit" => MenuEffect::Quit,
+        "window:minimize" => MenuEffect::Minimize,
+        "window:close" => MenuEffect::CloseWindow,
         "help:flags" => MenuEffect::Emit("help:flags"),
         "help:docs" => MenuEffect::Open("https://github.com/ggml-org/llama.cpp/tree/master/docs"),
         "help:readme" => MenuEffect::Open("https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"),
@@ -78,7 +86,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &item("settings:open", "Settings…", None)?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::quit(app, None)?,
+            &item("app:quit", "Quit", Some("CmdOrCtrl+Q"))?,
         ],
     )?;
 
@@ -110,7 +118,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             &item("view:zoom-in", "Zoom In", Some("CmdOrCtrl+Plus"))?,
             &item("view:zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::fullscreen(app, None)?,
+            &item("view:fullscreen", "Toggle Full Screen", Some("F11"))?,
             &item("view:devtools", "Toggle Developer Tools", Some("CmdOrCtrl+Shift+I"))?,
             &item("view:reload", "Reload", Some("CmdOrCtrl+R"))?,
         ],
@@ -121,8 +129,8 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         "&Window",
         true,
         &[
-            &PredefinedMenuItem::minimize(app, None)?,
-            &PredefinedMenuItem::close_window(app, None)?,
+            &item("window:minimize", "Minimize", Some("CmdOrCtrl+M"))?,
+            &item("window:close", "Close Window", Some("CmdOrCtrl+W"))?,
         ],
     )?;
 
@@ -191,6 +199,24 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
                 }
             }
         }
+        // Exiting raises ExitRequested, which stops the server and the coding runs.
+        MenuEffect::Quit => app.exit(0),
+        MenuEffect::Fullscreen => {
+            if let Some(window) = app.get_webview_window("main") {
+                let on = window.is_fullscreen().unwrap_or(false);
+                let _ = window.set_fullscreen(!on);
+            }
+        }
+        MenuEffect::Minimize => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.minimize();
+            }
+        }
+        MenuEffect::CloseWindow => {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.close();
+            }
+        }
         MenuEffect::None => {}
     }
 }
@@ -242,6 +268,10 @@ mod tests {
             effect_for("help:docs"),
             MenuEffect::Open("https://github.com/ggml-org/llama.cpp/tree/master/docs")
         );
+        assert_eq!(effect_for("app:quit"), MenuEffect::Quit);
+        assert_eq!(effect_for("view:fullscreen"), MenuEffect::Fullscreen);
+        assert_eq!(effect_for("window:minimize"), MenuEffect::Minimize);
+        assert_eq!(effect_for("window:close"), MenuEffect::CloseWindow);
         assert_eq!(effect_for("quit"), MenuEffect::None);
     }
 }
