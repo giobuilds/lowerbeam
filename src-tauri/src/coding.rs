@@ -86,9 +86,6 @@ pub fn check_supported(req: &CodingStartRequest) -> Result<(), String> {
         }
         other => return Err(format!("Unknown mode: {other}.")),
     }
-    if req.repo_map || req.repo_map_tool {
-        return Err("The repo map is not available in this build yet.".into());
-    }
     if req.snapshot {
         return Err("Snapshot compaction is not available in this build yet.".into());
     }
@@ -247,8 +244,9 @@ impl CodingSupervisor {
         let task = req.task.clone();
         let mode = req.mode.clone();
         let project_root = PathBuf::from(&req.project_root);
+        let map = MapUse { with_task: req.repo_map, as_tool: req.repo_map_tool };
         thread::spawn(move || {
-            this.drive(id, grant_root, project_root, task, mode, terms, base_url, api_key, abort);
+            this.drive(id, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort);
         });
         Ok((summary, identity))
     }
@@ -262,6 +260,7 @@ impl CodingSupervisor {
         task: String,
         mode: String,
         terms: GrantTerms,
+        map: MapUse,
         base_url: String,
         api_key: Option<String>,
         abort: Arc<AtomicBool>,
@@ -295,11 +294,24 @@ impl CodingSupervisor {
             "mode": mode,
             "grant": terms
         }));
-        let tools = agent_tools(&mode);
+        let mut tools = agent_tools(&mode);
+        if map.as_tool {
+            tools.push(crate::repo_map::tool_definition());
+        }
+        let opening = if map.with_task {
+            let rendered = crate::repo_map::render(
+                &grant,
+                &crate::repo_map::Options { task: &task, budget: Some(crate::repo_map::REPO_MAP_FACT_TOKENS), ..Default::default() },
+            );
+            format!("{task}\n\nRepo map:\n{rendered}")
+        } else {
+            task.clone()
+        };
         let mut messages = vec![
             json!({"role":"system","content": system_prompt(&mode)}),
-            json!({"role":"user","content": task}),
+            json!({"role":"user","content": opening}),
         ];
+        let mut touched: Vec<String> = Vec::new();
         let mut guard = RepeatGuard::new();
         let mut commands = 0u32;
         let mut denials = 0u32;
@@ -373,9 +385,17 @@ impl CodingSupervisor {
                         break;
                     }
                     result
+                } else if name == "repo_map" && map.as_tool {
+                    let (ok, content) = crate::repo_map::tool(&grant, &args, &touched);
+                    ToolOut { ok, denied: false, content }
                 } else {
                     run_agent_tool(&grant, &name, &args, &mode)
                 };
+                if result.ok {
+                    if let Some(path) = args.get("path").and_then(Value::as_str) {
+                        touched.push(path.to_string());
+                    }
+                }
                 if result.denied {
                     denials += 1;
                 }
@@ -904,6 +924,13 @@ fn system_prompt(mode: &str) -> String {
     }
 }
 
+/// Whether a run gets the repo map with its task, and as a tool.
+#[derive(Clone, Copy)]
+struct MapUse {
+    with_task: bool,
+    as_tool: bool,
+}
+
 struct CommandPlace<'a> {
     workspace: &'a Path,
     project_root: &'a Path,
@@ -1167,10 +1194,8 @@ mod tests {
         assert!(check_supported(&request("nonsense")).is_err());
         let mut map = request("inspect");
         map.repo_map = true;
-        assert!(check_supported(&map).unwrap_err().contains("repo map"));
-        let mut tool = request("inspect");
-        tool.repo_map_tool = true;
-        assert!(check_supported(&tool).is_err());
+        map.repo_map_tool = true;
+        assert!(check_supported(&map).is_ok(), "the repo map is supported");
         let mut snapshot = request("edit");
         snapshot.snapshot = true;
         assert!(check_supported(&snapshot).unwrap_err().contains("Snapshot"));

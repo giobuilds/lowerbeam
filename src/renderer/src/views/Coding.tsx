@@ -268,14 +268,14 @@ function TermsRow({ disabled }: { disabled: boolean }): React.JSX.Element {
   )
 }
 
-/** Flip when the repo map and snapshot compaction run in the Rust backend. */
-const HARNESS_IN_THIS_BUILD = false
+/** Flip when snapshot compaction runs in the Rust backend. */
+const SNAPSHOT_IN_THIS_BUILD = false
 
 /** Repo map and snapshot compaction. Both off unless this run is asked to use them. */
 function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Element {
-  // The backend refuses both until they are ported, so the switches say so
-  // instead of looking like they work.
-  const disabled = busy || !HARNESS_IN_THIS_BUILD
+  // The backend refuses snapshot compaction until it is ported, so its
+  // switches say so instead of looking like they work.
+  const snapshotDisabled = busy || !SNAPSHOT_IN_THIS_BUILD
   const repoMap = useCodingStore((s) => s.repoMap)
   const snapshot = useCodingStore((s) => s.snapshot)
   const trigger = useCodingStore((s) => s.snapshotTriggerShare)
@@ -289,23 +289,26 @@ function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Elemen
     setShare(which, next)
   }
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-muted" title={HARNESS_IN_THIS_BUILD ? undefined : 'Not in this build yet.'}>
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-muted">
       <label className="flex items-center gap-1" title="A ranked map of the project with the task, and a repo_map tool.">
-        <input type="checkbox" disabled={disabled} checked={repoMap} onChange={(e) => setRepoMap(e.target.checked)} className="accent-emerald-300" />
+        <input type="checkbox" disabled={busy} checked={repoMap} onChange={(e) => setRepoMap(e.target.checked)} className="accent-emerald-300" />
         Repo map
       </label>
-      <label className="flex items-center gap-1" title="Compact into a checked snapshot instead of a prose note. Off, the run keeps the prose note.">
-        <input type="checkbox" disabled={disabled} checked={snapshot} onChange={(e) => setSnapshot(e.target.checked)} className="accent-emerald-300" />
+      <label
+        className="flex items-center gap-1"
+        title={SNAPSHOT_IN_THIS_BUILD ? 'Compact into a checked snapshot instead of a prose note. Off, the run keeps the prose note.' : 'Not in this build yet.'}
+      >
+        <input type="checkbox" disabled={snapshotDisabled} checked={snapshot} onChange={(e) => setSnapshot(e.target.checked)} className="accent-emerald-300" />
         Snapshot
       </label>
-      {!HARNESS_IN_THIS_BUILD && <span>Not in this build yet.</span>}
+      {!SNAPSHOT_IN_THIS_BUILD && <span>Snapshot is not in this build yet.</span>}
       {snapshot && (
         <>
           <label className="flex items-center gap-1" title="Compact once the next request would use this much of the window.">
             Trigger
             <input
               type="number"
-              disabled={disabled}
+              disabled={snapshotDisabled}
               min={0.05}
               max={0.95}
               step={0.05}
@@ -318,7 +321,7 @@ function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Elemen
             Keep
             <input
               type="number"
-              disabled={disabled}
+              disabled={snapshotDisabled}
               min={0.05}
               max={0.95}
               step={0.05}

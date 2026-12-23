@@ -30,6 +30,7 @@ mod probe;
 mod profiles;
 mod recorder;
 mod repeat_guard;
+mod repo_map;
 mod sandbox;
 mod quit;
 mod runtime;
