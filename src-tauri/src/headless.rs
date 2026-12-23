@@ -774,12 +774,16 @@ mod tests {
     }
 
     #[test]
-    fn the_mode_this_build_cannot_run_is_refused_and_leaves_no_server() {
+    fn run_mode_without_a_sandbox_is_refused_and_leaves_no_server() {
+        if crate::sandbox::probe().ok {
+            eprintln!("skipping: this machine can run commands in a box");
+            return;
+        }
         let dir = data_dir("run-commands");
         save_profile(&dir, &model(&dir, "m.gguf"), 1);
         let project = project(&dir);
         let ran = run_once(&dir, command(Some(&project), crate::cli::Mode::Run));
-        assert_eq!(ran.result.unwrap_err(), crate::coding::COMMANDS_NOT_READY);
+        assert_eq!(Some(ran.result.unwrap_err()), crate::sandbox::probe().reason.clone());
         // Refused before a model was loaded for it.
         assert!(ran.said.is_empty(), "{:?}", ran.said);
         assert!(!dir.join("server.json").exists());

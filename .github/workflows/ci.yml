@@ -87,13 +87,19 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             patchelf \
-            rpm
+            rpm \
+            bubblewrap
+          # As in the check job: lets bubblewrap start, so the sandbox tests run for real.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - run: npm ci
       - run: npm run tauri:frontend
 
       - name: Check and test the Tauri shell
         working-directory: src-tauri
+        env:
+          # A box that fails to start here is a failure, not a skipped test.
+          LOWERBEAM_REQUIRE_SANDBOX: '1'
         run: |
           rustc --version
           python3 -c 'import subprocess; v=subprocess.check_output(["rustc","--version"],text=True).split()[1]; parts=tuple(int(x) for x in v.split(".")[:2]); assert parts>=(1,92), v; print("rustc", v, "meets Cargo.toml rust-version 1.92")'

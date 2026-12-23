@@ -47,7 +47,7 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 | **Models** | Scan GGUF on disk, VRAM estimate (or `--fit`), remembered launch settings. A shared profile is only a starting point |
 | **Chat** | Streaming markdown, search/export, images, JSON/GBNF constraints, compaction |
 | **Downloads** | Hugging Face search with fit and rough speed before you pull |
-| **Coding** | Inspect a project, or edit in a copy you review and apply. `lowerbeam run --task "..."` does a run from the terminal. Running commands in a sandbox is not in this build yet |
+| **Coding** | Inspect a project, or edit in a copy you review and apply; optional sandboxed *Edit and run*. `lowerbeam run --task "..."` does a run from the terminal |
 | **MCP** | Extra tools from stdin/stdout MCP servers |
 | **Tuning** | `llama-bench` sweep for throughput settings |
 
@@ -63,7 +63,19 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 | GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU) |
 | Memory | Enough for the model you launch; the Server tab says what fits first |
 
-*Edit and run* is not in this build yet. When it returns it will need bubblewrap and unprivileged user namespaces. Inspect and Edit work without them.
+**For *Edit and run* only**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them Inspect and Edit still work, and the app says which part is missing.
+
+- Fedora, Arch and Debian allow unprivileged user namespaces by default; install bubblewrap (`sudo dnf install bubblewrap`, `sudo pacman -S bubblewrap`, `sudo apt install bubblewrap`).
+- **Ubuntu 23.10 and later** keep them on but have AppArmor refuse them to programs without a profile, so bubblewrap fails to start. The app detects this and says so. To allow it for the whole system (what CI does):
+
+  ```bash
+  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  # to keep it after a reboot:
+  echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-userns.conf
+  ```
+
+  That loosens a protection for every program, so weigh it. Narrower is an AppArmor profile that grants `userns` to `/usr/bin/bwrap` alone.
+- Commands get Node from the one on your `PATH`, lent to the box read-only; without one they run with the system's tools only.
 
 ## Build from source
 

@@ -67,15 +67,23 @@ pub struct CodingStartRequest {
     pub snapshot_keep_share: Option<f64>,
 }
 
+/// A command's time limit, and how much of each stream is kept.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+const COMMAND_OUTPUT_BYTES: usize = 512 * 1024;
+/// The tail of the output is what the model gets; the whole of it is an artifact.
+const COMMAND_OUTPUT_CHARS: usize = 6000;
+
 /// What this build cannot do yet, said out loud. The Coding view sends these
 /// switches; accepting one and running without it would look like it worked.
-pub const COMMANDS_NOT_READY: &str =
-    "Running commands is not available in this build yet. Use Edit, which changes a copy and shows the diff.";
-
 pub fn check_supported(req: &CodingStartRequest) -> Result<(), String> {
     match req.mode.as_str() {
         "inspect" | "edit" => {}
-        "run" => return Err(COMMANDS_NOT_READY.into()),
+        "run" => {
+            let probe = crate::sandbox::probe();
+            if !probe.ok {
+                return Err(probe.reason.clone().unwrap_or_else(|| "Commands cannot be contained on this machine.".into()));
+            }
+        }
         other => return Err(format!("Unknown mode: {other}.")),
     }
     if req.repo_map || req.repo_map_tool {
@@ -238,16 +246,19 @@ impl CodingSupervisor {
         let this = Arc::clone(self);
         let task = req.task.clone();
         let mode = req.mode.clone();
+        let project_root = PathBuf::from(&req.project_root);
         thread::spawn(move || {
-            this.drive(id, grant_root, task, mode, terms, base_url, api_key, abort);
+            this.drive(id, grant_root, project_root, task, mode, terms, base_url, api_key, abort);
         });
         Ok((summary, identity))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn drive(
         &self,
         id: String,
         grant_root: String,
+        project_root: PathBuf,
         task: String,
         mode: String,
         terms: GrantTerms,
@@ -286,10 +297,11 @@ impl CodingSupervisor {
         }));
         let tools = agent_tools(&mode);
         let mut messages = vec![
-            json!({"role":"system","content":"You work inside one project. Use tools to list, search and read files. Stay inside the project."}),
+            json!({"role":"system","content": system_prompt(&mode)}),
             json!({"role":"user","content": task}),
         ];
         let mut guard = RepeatGuard::new();
+        let mut commands = 0u32;
         let mut denials = 0u32;
         let mut answer = String::new();
         let mut outcome = "answered";
@@ -343,7 +355,27 @@ impl CodingSupervisor {
                     .and_then(|text| serde_json::from_str(text).ok())
                     .unwrap_or(json!({}));
                 emit(json!({"type":"tool.call","callId": call_id, "name": name, "args": args}));
-                let result = run_agent_tool(&grant, &name, &args, &mode);
+                let result = if name == "run_command" && mode == "run" {
+                    commands += 1;
+                    let command = args.get("command").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    let (result, finished) = run_command(
+                        &CommandPlace { workspace: Path::new(&grant_root), project_root: &project_root, terms: &terms },
+                        &command,
+                        &abort,
+                        &self.dir.join(format!("{id}.cmd-{commands}.txt")),
+                    );
+                    if let Some(event) = finished {
+                        emit(event);
+                    }
+                    if abort.load(Ordering::SeqCst) {
+                        outcome = "cancelled";
+                        stopped = true;
+                        break;
+                    }
+                    result
+                } else {
+                    run_agent_tool(&grant, &name, &args, &mode)
+                };
                 if result.denied {
                     denials += 1;
                 }
@@ -457,6 +489,14 @@ impl CodingSupervisor {
         let _ = self.discard(id);
         let _ = fs::remove_file(self.file(id));
         let _ = fs::remove_file(self.dir.join(format!("{id}.words.jsonl")));
+        if let Ok(entries) = fs::read_dir(&self.dir) {
+            let prefix = format!("{id}.cmd-");
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with(&prefix) {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
         self.runs.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         self.identities.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         self.emit_runs();
@@ -483,13 +523,9 @@ impl CodingSupervisor {
         Ok(())
     }
 
-    /// Reports the machine, but `ok` stays false until `run_command` and its
-    /// sandbox are ported, so the Coding view offers no "Edit and run".
+    /// Whether "Edit and run" can be offered here, and why not when it cannot.
     pub fn sandbox(&self) -> Value {
-        let mut probe = probe_sandbox();
-        probe["ok"] = json!(false);
-        probe["reason"] = json!(COMMANDS_NOT_READY);
-        probe
+        crate::sandbox::probe().to_json()
     }
 
     pub fn capability(&self, _model: Option<&str>) -> Value {
@@ -857,6 +893,83 @@ fn edit_file(grant: &Grant, path: &str, find: &str, replace: &str) -> ToolOut {
     }
 }
 
+fn system_prompt(mode: &str) -> String {
+    let base = "You work inside one project. Use tools to list, search and read files. Stay inside the project.";
+    match mode {
+        "run" => format!(
+            "{base} You can change files in a copy, and run commands in it with run_command: there is no network, and each command has a time limit. Use it to run the tests on your change; read the output, fix what it shows, and answer only once they pass or you know why they cannot."
+        ),
+        "edit" => format!("{base} You can change files in a copy with edit_file and write_file. A person reviews the changes before they are applied."),
+        _ => base.to_string(),
+    }
+}
+
+struct CommandPlace<'a> {
+    workspace: &'a Path,
+    project_root: &'a Path,
+    terms: &'a GrantTerms,
+}
+
+/// One `run_command`: the tool result for the model, and the `command.finished`
+/// event when the command ran. The whole output is kept beside the journal.
+fn run_command(place: &CommandPlace, command: &str, abort: &AtomicBool, artifact: &Path) -> (ToolOut, Option<Value>) {
+    let fail = |content: String| ToolOut { ok: false, denied: false, content };
+    if command.is_empty() {
+        return (fail("Give a command to run.".into()), None);
+    }
+    let done = match crate::sandbox::run_in_sandbox(
+        &crate::sandbox::SandboxCommand {
+            workspace: place.workspace,
+            project_root: place.project_root,
+            command,
+            timeout: COMMAND_TIMEOUT,
+            max_output_bytes: COMMAND_OUTPUT_BYTES,
+            terms: place.terms,
+        },
+        abort,
+    ) {
+        Ok(done) => done,
+        Err(err) => return (fail(format!("Could not run it: {err}")), None),
+    };
+    if done.cancelled {
+        return (fail(format!("$ {command}\n(stopped with the run)")), None);
+    }
+    let output = done.output();
+    if let Ok(mut file) = OpenOptions::new().create(true).write(true).truncate(true).mode(PRIVATE_FILE).open(artifact) {
+        let _ = write!(file, "$ {command}\n{output}");
+    }
+    let event = json!({
+        "type": "command.finished",
+        "command": command,
+        "exitCode": done.exit_code,
+        "ms": done.ms,
+        "timedOut": done.timed_out,
+        "outputBytes": output.len(),
+        "truncated": done.truncated()
+    });
+    let chars = output.chars().count();
+    let tail = if chars > COMMAND_OUTPUT_CHARS {
+        format!("…\n{}", output.chars().skip(chars - COMMAND_OUTPUT_CHARS).collect::<String>())
+    } else {
+        output.clone()
+    };
+    let status = if done.timed_out {
+        "timed out and was killed".to_string()
+    } else {
+        match done.exit_code {
+            Some(code) => format!("exit {code}"),
+            None => "exit unknown".to_string(),
+        }
+    };
+    let content = format!(
+        "$ {command}\n({status}, {:.1}s{})\n{}",
+        done.ms as f64 / 1000.0,
+        if done.truncated() { ", output truncated" } else { "" },
+        if tail.is_empty() { "(no output)" } else { tail.as_str() }
+    );
+    (ToolOut { ok: !done.timed_out, denied: false, content }, Some(event))
+}
+
 fn agent_tools(mode: &str) -> Vec<Value> {
     let mut tools = vec![
         tool("list_files", "List files", json!({"path":{"type":"string"}})),
@@ -870,6 +983,13 @@ fn agent_tools(mode: &str) -> Vec<Value> {
             json!({"path":{"type":"string"},"find":{"type":"string"},"replace":{"type":"string"}}),
         ));
         tools.push(tool("write_file", "Write a file", json!({"path":{"type":"string"},"content":{"type":"string"}})));
+    }
+    if mode == "run" {
+        tools.push(tool(
+            "run_command",
+            "Run a shell command in the project copy, inside a sandbox: no network, a time limit, output truncated to its tail. Use it to run the tests, e.g. `npm test` or `cargo test`. The exit code is reported; in a pipeline it is the first failing command's.",
+            json!({"command":{"type":"string","description":"The command line, run with sh -c from the project root."}}),
+        ));
     }
     tools
 }
@@ -903,27 +1023,6 @@ fn chat_complete(base_url: &str, api_key: Option<&str>, messages: &[Value], tool
     }
     let response = req.send().map_err(|e| e.to_string())?;
     response.json().map_err(|e| e.to_string())
-}
-
-pub fn probe_sandbox() -> Value {
-    let bubblewrap = Command::new("bwrap").arg("--version").output().ok().filter(|o| o.status.success());
-    let user_ns = fs::read_to_string("/proc/sys/user/max_user_namespaces")
-        .ok()
-        .and_then(|text| text.trim().parse::<u64>().ok())
-        .unwrap_or(0)
-        > 0;
-    let reason = if bubblewrap.is_none() {
-        Some("bubblewrap (bwrap) is not installed, so commands cannot be contained.".to_string())
-    } else if !user_ns {
-        Some("unprivileged user namespaces are disabled, so bubblewrap cannot run without root.".to_string())
-    } else {
-        None
-    };
-    json!({
-        "ok": reason.is_none(),
-        "reason": reason,
-        "toolchain": "system"
-    })
 }
 
 pub fn git_state(root: &Path) -> Value {
@@ -1059,7 +1158,12 @@ mod tests {
     fn this_build_refuses_what_it_cannot_do_instead_of_ignoring_it() {
         assert!(check_supported(&request("inspect")).is_ok());
         assert!(check_supported(&request("edit")).is_ok());
-        assert_eq!(check_supported(&request("run")).unwrap_err(), COMMANDS_NOT_READY);
+        // Run mode follows the machine: allowed where a box starts, refused with the reason where not.
+        let probe = crate::sandbox::probe();
+        match check_supported(&request("run")) {
+            Ok(()) => assert!(probe.ok),
+            Err(reason) => assert_eq!(Some(reason), probe.reason.clone()),
+        }
         assert!(check_supported(&request("nonsense")).is_err());
         let mut map = request("inspect");
         map.repo_map = true;
@@ -1258,6 +1362,11 @@ mod tests {
     }
 
     fn drive_to_the_end(label: &str, call: Value) -> (CodingRunSummary, Vec<Value>) {
+        drive_in_mode(label, "inspect", call, |_, _, _| {})
+    }
+
+    /// `check` sees the project, the coding folder and the run id before they are removed.
+    fn drive_in_mode(label: &str, mode: &str, call: Value, check: impl FnOnce(&Path, &Path, &str)) -> (CodingRunSummary, Vec<Value>) {
         let base = scratch(label);
         fs::create_dir_all(base.join("project")).unwrap();
         fs::write(base.join("project/note.txt"), "hello\n").unwrap();
@@ -1270,7 +1379,7 @@ mod tests {
                 CodingStartRequest {
                     project_root: base.join("project").to_string_lossy().into_owned(),
                     task: "look".into(),
-                    mode: "inspect".into(),
+                    mode: mode.into(),
                     model: None,
                     grant: None,
                     repo_map: false,
@@ -1294,6 +1403,7 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         };
         let events = supervisor.events(&run.id);
+        check(&base.join("project"), &data.join("coding"), &run.id);
         done.store(true, Ordering::SeqCst);
         let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
         let _ = fs::remove_dir_all(&base);
@@ -1326,5 +1436,35 @@ mod tests {
         let (run, _) = drive_to_the_end("repeat-error", call);
         assert!(run.outcome == "repeating" || run.outcome == "repeating_error", "{}", run.outcome);
         assert!(run.rounds <= 3, "{}", run.rounds);
+    }
+
+    #[test]
+    fn a_run_mode_command_runs_in_the_copy_and_is_recorded() {
+        if !crate::sandbox::available_for_tests() {
+            return;
+        }
+        let call = json!({ "id": "c1", "type": "function", "function": { "name": "run_command", "arguments": "{\"command\":\"echo made > made.txt; cat note.txt\"}" } });
+        let (_, events) = drive_in_mode("run-command", "run", call, |project, coding, id| {
+            assert!(!project.join("made.txt").exists(), "the project itself is never written");
+            let artifact = fs::read_to_string(coding.join(format!("{id}.cmd-1.txt"))).unwrap();
+            assert!(artifact.starts_with("$ echo made"), "{artifact}");
+            assert!(artifact.contains("hello"), "{artifact}");
+        });
+        let finished: Vec<&Value> = events.iter().filter(|e| e["type"] == "command.finished").collect();
+        assert!(!finished.is_empty(), "{events:?}");
+        assert_eq!(finished[0]["exitCode"], 0);
+        assert_eq!(finished[0]["timedOut"], false);
+        let started = events.iter().find(|e| e["type"] == "model.request").unwrap();
+        assert!(started["tools"].as_array().unwrap().iter().any(|t| t == "run_command"));
+    }
+
+    #[test]
+    fn run_command_is_offered_only_in_run_mode() {
+        let names = |mode: &str| agent_tools(mode).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(names("run").contains(&"run_command".to_string()));
+        assert!(!names("edit").contains(&"run_command".to_string()));
+        assert!(!names("inspect").contains(&"run_command".to_string()));
+        assert!(system_prompt("run").contains("run_command"));
+        assert!(!system_prompt("edit").contains("run_command"));
     }
 }
