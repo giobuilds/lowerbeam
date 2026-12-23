@@ -124,6 +124,8 @@ pub struct CodingSupervisor {
     workspaces: Mutex<HashMap<String, PathBuf>>,
     identifier: crate::capability::Identifier,
     measure: Mutex<Option<Value>>,
+    measuring: Mutex<Option<Arc<AtomicBool>>>,
+    corpus: Mutex<Option<PathBuf>>,
     on_event: Mutex<Option<Arc<dyn Fn(Value) + Send + Sync>>>,
     on_runs: Mutex<Option<Arc<dyn Fn(Vec<CodingRunSummary>) + Send + Sync>>>,
     on_measure: Mutex<Option<Arc<dyn Fn(Value) + Send + Sync>>>,
@@ -140,6 +142,8 @@ impl CodingSupervisor {
             live: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
             measure: Mutex::new(None),
+            measuring: Mutex::new(None),
+            corpus: Mutex::new(crate::measure::corpus_in(None)),
             on_event: Mutex::new(None),
             on_runs: Mutex::new(None),
             on_measure: Mutex::new(None),
@@ -312,230 +316,34 @@ impl CodingSupervisor {
             event["ts"] = json!(now_ms());
             append_journal(&self.file(&id), &event);
             if let Some(hook) = self.on_event.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-                hook(event);
+                hook(event.clone());
             }
+            event
         };
-        emit(json!({
-            "type": "run.started",
-            "task": task,
-            "model": self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|r| r.model.clone()).unwrap_or_default(),
-            "grantRoot": grant_root,
-            "mode": mode,
-            "grant": terms,
-            "toolFormat": if map.text_tools { "text" } else { "native" }
-        }));
-        let mut tools = agent_tools(&mode);
-        if map.map_tool {
-            tools.push(crate::repo_map::tool_definition());
-        }
-        let opening = if map.map_with_task {
-            let rendered = crate::repo_map::render(
-                &grant,
-                &crate::repo_map::Options { task: &task, budget: Some(crate::repo_map::REPO_MAP_FACT_TOKENS), ..Default::default() },
-            );
-            format!("{task}\n\nRepo map:\n{rendered}")
-        } else {
-            task.clone()
+        let model = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|r| r.model.clone()).unwrap_or_default();
+        let artifact = |k: u32| self.dir.join(format!("{id}.cmd-{k}.txt"));
+        let input = LoopInput {
+            grant: &grant,
+            grant_root: &grant_root,
+            project_root: &project_root,
+            task: &task,
+            mode: &mode,
+            terms: &terms,
+            map: &map,
+            base_url: &base_url,
+            api_key: api_key.as_deref(),
+            abort: &abort,
+            model: &model,
+            artifact: &artifact,
+            observe: None,
         };
-        let system = if map.text_tools {
-            format!("{}\n\n{}", system_prompt(&mode), crate::text_tools::render_prompt(&tools))
-        } else {
-            system_prompt(&mode)
-        };
-        let grammar = map.text_tools.then(|| crate::text_tools::grammar(&tools));
-        let offered: &[Value] = if map.text_tools { &[] } else { &tools };
-        let mut format_misses = 0u32;
-        let mut messages = vec![
-            json!({"role":"system","content": system}),
-            json!({"role":"user","content": opening}),
-        ];
-        let mut touched: Vec<String> = Vec::new();
-        let mut guard = RepeatGuard::new();
-        let mut commands = 0u32;
-        let mut denials = 0u32;
-        let mut answer = String::new();
-        let mut outcome = "answered";
-        let mut rounds = 0u32;
-        let run_started = now_ms();
-        let mut prompt_tokens = 0u64;
-        let mut predicted_tokens = 0u64;
-        let context = map.snapshot.and_then(|_| crate::recorder::context_at(&base_url, api_key.as_deref()));
-        let mut previous_snapshot = None;
-        let mut occupancy: Option<u64> = None;
-        let mut appended_chars = 0usize;
-        let mut budget = MAX_ROUNDS;
-        let mut round = 0u32;
-        while round < budget {
-            round += 1;
-            if abort.load(Ordering::SeqCst) {
-                outcome = "cancelled";
-                break;
-            }
-            rounds = round;
-            if let (Some(shares), Some(context), Some(occupied)) = (map.snapshot, context, occupancy) {
-                let projected = occupied as f64 + appended_chars as f64 / 3.0;
-                if projected > context as f64 * shares.trigger {
-                    let result = compact(&base_url, api_key.as_deref(), &mut messages, &mut previous_snapshot, &self.events(&id), shares.keep);
-                    emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
-                    budget = (budget + 2).min(MAX_ROUNDS + 4);
-                    occupancy = None;
-                    appended_chars = 0;
-                }
-            }
-            emit(json!({"type":"model.request","round":round,"turns":messages.len(),"tools": tools.iter().map(|t| t["function"]["name"].clone()).collect::<Vec<_>>()}));
-            let started = now_ms();
-            let mut response = chat_complete(&base_url, api_key.as_deref(), &messages, offered, grammar.as_deref());
-            if let (Some(shares), Err(err)) = (map.snapshot, &response) {
-                if is_overflow(err) {
-                    let result = compact(&base_url, api_key.as_deref(), &mut messages, &mut previous_snapshot, &self.events(&id), shares.keep);
-                    let accepted = result.is_ok();
-                    emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
-                    if accepted {
-                        budget = (budget + 2).min(MAX_ROUNDS + 4);
-                        appended_chars = 0;
-                        response = chat_complete(&base_url, api_key.as_deref(), &messages, offered, grammar.as_deref());
-                    }
-                }
-            }
-            let response = match response {
-                Ok(value) => value,
-                Err(err) => {
-                    outcome = "error";
-                    answer = err;
-                    break;
-                }
-            };
-            let choice = response.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
-            let content = choice.get("content").and_then(Value::as_str).unwrap_or("").to_string();
-            let mut tool_calls = choice.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default();
-            let usage = usage_of(&response);
-            if let Some((prompt, predicted)) = usage {
-                prompt_tokens += prompt;
-                predicted_tokens += predicted;
-                occupancy = Some(prompt + predicted);
-                appended_chars = 0;
-            }
-            emit(model_response_event(round, &content, tool_calls.len(), usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
-            if map.text_tools {
-                match crate::text_tools::parse(&content, &tools) {
-                    crate::text_tools::Parsed::Invalid(reason) => {
-                        format_misses += 1;
-                        messages.push(json!({"role":"assistant","content": content}));
-                        if format_misses >= 2 {
-                            outcome = "bad_tool_format";
-                            answer = reason;
-                            break;
-                        }
-                        let correction = format!("That reply was not a tool call or a final answer ({reason}). Reply with one ```tool block, or with the final answer and no tool block.");
-                        appended_chars += correction.chars().count();
-                        messages.push(json!({"role":"user","content": correction}));
-                        if round == budget {
-                            outcome = "rounds";
-                        }
-                        continue;
-                    }
-                    crate::text_tools::Parsed::Answer(text) => {
-                        answer = text;
-                        break;
-                    }
-                    crate::text_tools::Parsed::Call { name, args } => {
-                        format_misses = 0;
-                        tool_calls = vec![json!({ "id": uuid_v4(), "type": "function", "function": { "name": name, "arguments": args.to_string() } })];
-                    }
-                }
-            }
-            if tool_calls.is_empty() {
-                answer = content;
-                break;
-            }
-            let prose = if map.text_tools { crate::text_tools::prose_of(&content) } else { content.clone() };
-            if let Some(stop) = guard.observe_prose(&prose) {
-                emit(stop.event());
-                outcome = stop.reason.unwrap_or("repeating_text");
-                answer = stop.stop_answer().to_string();
-                break;
-            }
-            messages.push(if map.text_tools { json!({"role":"assistant","content": content}) } else { choice });
-            let mut stopped = false;
-            for call in tool_calls {
-                let call_id = call.get("id").and_then(Value::as_str).unwrap_or("call").to_string();
-                let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or("").to_string();
-                let args: Value = call
-                    .pointer("/function/arguments")
-                    .and_then(Value::as_str)
-                    .and_then(|text| serde_json::from_str(text).ok())
-                    .unwrap_or(json!({}));
-                emit(json!({"type":"tool.call","callId": call_id, "name": name, "args": args}));
-                let result = if name == "run_command" && mode == "run" {
-                    commands += 1;
-                    let command = args.get("command").and_then(Value::as_str).unwrap_or("").trim().to_string();
-                    let (result, finished) = run_command(
-                        &CommandPlace { workspace: Path::new(&grant_root), project_root: &project_root, terms: &terms },
-                        &command,
-                        &abort,
-                        &self.dir.join(format!("{id}.cmd-{commands}.txt")),
-                    );
-                    if let Some(event) = finished {
-                        emit(event);
-                    }
-                    if abort.load(Ordering::SeqCst) {
-                        outcome = "cancelled";
-                        stopped = true;
-                        break;
-                    }
-                    result
-                } else if name == "repo_map" && map.map_tool {
-                    let (ok, content) = crate::repo_map::tool(&grant, &args, &touched);
-                    ToolOut { ok, denied: false, content }
-                } else {
-                    run_agent_tool(&grant, &name, &args, &mode)
-                };
-                if result.ok {
-                    if let Some(path) = args.get("path").and_then(Value::as_str) {
-                        touched.push(path.to_string());
-                    }
-                }
-                if result.denied {
-                    denials += 1;
-                }
-                emit(tool_result_event(&call_id, &result));
-                if result.ok && (name == "edit_file" || name == "write_file") {
-                    guard.note_write(&name, &args);
-                }
-                let notice = guard.observe_call(&name, &args, &result.content, result.ok);
-                if let Some(notice) = &notice {
-                    emit(notice.event());
-                }
-                let shown = match notice.as_ref().and_then(|n| n.note.as_ref()) {
-                    Some(note) => format!("{}\n\n{note}", result.content),
-                    None => result.content.clone(),
-                };
-                appended_chars += shown.chars().count();
-                messages.push(if map.text_tools {
-                    json!({"role":"user","content": format!("Tool {name} returned:\n{shown}")})
-                } else {
-                    json!({"role":"tool","tool_call_id": call_id, "content": shown})
-                });
-                if let Some(stop) = notice.filter(|n| n.reason.is_some()) {
-                    outcome = stop.reason.unwrap_or("repeating");
-                    answer = stop.stop_answer().to_string();
-                    stopped = true;
-                    break;
-                }
-            }
-            if stopped {
-                break;
-            }
-            if round == budget {
-                outcome = "rounds";
-            }
-        }
+        let LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms } = run_loop(&input, &mut emit);
         emit(json!({
             "type": "run.finished",
             "outcome": outcome,
             "answer": answer,
             "rounds": rounds,
-            "ms": now_ms().saturating_sub(run_started),
+            "ms": ms,
             "tokens": { "promptTokens": prompt_tokens, "predictedTokens": predicted_tokens },
             "denials": denials
         }));
@@ -764,23 +572,134 @@ impl CodingSupervisor {
         self.measure.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    pub fn measure(&self, model: Option<&str>) -> Value {
+    /// Where "Measure this model" finds its corpus, once the app knows its resources.
+    pub fn set_corpus(&self, corpus: Option<PathBuf>) {
+        *self.corpus.lock().unwrap_or_else(|e| e.into_inner()) = corpus;
+    }
+
+    /// Measure the loaded model on the corpus the app ships with, the way a
+    /// coding run would use it, and keep the result as an indicative entry for
+    /// the file. Returns at once; progress comes through the measure hook.
+    pub fn measure(self: &Arc<Self>, on: MeasureOn) -> Result<Value, String> {
+        let corpus = self.corpus.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("The measurement corpus is missing from this copy of the app.")?;
+        if !self.live.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return Err("Wait for the coding run to finish: a measurement needs the model to itself.".into());
+        }
+        let found = self.identifier.status(Some(&on.model_path));
+        if found["state"] == "none" {
+            return Err("No model is loaded.".into());
+        }
+        if found["state"] == "measured" && found["record"].get("indicative").is_none() {
+            return Err("This file is in the curated record already; a short measurement would not add to it.".into());
+        }
+        let abort = Arc::new(AtomicBool::new(false));
+        {
+            let mut measuring = self.measuring.lock().unwrap_or_else(|e| e.into_inner());
+            if measuring.is_some() {
+                return Err("A measurement is already running.".into());
+            }
+            *measuring = Some(abort.clone());
+        }
+        let model = on.model_path.rsplit('/').next().unwrap_or("model").to_string();
         let progress = json!({
-            "state": "done",
+            "state": "running",
+            "sha256": found["sha256"],
             "model": model,
             "done": 0,
-            "total": 0,
+            "total": if on.supports_tools { crate::measure::MEASURE_TASKS.len() } else { 0 },
+            "current": null,
+            "tasks": [],
+            "startedAt": now_ms(),
             "error": null
         });
+        self.report_measure(&progress);
+        let this = Arc::clone(self);
+        let bytes = found["bytes"].as_u64().unwrap_or(0);
+        let mut running = progress.clone();
+        thread::spawn(move || {
+            let result = this.run_measure(&mut running, &on, &corpus, bytes, &abort);
+            running["current"] = Value::Null;
+            match result {
+                Ok(()) if abort.load(Ordering::SeqCst) => running["state"] = json!("cancelled"),
+                Ok(()) => running["state"] = json!("done"),
+                Err(err) => {
+                    running["state"] = json!("error");
+                    running["error"] = json!(err);
+                }
+            }
+            *this.measuring.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            this.report_measure(&running);
+        });
+        Ok(progress)
+    }
+
+    fn run_measure(&self, progress: &mut Value, on: &MeasureOn, corpus: &Path, bytes: u64, abort: &AtomicBool) -> Result<(), String> {
+        let now = crate::llama_manage::iso_of(now_ms());
+        let sha256 = progress["sha256"].as_str().unwrap_or("").to_string();
+        let out_dir = self.dir.join("measure").join(format!("{}-{}", &sha256[..12.min(sha256.len())], now.replace([':', '.'], "-")));
+        ensure_private_dir(&out_dir).map_err(|e| e.to_string())?;
+        let args = crate::measure::EntryArgs {
+            name: progress["model"].as_str().unwrap_or("model").to_string(),
+            sha256,
+            bytes,
+            on: now[..10.min(now.len())].to_string(),
+            build: on.build.clone(),
+            launch: on.launch.clone(),
+            context: on.context,
+            results: out_dir.to_string_lossy().into_owned(),
+        };
+        if !on.supports_tools {
+            return self.identifier.put_local(&crate::measure::no_tools_entry(&args));
+        }
+        let measure_box = crate::measure::measure_box(corpus);
+        let mut outcomes = Vec::new();
+        for task in crate::measure::MEASURE_TASKS {
+            if abort.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            progress["current"] = json!({ "id": task.id, "family": task.family });
+            self.report_measure(progress);
+            let outcome = crate::measure::measure_task(
+                task,
+                &crate::measure::MeasureContext {
+                    corpus,
+                    out_dir: &out_dir,
+                    measure_box: &measure_box,
+                    base_url: &on.base_url,
+                    api_key: on.api_key.as_deref(),
+                    model: &args.name,
+                    abort,
+                },
+            )?;
+            // A task cut short by the stop button measured nothing; it is not kept.
+            if abort.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            if let Some(tasks) = progress["tasks"].as_array_mut() {
+                tasks.push(outcome.kept());
+            }
+            progress["done"] = json!(outcomes.len() + 1);
+            outcomes.push(outcome);
+            self.report_measure(progress);
+        }
+        self.identifier.put_local(&crate::measure::entry_from(&args, &outcomes, &measure_box))
+    }
+
+    fn report_measure(&self, progress: &Value) {
         *self.measure.lock().unwrap_or_else(|e| e.into_inner()) = Some(progress.clone());
         if let Some(hook) = self.on_measure.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             hook(progress.clone());
         }
-        progress
     }
 
-    pub fn cancel_measure(&self) {
-        *self.measure.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    pub fn cancel_measure(&self) -> bool {
+        match self.measuring.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(abort) => {
+                abort.store(true, Ordering::SeqCst);
+                true
+            }
+            None => false,
+        }
     }
 
     fn workspace_dir(&self, id: &str) -> Result<PathBuf, String> {
@@ -1117,19 +1036,284 @@ fn system_prompt(mode: &str) -> String {
     }
 }
 
+/// The model a measurement runs against, as the server has it loaded.
+pub struct MeasureOn {
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub context: i64,
+    pub supports_tools: bool,
+    pub model_path: String,
+    pub build: String,
+    pub launch: Vec<String>,
+}
+
+/// One coding run's inputs, whoever keeps its record: a run the app lists, or a measurement task.
+pub(crate) struct LoopInput<'a> {
+    pub grant: &'a Grant,
+    pub grant_root: &'a str,
+    pub project_root: &'a Path,
+    pub task: &'a str,
+    pub mode: &'a str,
+    pub terms: &'a GrantTerms,
+    pub map: &'a Harness,
+    pub base_url: &'a str,
+    pub api_key: Option<&'a str>,
+    pub abort: &'a AtomicBool,
+    pub model: &'a str,
+    /// Where the output of the run's k-th command is kept.
+    pub artifact: &'a dyn Fn(u32) -> PathBuf,
+    /// Each tool result's full text, for a caller that scores what the model was shown.
+    pub observe: Option<&'a dyn Fn(&str)>,
+}
+
+pub(crate) struct LoopResult {
+    pub outcome: &'static str,
+    pub answer: String,
+    pub rounds: u32,
+    pub denials: u32,
+    pub prompt_tokens: u64,
+    pub predicted_tokens: u64,
+    pub ms: u64,
+}
+
+/// The agent loop. `emit` records an event and gives it back as recorded.
+pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) -> LoopResult {
+        let journal = std::cell::RefCell::new(Vec::<Value>::new());
+        let mut emit = |event: Value| journal.borrow_mut().push(emit(event));
+        emit(json!({
+            "type": "run.started",
+            "task": input.task,
+            "model": input.model,
+            "grantRoot": input.grant_root,
+            "mode": input.mode,
+            "grant": input.terms,
+            "toolFormat": if input.map.text_tools { "text" } else { "native" }
+        }));
+        let mut tools = agent_tools(input.mode);
+        if input.map.map_tool {
+            tools.push(crate::repo_map::tool_definition());
+        }
+        let opening = if input.map.map_with_task {
+            let rendered = crate::repo_map::render(
+                input.grant,
+                &crate::repo_map::Options { task: input.task, budget: Some(crate::repo_map::REPO_MAP_FACT_TOKENS), ..Default::default() },
+            );
+            format!("{}\n\nRepo map:\n{rendered}", input.task)
+        } else {
+            input.task.to_string()
+        };
+        let system = if input.map.text_tools {
+            format!("{}\n\n{}", system_prompt(input.mode), crate::text_tools::render_prompt(&tools))
+        } else {
+            system_prompt(input.mode)
+        };
+        let grammar = input.map.text_tools.then(|| crate::text_tools::grammar(&tools));
+        let offered: &[Value] = if input.map.text_tools { &[] } else { &tools };
+        let mut format_misses = 0u32;
+        let mut messages = vec![
+            json!({"role":"system","content": system}),
+            json!({"role":"user","content": opening}),
+        ];
+        let mut touched: Vec<String> = Vec::new();
+        let mut guard = RepeatGuard::new();
+        let mut commands = 0u32;
+        let mut denials = 0u32;
+        let mut answer = String::new();
+        let mut outcome = "answered";
+        let mut rounds = 0u32;
+        let run_started = now_ms();
+        let mut prompt_tokens = 0u64;
+        let mut predicted_tokens = 0u64;
+        let context = input.map.snapshot.and_then(|_| crate::recorder::context_at(input.base_url, input.api_key));
+        let mut previous_snapshot = None;
+        let mut occupancy: Option<u64> = None;
+        let mut appended_chars = 0usize;
+        let mut budget = MAX_ROUNDS;
+        let mut round = 0u32;
+        while round < budget {
+            round += 1;
+            if input.abort.load(Ordering::SeqCst) {
+                outcome = "cancelled";
+                break;
+            }
+            rounds = round;
+            if let (Some(shares), Some(context), Some(occupied)) = (input.map.snapshot, context, occupancy) {
+                let projected = occupied as f64 + appended_chars as f64 / 3.0;
+                if projected > context as f64 * shares.trigger {
+                    let result = compact(input.base_url, input.api_key, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
+                    emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
+                    budget = (budget + 2).min(MAX_ROUNDS + 4);
+                    occupancy = None;
+                    appended_chars = 0;
+                }
+            }
+            emit(json!({"type":"model.request","round":round,"turns":messages.len(),"tools": tools.iter().map(|t| t["function"]["name"].clone()).collect::<Vec<_>>()}));
+            let started = now_ms();
+            let mut response = chat_complete(input.base_url, input.api_key, &messages, offered, grammar.as_deref());
+            if let (Some(shares), Err(err)) = (input.map.snapshot, &response) {
+                if is_overflow(err) {
+                    let result = compact(input.base_url, input.api_key, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
+                    let accepted = result.is_ok();
+                    emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
+                    if accepted {
+                        budget = (budget + 2).min(MAX_ROUNDS + 4);
+                        appended_chars = 0;
+                        response = chat_complete(input.base_url, input.api_key, &messages, offered, grammar.as_deref());
+                    }
+                }
+            }
+            let response = match response {
+                Ok(value) => value,
+                Err(err) => {
+                    outcome = "error";
+                    answer = err;
+                    break;
+                }
+            };
+            let choice = response.pointer("/choices/0/message").cloned().unwrap_or(json!({}));
+            let content = choice.get("content").and_then(Value::as_str).unwrap_or("").to_string();
+            let mut tool_calls = choice.get("tool_calls").and_then(Value::as_array).cloned().unwrap_or_default();
+            let usage = usage_of(&response);
+            if let Some((prompt, predicted)) = usage {
+                prompt_tokens += prompt;
+                predicted_tokens += predicted;
+                occupancy = Some(prompt + predicted);
+                appended_chars = 0;
+            }
+            emit(model_response_event(round, &content, tool_calls.len(), usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
+            if input.map.text_tools {
+                match crate::text_tools::parse(&content, &tools) {
+                    crate::text_tools::Parsed::Invalid(reason) => {
+                        format_misses += 1;
+                        messages.push(json!({"role":"assistant","content": content}));
+                        if format_misses >= 2 {
+                            outcome = "bad_tool_format";
+                            answer = reason;
+                            break;
+                        }
+                        let correction = format!("That reply was not a tool call or a final answer ({reason}). Reply with one ```tool block, or with the final answer and no tool block.");
+                        appended_chars += correction.chars().count();
+                        messages.push(json!({"role":"user","content": correction}));
+                        if round == budget {
+                            outcome = "rounds";
+                        }
+                        continue;
+                    }
+                    crate::text_tools::Parsed::Answer(text) => {
+                        answer = text;
+                        break;
+                    }
+                    crate::text_tools::Parsed::Call { name, args } => {
+                        format_misses = 0;
+                        tool_calls = vec![json!({ "id": uuid_v4(), "type": "function", "function": { "name": name, "arguments": args.to_string() } })];
+                    }
+                }
+            }
+            if tool_calls.is_empty() {
+                answer = content;
+                break;
+            }
+            let prose = if input.map.text_tools { crate::text_tools::prose_of(&content) } else { content.clone() };
+            if let Some(stop) = guard.observe_prose(&prose) {
+                emit(stop.event());
+                outcome = stop.reason.unwrap_or("repeating_text");
+                answer = stop.stop_answer().to_string();
+                break;
+            }
+            messages.push(if input.map.text_tools { json!({"role":"assistant","content": content}) } else { choice });
+            let mut stopped = false;
+            for call in tool_calls {
+                let call_id = call.get("id").and_then(Value::as_str).unwrap_or("call").to_string();
+                let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or("").to_string();
+                let args: Value = call
+                    .pointer("/function/arguments")
+                    .and_then(Value::as_str)
+                    .and_then(|text| serde_json::from_str(text).ok())
+                    .unwrap_or(json!({}));
+                emit(json!({"type":"tool.call","callId": call_id, "name": name, "args": args}));
+                let result = if name == "run_command" && input.mode == "run" {
+                    commands += 1;
+                    let command = args.get("command").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                    let (result, finished) = run_command(
+                        &CommandPlace { workspace: Path::new(input.grant_root), project_root: input.project_root, terms: input.terms },
+                        &command,
+                        input.abort,
+                        &(input.artifact)(commands),
+                    );
+                    if let Some(event) = finished {
+                        emit(event);
+                    }
+                    if input.abort.load(Ordering::SeqCst) {
+                        outcome = "cancelled";
+                        stopped = true;
+                        break;
+                    }
+                    result
+                } else if name == "repo_map" && input.map.map_tool {
+                    let (ok, content) = crate::repo_map::tool(input.grant, &args, &touched);
+                    ToolOut { ok, denied: false, content }
+                } else {
+                    run_agent_tool(input.grant, &name, &args, input.mode)
+                };
+                if result.ok {
+                    if let Some(path) = args.get("path").and_then(Value::as_str) {
+                        touched.push(path.to_string());
+                    }
+                }
+                if result.denied {
+                    denials += 1;
+                }
+                if let Some(observe) = input.observe {
+                    observe(&result.content);
+                }
+                emit(tool_result_event(&call_id, &result));
+                if result.ok && (name == "edit_file" || name == "write_file") {
+                    guard.note_write(&name, &args);
+                }
+                let notice = guard.observe_call(&name, &args, &result.content, result.ok);
+                if let Some(notice) = &notice {
+                    emit(notice.event());
+                }
+                let shown = match notice.as_ref().and_then(|n| n.note.as_ref()) {
+                    Some(note) => format!("{}\n\n{note}", result.content),
+                    None => result.content.clone(),
+                };
+                appended_chars += shown.chars().count();
+                messages.push(if input.map.text_tools {
+                    json!({"role":"user","content": format!("Tool {name} returned:\n{shown}")})
+                } else {
+                    json!({"role":"tool","tool_call_id": call_id, "content": shown})
+                });
+                if let Some(stop) = notice.filter(|n| n.reason.is_some()) {
+                    outcome = stop.reason.unwrap_or("repeating");
+                    answer = stop.stop_answer().to_string();
+                    stopped = true;
+                    break;
+                }
+            }
+            if stopped {
+                break;
+            }
+            if round == budget {
+                outcome = "rounds";
+            }
+        }
+        LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms: now_ms().saturating_sub(run_started) }
+}
+
 /// What a run gets besides the tools: the repo map with its task or as a
 /// tool, and snapshot compaction.
 #[derive(Clone, Copy)]
-struct Harness {
-    map_with_task: bool,
-    map_tool: bool,
-    snapshot: Option<Shares>,
+pub(crate) struct Harness {
+    pub map_with_task: bool,
+    pub map_tool: bool,
+    pub snapshot: Option<Shares>,
     /// Tools described in the prompt and the reply held to a grammar, for a model without native tool calling.
-    text_tools: bool,
+    pub text_tools: bool,
 }
 
 #[derive(Clone, Copy)]
-struct Shares {
+pub(crate) struct Shares {
     trigger: f64,
     keep: f64,
 }
@@ -1362,7 +1546,7 @@ fn check_project_root(root: &str, coding_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn append_journal(path: &Path, event: &Value) {
+pub(crate) fn append_journal(path: &Path, event: &Value) {
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).mode(PRIVATE_FILE).open(path) {
         let _ = writeln!(file, "{event}");
     }
@@ -1759,6 +1943,62 @@ mod tests {
             }
         });
         (url, done)
+    }
+
+    fn measure_on(url: &str, model_file: &Path, supports_tools: bool) -> MeasureOn {
+        MeasureOn {
+            base_url: url.to_string(),
+            api_key: None,
+            context: 32768,
+            supports_tools,
+            model_path: model_file.to_string_lossy().into_owned(),
+            build: "b1".into(),
+            launch: vec!["--parallel".into(), "1".into()],
+        }
+    }
+
+    fn measured_to_the_end(supervisor: &Arc<CodingSupervisor>, on: MeasureOn) -> Value {
+        let started = supervisor.measure(on).unwrap();
+        assert_eq!(started["state"], "running");
+        for _ in 0..600 {
+            let state = supervisor.measure_state().unwrap_or(Value::Null);
+            if state["state"] != "running" {
+                return state;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the measurement did not finish");
+    }
+
+    #[test]
+    fn measuring_a_model_keeps_an_indicative_entry_for_its_file() {
+        let base = scratch("measure-supervisor");
+        let supervisor = Arc::new(CodingSupervisor::open(base.join("coding")));
+        let model_file = base.join("model.gguf");
+        fs::write(&model_file, b"weights").unwrap();
+        let (url, done) = model_that_says("I looked and it seems fine.");
+
+        supervisor.set_corpus(None);
+        assert!(supervisor.measure(measure_on(&url, &model_file, true)).unwrap_err().contains("corpus is missing"));
+        supervisor.set_corpus(crate::measure::corpus_in(None));
+
+        let finished = measured_to_the_end(&supervisor, measure_on(&url, &model_file, false));
+        assert_eq!(finished["state"], "done", "{finished}");
+        let status = supervisor.identifier.status(Some(&model_file.to_string_lossy()));
+        assert_eq!(status["state"], "measured");
+        assert_eq!(status["record"]["modes"]["edit"]["verdict"], "refused");
+
+        // A short measurement replaces a short measurement; it never replaces the curated record.
+        let finished = measured_to_the_end(&supervisor, measure_on(&url, &model_file, true));
+        assert_eq!(finished["state"], "done", "{finished}");
+        assert_eq!(finished["done"], crate::measure::MEASURE_TASKS.len());
+        assert_eq!(finished["tasks"].as_array().unwrap().len(), crate::measure::MEASURE_TASKS.len());
+        let status = supervisor.identifier.status(Some(&model_file.to_string_lossy()));
+        assert!(status["record"].get("indicative").is_some(), "{status}");
+        assert_ne!(status["record"]["modes"]["edit"]["verdict"], "cleared", "{status}");
+        assert!(!supervisor.cancel_measure());
+        done.store(true, Ordering::SeqCst);
+        fs::remove_dir_all(&base).ok();
     }
 
     fn model_that_says(content: &'static str) -> (String, Arc<AtomicBool>) {
