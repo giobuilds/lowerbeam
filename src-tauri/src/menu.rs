@@ -166,7 +166,8 @@ fn handle_menu<R: Runtime>(app: &AppHandle<R>, id: &str) {
         MenuEffect::ServerUi => {
             let url = app
                 .try_state::<AppState>()
-                .and_then(|state| state.server_url.lock().ok().and_then(|guard| guard.clone()));
+                .and_then(|state| state.runtime.get().cloned())
+                .and_then(|runtime| runtime.supervisor.base_url());
             if let Some(url) = url {
                 if let Ok(parsed) = url::Url::parse(&url) {
                     nav::open_externally(&parsed);

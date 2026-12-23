@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Server > Open server opens the running llama-server's page again. The Tauri build only learned the address when the app quit, so the menu item did nothing.
+
 ## [0.19.1] - 2026-12-22
 
 ### Changed

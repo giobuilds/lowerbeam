@@ -66,8 +66,6 @@ pub struct AppState {
     pub profiles: std::sync::Arc<ProfileStore>,
     pub network: NetworkGate,
     pub quit: QuitHooks,
-    /// Set once llama-server is listening. The Server menu opens this URL.
-    pub server_url: Mutex<Option<String>>,
     pub zoom: Mutex<f64>,
     pub runtime: OnceLock<std::sync::Arc<Runtime>>,
 }
@@ -138,7 +136,6 @@ pub fn run() {
         profiles: std::sync::Arc::new(profiles),
         network,
         quit: QuitHooks::new(),
-        server_url: Mutex::new(None),
         zoom: Mutex::new(1.0),
         runtime: OnceLock::new(),
     };
@@ -306,11 +303,6 @@ pub fn run() {
             app.state::<AppState>().quit.register(move || {
                 if let Some(runtime) = handle.try_state::<AppState>().and_then(|state| state.runtime.get().cloned()) {
                     runtime.shutdown();
-                    if let Some(url) = runtime.supervisor.base_url() {
-                        if let Ok(mut slot) = handle.state::<AppState>().server_url.lock() {
-                            *slot = Some(url);
-                        }
-                    }
                 }
                 instance::release();
             });
