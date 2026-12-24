@@ -8,9 +8,14 @@
 # secret and the passphrase is GPG_PASSPHRASE. A tag with either secret
 # missing is not published.
 #
-# On a pull request that touches packaging, the same job builds without
-# publishing and keeps the packages as workflow artifacts, so the release
-# path is exercised before a tag ever depends on it.
+# On a pull request that touches packaging or the release scripts, the same
+# job builds without publishing and keeps the packages as workflow artifacts,
+# so the release path is exercised before a tag ever depends on it. CI already
+# typechecks, runs the unit tier and tests the Tauri shell on every pull
+# request, so the dry run does not repeat those. CHANGELOG.md is not a
+# trigger: every pull request adds a line, and a changelog-only edit cannot
+# change the packages. The notes parser is covered by the unit tier, and a
+# tag still refuses a version with no changelog section.
 #
 # workflow_dispatch runs only the signing rehearsal: a throwaway key, exported
 # armoured and with a passphrase, then imported and used to sign dummy
@@ -27,15 +32,24 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release.yml
-      - src-tauri/**
       - src-tauri/tauri.conf.json
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/build.rs
+      - src-tauri/capabilities/**
+      - src-tauri/icons/**
+      - resources/**
       - package.json
       - package-lock.json
-      - CHANGELOG.md
       - scripts/release.mjs
       - scripts/checksums.mjs
       - scripts/sign-release.sh
       - release-signing-key.asc
+
+# Pull requests cancel a superseded dry run. A tag publish is never cancelled.
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   release:
@@ -46,17 +60,21 @@ jobs:
       # Creating the release and uploading its files.
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           # The whole history, to check the tag is on main's own line.
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: The tag is a release of main, of this version, with its notes
         if: startsWith(github.ref, 'refs/tags/')
@@ -111,9 +129,14 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - run: npm ci
+      # Tags do not run CI, so the publish path still typechecks and tests.
+      # A pull request dry run leaves that to the CI workflow.
       - run: npm run typecheck
+        if: startsWith(github.ref, 'refs/tags/')
       - run: npm test
+        if: startsWith(github.ref, 'refs/tags/')
       - name: Test the Tauri shell
+        if: startsWith(github.ref, 'refs/tags/')
         working-directory: src-tauri
         run: cargo test
 
@@ -178,7 +201,7 @@ jobs:
 
       - name: Keep the packages from a dry run
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: packages
           path: |
@@ -200,9 +223,9 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
 
