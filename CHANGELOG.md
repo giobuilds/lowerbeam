@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Chat can turn a whole MCP server on or off for a conversation in one switch, and still lets you pick individual tools after expanding that server. The "~N tokens per message" readout follows the tools that are actually on.
+
 ### Fixed
 
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.

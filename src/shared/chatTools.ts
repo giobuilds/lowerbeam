@@ -1,0 +1,102 @@
+/**
+ * Which tools a chat declares, grouped so a whole MCP server can be switched
+ * at once.
+ *
+ * Every enabled definition is sent with every message, whether the model uses
+ * it or not. Grouping by server is how a conversation drops a pile of unused
+ * tools without turning them off one by one. The declared list for a reply is
+ * taken once, at the start, so a later toggle cannot change the prompt prefix
+ * llama.cpp is caching.
+ */
+
+import type { ToolDefinition } from './types.js'
+
+export type ServerToggleState = 'on' | 'off' | 'mixed'
+
+export interface ChatToolGroup {
+  builtin: ToolDefinition[]
+  servers: Array<{ id: string; tools: ToolDefinition[] }>
+}
+
+/** The MCP server a tool belongs to, from the `server__tool` name prefix. */
+export function mcpServerId(tool: Pick<ToolDefinition, 'name' | 'source'>): string | null {
+  if (tool.source === 'builtin') return null
+  const at = tool.name.indexOf('__')
+  if (at > 0) return tool.name.slice(0, at)
+  return tool.source === 'mcp' ? tool.name : null
+}
+
+/** Built-in tools first, then each MCP server in the order its tools appear. */
+export function groupChatTools(tools: readonly ToolDefinition[]): ChatToolGroup {
+  const builtin: ToolDefinition[] = []
+  const servers: Array<{ id: string; tools: ToolDefinition[] }> = []
+  const index = new Map<string, number>()
+  for (const tool of tools) {
+    const id = mcpServerId(tool)
+    if (!id) {
+      builtin.push(tool)
+      continue
+    }
+    const at = index.get(id)
+    if (at === undefined) {
+      index.set(id, servers.length)
+      servers.push({ id, tools: [tool] })
+    } else {
+      servers[at]!.tools.push(tool)
+    }
+  }
+  return { builtin, servers }
+}
+
+/** Roughly four characters to a token, over the JSON actually sent. */
+export function toolTokenCost(tool: ToolDefinition): number {
+  return Math.ceil(JSON.stringify(tool).length / 4)
+}
+
+export function enabledToolCost(tools: readonly ToolDefinition[], enabled: readonly string[]): number {
+  return tools
+    .filter((tool) => enabled.includes(tool.name))
+    .reduce((total, tool) => total + toolTokenCost(tool), 0)
+}
+
+export function toggleToolName(enabled: readonly string[], name: string): string[] {
+  return enabled.includes(name) ? enabled.filter((item) => item !== name) : [...enabled, name]
+}
+
+export function serverToggleState(enabled: readonly string[], serverToolNames: readonly string[]): ServerToggleState {
+  if (serverToolNames.length === 0) return 'off'
+  let on = 0
+  for (const name of serverToolNames) {
+    if (enabled.includes(name)) on += 1
+  }
+  if (on === 0) return 'off'
+  if (on === serverToolNames.length) return 'on'
+  return 'mixed'
+}
+
+/** Turn every tool of one server on or off, leaving every other tool as it was. */
+export function setServerTools(
+  enabled: readonly string[],
+  serverToolNames: readonly string[],
+  on: boolean
+): string[] {
+  if (!on) return enabled.filter((name) => !serverToolNames.includes(name))
+  const next = [...enabled]
+  for (const name of serverToolNames) {
+    if (!next.includes(name)) next.push(name)
+  }
+  return next
+}
+
+/**
+ * The tools a reply will declare. A constrained reply gets none: llama.cpp
+ * does not decode under a grammar and offer tools in one request.
+ */
+export function declaredToolsForReply(
+  available: readonly ToolDefinition[],
+  chosen: readonly string[],
+  constrained: boolean
+): ToolDefinition[] {
+  if (constrained) return []
+  return available.filter((tool) => chosen.includes(tool.name))
+}
