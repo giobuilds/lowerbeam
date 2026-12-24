@@ -22,7 +22,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Speculative decoding defaults to Auto. Coding edits turn on n-gram lookup, which needs no extra model; prose chat leaves speculation off unless a measurement showed it did not slow the story, or you pick a kind yourself. Auto stays off when enabling it would shrink the context `--fit` chooses below 16,384 tokens.
 - Chat can turn a whole MCP server on or off for a conversation in one switch, and still lets you pick individual tools after expanding that server. The "~N tokens per message" readout follows the tools that are actually on.
+
 ### Changed
 
 - Pull request CI skips the desktop package build when only docs or tests change, caches Cargo between runs, and no longer rebuilds the release packages a second time unless packaging files changed.
