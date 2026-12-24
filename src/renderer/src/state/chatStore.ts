@@ -35,6 +35,7 @@ import {
   type SearchBudget
 } from '@shared/searchBudget.js'
 import { inOrder } from '@shared/inOrder.js'
+import { EMPTY_MEMORY_NOTES, type MemoryNotes } from '@shared/memoryNote.js'
 
 const DEFAULT_SETTINGS: ChatSettingsView = {
   temperature: 0.8,
@@ -78,9 +79,13 @@ interface ChatState {
   /** Conversations currently being summarised, so the UI can say so. */
   compacting: Record<string, boolean>
   error: string | null
+  /** Hard-capped notes sent at the start of every chat. */
+  memoryNotes: MemoryNotes
 
   load: () => Promise<void>
   loadTools: () => Promise<void>
+  loadMemoryNotes: () => Promise<void>
+  setMemoryNotes: (notes: MemoryNotes) => void
   toggleTool: (name: string) => Promise<void>
   /** Turn every tool of one MCP server on or off for the active conversation. */
   toggleServer: (serverId: string) => Promise<void>
@@ -124,6 +129,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   availableTools: [],
   compacting: {},
   error: null,
+  memoryNotes: { ...EMPTY_MEMORY_NOTES },
 
   async loadTools() {
     try {
@@ -168,8 +174,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const conversations = await window.llama.chat.list()
     set({ conversations })
     void get().loadTools()
+    void get().loadMemoryNotes()
     watchMcpTools(get)
     if (!get().activeId && conversations[0]) await get().open(conversations[0].id)
+  },
+
+  async loadMemoryNotes() {
+    try {
+      set({ memoryNotes: await window.llama.settings.memory() })
+    } catch {
+      // A missing command leaves the empty notes, which inject nothing.
+    }
+  },
+
+  setMemoryNotes(notes) {
+    set({ memoryNotes: notes })
   },
 
   /** Switching chats never interrupts generation — the stream keeps running. */
@@ -256,7 +275,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // so make room now, with the user waiting.
     const limit = currentServed()?.contextPerSlot ?? null
     const latest = get().byId[withUser.id] ?? withUser
-    if (shouldCompact(latest, trimmed, limit)) await get().compact(withUser.id)
+    if (shouldCompact(latest, trimmed, limit, get().memoryNotes)) await get().compact(withUser.id)
 
     await runCompletion(withUser.id, set, get)
   },
@@ -575,7 +594,8 @@ async function runCompletion(
   }
   const constraint = checked.constraint
 
-  const turns = projectConversation(conversation)
+  await get().loadMemoryNotes()
+  const turns = projectConversation(conversation, get().memoryNotes)
 
   const reply: ChatMessageView = {
     id: newId(),
@@ -800,7 +820,7 @@ function maybeCompactAhead(conversationId: string, get: Getter): void {
   const limit = currentServed()?.contextPerSlot ?? null
   if (!conversation?.autoCompact || !limit) return
   if (compactableMessages(conversation, limit).length === 0) return
-  if (projectedPromptTokens(conversation, '') <= limit * PREEMPT_AT) return
+  if (projectedPromptTokens(conversation, '', get().memoryNotes) <= limit * PREEMPT_AT) return
   void get().compact(conversationId)
 }
 

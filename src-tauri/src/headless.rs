@@ -380,6 +380,7 @@ pub fn run(command: &RunCommand, env: &RunEnv) -> Result<i32, String> {
     let (events, lines) = std::sync::mpsc::channel::<Value>();
     let events = std::sync::Mutex::new(events);
     let coding = Arc::new(CodingSupervisor::open(env.data_dir.join("coding")));
+    coding.set_memory(crate::memory_note::prompt_from_settings(&settings.current()));
     coding.set_hooks(
         Arc::new(move |event| {
             let _ = events.lock().unwrap_or_else(|e| e.into_inner()).send(event);

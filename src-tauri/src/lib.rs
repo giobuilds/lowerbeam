@@ -24,6 +24,7 @@ mod local;
 mod logs;
 mod measure;
 mod memory;
+mod memory_note;
 mod menu;
 mod migrate;
 mod models;
@@ -161,6 +162,8 @@ pub fn run() {
             commands::settings_patch,
             commands::settings_theme,
             commands::settings_set_theme,
+            commands::settings_memory,
+            commands::settings_set_memory,
             commands::network_get,
             commands::network_set_offline,
             commands::profiles_get,

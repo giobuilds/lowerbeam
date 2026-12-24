@@ -1,4 +1,5 @@
 import type { ThemeChoice } from './theme.js'
+import type { MemoryNotes } from './memoryNote.js'
 import type { NetworkView } from './network.js'
 import type { SharedProfileOffer } from './sharedProfile.js'
 import type {
@@ -277,6 +278,8 @@ export interface LlamaGuiApi {
   settings: {
     theme: () => Promise<ThemeChoice>
     setTheme: (theme: ThemeChoice) => Promise<ThemeChoice>
+    memory: () => Promise<MemoryNotes>
+    setMemory: (notes: MemoryNotes) => Promise<MemoryNotes>
   }
   network: {
     get: () => Promise<NetworkView>

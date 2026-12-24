@@ -14,11 +14,12 @@ export function ContextMeter(): React.JSX.Element | null {
   const conversation = useChatStore(activeConversation)
   const compacting = useChatStore((s) => (conversation ? Boolean(s.compacting[conversation.id]) : false))
   const compact = useChatStore((s) => s.compact)
+  const notes = useChatStore((s) => s.memoryNotes)
   const limit = useServerStore((s) => servedModel(s.status, s.activeModel)?.contextPerSlot ?? null)
 
   if (!conversation || !limit) return null
 
-  const used = projectedPromptTokens(conversation, '')
+  const used = projectedPromptTokens(conversation, '', notes)
   const share = Math.min(1, used / limit)
   const nearlyFull = share >= COMPACT_AT
 

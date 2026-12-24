@@ -12,6 +12,8 @@
     "allow-settings-patch",
     "allow-settings-theme",
     "allow-settings-set-theme",
+    "allow-settings-memory",
+    "allow-settings-set-memory",
     "allow-network-get",
     "allow-network-set-offline",
     "allow-profiles-get",
