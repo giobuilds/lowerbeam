@@ -27,6 +27,9 @@ pub struct Supervisor {
     inner: Arc<Mutex<Inner>>,
     on_status: StatusHook,
     on_log: LogHook,
+    /// Concrete mode the next start should pass to llama.cpp. Auto is resolved
+    /// before start; the saved config keeps the user's setting.
+    launch_speculation: Mutex<Option<String>>,
 }
 
 struct Inner {
@@ -87,7 +90,17 @@ impl Supervisor {
             })),
             on_status,
             on_log,
+            launch_speculation: Mutex::new(None),
         }
+    }
+
+    /// The concrete speculation the running (or next) launch uses.
+    pub fn set_launch_speculation(&self, mode: impl Into<String>) {
+        *self.launch_speculation.lock().unwrap_or_else(|e| e.into_inner()) = Some(mode.into());
+    }
+
+    pub fn launch_speculation(&self) -> Option<String> {
+        self.launch_speculation.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn status(&self) -> ServerStatus {
@@ -132,7 +145,14 @@ impl Supervisor {
             .join("slots");
         let _ = crate::atomic::ensure_private_dir(&slot_dir);
         let binary = self.binary_info();
-        let args = build_args(&config, port, &binary, Some(&host), Some(&slot_dir));
+        let resolved = self.launch_speculation().unwrap_or_else(|| match config.speculative.as_deref() {
+            Some(mode) if matches!(mode, "mtp" | "ngram" | "draft") => mode.to_string(),
+            _ => "off".into(),
+        });
+        self.set_launch_speculation(resolved.clone());
+        let mut args_config = config.clone();
+        args_config.speculative = Some(resolved);
+        let args = build_args(&args_config, port, &binary, Some(&host), Some(&slot_dir));
         self.spawn_server(args, port, api, Some(config), None, &[])?;
         Ok(self.status())
     }
@@ -861,7 +881,7 @@ fn embedding_args(config: &LaunchConfig, port: u16, binary: &BinaryInfo, host: O
 
 pub fn speculative_args(config: &LaunchConfig, binary: &BinaryInfo) -> Vec<String> {
     let mode = config.speculative.as_deref().unwrap_or("off");
-    if mode == "off" {
+    if mode == "off" || mode == "auto" {
         return Vec::new();
     }
     let typed = binary.flags.iter().any(|f| f == "--spec-type");

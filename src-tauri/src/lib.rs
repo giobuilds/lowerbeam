@@ -41,6 +41,7 @@ mod sandbox;
 mod text_tools;
 mod slots;
 mod snapshot;
+mod speculation;
 mod spec_measure;
 mod speed;
 mod quit;

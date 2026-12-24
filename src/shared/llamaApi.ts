@@ -102,6 +102,8 @@ export interface ModelPlanRequest {
   draftModelPath?: string | null
   mmprojPath?: string | null
   mmprojOffload?: boolean
+  /** When true, the wanted context is the model's trained length. */
+  autoFit?: boolean
 }
 
 export interface LlamaGuiApi {

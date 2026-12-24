@@ -23,6 +23,13 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Memory notes. Settings holds two short notes, about you and about the work, kept on this machine and sent at the start of every chat and coding run. Each note has a hard character cap, and the page shows how many characters and roughly how many tokens are left, so a small model’s context does not fill up unnoticed. Empty notes send nothing. PRIVACY.md lists them with the rest of the settings.
+- The planner keeps an f16 KV cache when the wanted context fits, and otherwise launches with q8_0 for both K and V so a long context can stay on an 8 GB card. The Server panel says when that fallback was chosen. A cache type you pick yourself is left alone.
+- Speculative decoding defaults to Auto. Coding edits turn on n-gram lookup, which needs no extra model; prose chat leaves speculation off unless a measurement showed it did not slow the story, or you pick a kind yourself. Auto stays off when enabling it would shrink the context `--fit` chooses below 16,384 tokens.
+- Chat can turn a whole MCP server on or off for a conversation in one switch, and still lets you pick individual tools after expanding that server. The "~N tokens per message" readout follows the tools that are actually on.
+
+### Changed
+
+- Pull request CI skips the desktop package build when only docs or tests change, caches Cargo between runs, and no longer rebuilds the release packages a second time unless packaging files changed.
 
 ### Fixed
 

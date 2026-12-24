@@ -24,7 +24,7 @@ use crate::recorder::Recorder;
 use crate::settings::SettingsStore;
 use crate::supervisor::Supervisor;
 use crate::types::{local_api_from_settings, BinaryInfo, LaunchConfig, LocalApiSettings, ServerStatus};
-use crate::vram_planner::ComputeProfile;
+use crate::vram_planner::{apply_kv_fallback, kv_fallback_note, wanted_context, ComputeProfile, PlanInput};
 
 /// How long a model gets to load. A large one from a slow disk takes minutes.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -130,16 +130,26 @@ pub fn serve(command: &ServeCommand, env: &ServeEnv) -> Result<(), String> {
         let status = supervisor.status();
         if status.phase != "ready" {
             let saved = Saved { profiles: &profiles, model: command.model.as_deref(), api: &api, stop: env.stop, timeout: env.ready_timeout, say: env.say };
-            start_saved_launch(&supervisor, &saved, Some((&binary, env.ram_bytes)))?;
-        } else if let Some(model) = &command.model {
-            if !model_matches(&status, model) {
-                let loaded = status
-                    .config
-                    .as_ref()
-                    .map(|c| basename(&c.model_path))
-                    .unwrap_or_else(|| "the running server".into());
-                return Err(format!("{loaded} is already loaded. Stop it before serving {model}."));
+            start_saved_launch(&supervisor, &saved, Some((&binary, env.ram_bytes)), &settings, crate::speculation::Task::Chat)?;
+        } else {
+            if let Some(model) = &command.model {
+                if !model_matches(&status, model) {
+                    let loaded = status
+                        .config
+                        .as_ref()
+                        .map(|c| basename(&c.model_path))
+                        .unwrap_or_else(|| "the running server".into());
+                    return Err(format!("{loaded} is already loaded. Stop it before serving {model}."));
+                }
             }
+            relaunch_if_auto_needs_it(
+                &supervisor,
+                &settings,
+                &api,
+                env.stop,
+                env.ready_timeout,
+                crate::speculation::Task::Chat,
+            )?;
         }
         if env.stop.load(Ordering::SeqCst) {
             (env.say)("stopping");
@@ -169,7 +179,13 @@ struct Saved<'a> {
 /// Pick the saved launch, start it and wait for ready. With a binary and the
 /// machine's RAM it is first checked the way `serve` does: experts placed in
 /// RAM when they do not fit, and a launch that cannot fit refused.
-fn start_saved_launch(supervisor: &Supervisor, saved: &Saved, check: Option<(&BinaryInfo, u64)>) -> Result<(), String> {
+fn start_saved_launch(
+    supervisor: &Supervisor,
+    saved: &Saved,
+    check: Option<(&BinaryInfo, u64)>,
+    settings: &SettingsStore,
+    task: crate::speculation::Task,
+) -> Result<(), String> {
     let profile = pick_profile(&saved.profiles.list(), saved.model).ok_or_else(|| match saved.model {
         Some(model) => format!("No saved launch matches {model}. Launch that model in the app once."),
         None => "No model has been launched from the app yet. Launch one there once, then run this again.".to_string(),
@@ -180,8 +196,36 @@ fn start_saved_launch(supervisor: &Supervisor, saved: &Saved, check: Option<(&Bi
     }
     let name = profile.get("modelName").and_then(Value::as_str).unwrap_or("the model");
     (saved.say)(&format!("loading {name}"));
+    let binary = supervisor.binary_info();
+    let resolved = crate::speculation::resolve_for_config(&config, task, &settings.current(), &binary);
+    supervisor.set_launch_speculation(resolved);
     supervisor.start(config, saved.api.clone())?;
     wait_until_ready(supervisor, saved.stop, saved.timeout)
+}
+
+fn relaunch_if_auto_needs_it(
+    supervisor: &Supervisor,
+    settings: &SettingsStore,
+    api: &crate::types::LocalApiSettings,
+    stop: &AtomicBool,
+    timeout: Duration,
+    task: crate::speculation::Task,
+) -> Result<(), String> {
+    let status = supervisor.status();
+    let Some(config) = status.config.clone() else { return Ok(()) };
+    if status.phase != "ready" || !crate::speculation::is_auto(&config.speculative) {
+        return Ok(());
+    }
+    let binary = supervisor.binary_info();
+    let wanted = crate::speculation::resolve_for_config(&config, task, &settings.current(), &binary);
+    let current = supervisor.launch_speculation().unwrap_or_else(|| "off".into());
+    if wanted == current {
+        return Ok(());
+    }
+    supervisor.stop()?;
+    supervisor.set_launch_speculation(wanted);
+    supervisor.start(config, api.clone())?;
+    wait_until_ready(supervisor, stop, timeout)
 }
 
 /// Hold until asked to stop. A server that dies on its own ends the command
@@ -258,10 +302,29 @@ fn prepare_with(
     if let Some(note) = &choice.note {
         say(note);
     }
-    if let Some(reason) = unfit_launch(&choice.config, meta, free_mib, compute) {
+    let input = PlanInput {
+        meta: meta.clone(),
+        gpu_layers: if choice.config.auto_fit { 999 } else { choice.config.gpu_layers },
+        context_size: choice.config.context_size,
+        cache_type_k: choice.config.cache_type_k.clone(),
+        cache_type_v: choice.config.cache_type_v.clone(),
+        ubatch: 512,
+        parallel: choice.config.parallel,
+        compute_profile: compute,
+        has_gpu_backend: free_mib.is_some(),
+        cpu_moe_layers: choice.config.cpu_moe_layers,
+        speculative: None,
+        projector_bytes: None,
+    };
+    let flash = binary.flags.iter().any(|f| f == "--flash-attn");
+    let planned = apply_kv_fallback(&choice.config, &input, free_mib, flash);
+    if planned.cache_type_k != choice.config.cache_type_k || planned.cache_type_v != choice.config.cache_type_v {
+        say(&kv_fallback_note(wanted_context(meta, planned.context_size, planned.auto_fit)));
+    }
+    if let Some(reason) = unfit_launch(&planned, meta, free_mib, compute) {
         return Err(reason);
     }
-    Ok(choice.config)
+    Ok(planned)
 }
 
 /// Everything `run` reads from outside, as for `serve`.
@@ -331,12 +394,26 @@ pub fn run(command: &RunCommand, env: &RunEnv) -> Result<i32, String> {
         let status = supervisor.status();
         if status.phase != "ready" {
             let saved = Saved { profiles: &profiles, model: command.model.as_deref(), api: &api, stop: env.stop, timeout: env.ready_timeout, say: env.say };
-            start_saved_launch(&supervisor, &saved, None)?;
+            start_saved_launch(
+                &supervisor,
+                &saved,
+                None,
+                &settings,
+                crate::speculation::Task::for_coding_mode(command.mode.as_str()),
+            )?;
         } else if let Some(model) = command.model.as_deref().filter(|model| !model_matches(&status, model)) {
             let loaded = status.config.as_ref().map(|c| basename(&c.model_path)).unwrap_or_else(|| "the running server".into());
             return Err(format!("{loaded} is already loaded. Quit and stop it before asking for {model}."));
         } else {
             (env.say)(&format!("using the model already running on port {}", status.port.unwrap_or(0)));
+            relaunch_if_auto_needs_it(
+                &supervisor,
+                &settings,
+                &api,
+                env.stop,
+                env.ready_timeout,
+                crate::speculation::Task::for_coding_mode(command.mode.as_str()),
+            )?;
         }
         if env.stop.load(Ordering::SeqCst) {
             return Ok(1);
@@ -825,6 +902,47 @@ mod tests {
         assert_eq!(prepare_with(config.clone(), &big, Some(40_000.0), 32 << 30, &binary(), &say).unwrap(), config);
         // And with no reading of the card there is nothing to refuse it on.
         assert_eq!(prepare_with(config.clone(), &big, None, 32 << 30, &binary(), &say).unwrap(), config);
+    }
+
+    #[test]
+    fn serve_falls_back_to_q8_0_when_f16_misses_the_wanted_context() {
+        let eight_b = GgufMetadata {
+            file_name: "llama-8b-q4.gguf".into(),
+            file_size: 4_920_000_000,
+            block_count: Some(32),
+            context_length: Some(32768),
+            embedding_length: Some(4096),
+            head_count: Some(32),
+            head_count_kv: Some(8),
+            vocab_size: Some(128256),
+            feed_forward_length: Some(14336),
+            key_length: Some(128),
+            value_length: Some(128),
+            ..Default::default()
+        };
+        let mut config: LaunchConfig = serde_json::from_value(serde_json::json!({
+            "modelPath": "/models/llama-8b-q4.gguf", "autoFit": false, "gpuLayers": 999, "contextSize": 32768,
+            "flashAttn": false, "noWarmup": false, "cacheTypeK": "f16", "cacheTypeV": "f16",
+            "parallel": 1, "threads": -1, "mmprojPath": null
+        }))
+        .unwrap();
+        let said = Mutex::new(Vec::<String>::new());
+        let say = |line: &str| said.lock().unwrap().push(line.to_string());
+        let planned = prepare_with(config.clone(), &eight_b, Some(8142.0), 32 << 30, &binary(), &say).unwrap();
+        assert_eq!((planned.cache_type_k.as_str(), planned.cache_type_v.as_str()), ("q8_0", "q8_0"));
+        assert!(planned.flash_attn);
+        assert!(said.lock().unwrap().iter().any(|line| line.contains("q8_0")), "{:?}", said.lock().unwrap());
+
+        config.context_size = 4096;
+        said.lock().unwrap().clear();
+        let stays = prepare_with(config.clone(), &eight_b, Some(8142.0), 32 << 30, &binary(), &say).unwrap();
+        assert_eq!((stays.cache_type_k.as_str(), stays.cache_type_v.as_str()), ("f16", "f16"));
+
+        config.context_size = 32768;
+        config.cache_type_k = "q4_0".into();
+        config.cache_type_v = "q4_0".into();
+        let explicit = prepare_with(config.clone(), &eight_b, Some(8142.0), 32 << 30, &binary(), &say).unwrap();
+        assert_eq!((explicit.cache_type_k.as_str(), explicit.cache_type_v.as_str()), ("q4_0", "q4_0"));
     }
 
     #[test]

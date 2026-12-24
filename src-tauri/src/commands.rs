@@ -218,7 +218,11 @@ pub fn server_start_router(state: State<AppState>, launch: Value) -> Value {
 
 #[tauri::command(async)]
 pub fn server_ensure_model(state: State<AppState>, id: Option<String>) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.supervisor.ensure_loaded(id)))
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        runtime.prepare_speculation(&state.settings, crate::speculation::Task::Chat)?;
+        runtime.supervisor.ensure_loaded(id)
+    })())
 }
 
 #[tauri::command(async)]
@@ -560,6 +564,7 @@ pub fn chat_export(state: State<AppState>, id: String, format: String) -> Value 
 #[tauri::command(async)]
 pub fn chat_stream_start(app: AppHandle, state: State<AppState>, request: Value) -> Value {
     from_result(runtime(&state).and_then(|runtime| {
+        runtime.prepare_speculation(&state.settings, crate::speculation::Task::Chat)?;
         runtime.streams.start(app, request).map(|stream_id| json!({ "streamId": stream_id }))
     }))
 }

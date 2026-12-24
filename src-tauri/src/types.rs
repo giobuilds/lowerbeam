@@ -65,8 +65,8 @@ impl LaunchConfig {
             }
         }
         if let Some(mode) = &self.speculative {
-            if !matches!(mode.as_str(), "off" | "mtp" | "ngram" | "draft") {
-                return Err("speculative: expected off, mtp, ngram or draft".into());
+            if !matches!(mode.as_str(), "auto" | "off" | "mtp" | "ngram" | "draft") {
+                return Err("speculative: expected auto, off, mtp, ngram or draft".into());
             }
         }
         Ok(())
@@ -309,6 +309,18 @@ pub struct VramPlanView {
     pub notes: Vec<String>,
     pub speculation_mi_b: f64,
     pub projector_mi_b: f64,
+    /// Cache types this plan was costed with, after any automatic fallback.
+    #[serde(default = "default_kv")]
+    pub cache_type_k: String,
+    #[serde(default = "default_kv")]
+    pub cache_type_v: String,
+    /// True when the planner picked q8_0 because f16 would not fit.
+    #[serde(default)]
+    pub kv_cache_auto: bool,
+}
+
+fn default_kv() -> String {
+    "f16".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -330,6 +342,9 @@ pub struct PlanRequest {
     pub mmproj_path: Option<String>,
     #[serde(default)]
     pub mmproj_offload: Option<bool>,
+    /// When true, the wanted context is the model's trained length.
+    #[serde(default)]
+    pub auto_fit: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

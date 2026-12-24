@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::atomic::{write_file_atomic, WriteQueue};
 
 const KV: &[&str] = &["f32", "f16", "bf16", "q8_0", "q5_1", "q5_0", "iq4_nl", "q4_1", "q4_0"];
-const SPECULATIVE: &[&str] = &["off", "mtp", "ngram", "draft"];
+const SPECULATIVE: &[&str] = &["auto", "off", "mtp", "ngram", "draft"];
 
 pub struct ProfileStore {
     path: PathBuf,

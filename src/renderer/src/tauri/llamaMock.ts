@@ -168,7 +168,10 @@ const EMPTY_PLAN: VramPlanView = {
   expertsOnCpuMiB: 0,
   notes: ['Tauri Phase 0 mock: the planner is not wired yet.'],
   speculationMiB: 0,
-  projectorMiB: 0
+  projectorMiB: 0,
+  cacheTypeK: 'f16',
+  cacheTypeV: 'f16',
+  kvCacheAuto: false
 }
 
 const EMPTY_ROUTER_PLAN: RouterPlanView = {
