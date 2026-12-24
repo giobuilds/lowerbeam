@@ -23,6 +23,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Chat can turn a whole MCP server on or off for a conversation in one switch, and still lets you pick individual tools after expanding that server. The "~N tokens per message" readout follows the tools that are actually on.
+### Changed
+
+- Pull request CI skips the desktop package build when only docs or tests change, caches Cargo between runs, and no longer rebuilds the release packages a second time unless packaging files changed.
 
 ### Fixed
 
