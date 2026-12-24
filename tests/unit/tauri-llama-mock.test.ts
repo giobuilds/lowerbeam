@@ -36,6 +36,7 @@ assert.equal((await api.coding.sandbox()).ok, false)
 ok('coding tab can initialise without a backend')
 
 assert.equal(await api.settings.theme(), 'system')
+assert.deepEqual(await api.settings.memory(), { userNote: '', memoryNote: '' })
 assert.equal((await api.network.get()).offline, false)
 assert.equal((await api.app.about()).name, 'Lowerbeam')
 assert.equal((await api.update.state()).phase, 'unsupported')

@@ -117,7 +117,9 @@ pub fn defaults() -> Value {
         "theme": "system",
         "retentionDays": null,
         "modelDirs": [],
-        "downloadHistory": []
+        "downloadHistory": [],
+        "userNote": "",
+        "memoryNote": ""
     })
 }
 
@@ -184,6 +186,22 @@ pub fn normalize_settings(value: &Value) -> Result<Value, String> {
     out.insert(
         "downloadHistory".into(),
         normalize_downloads(input.get("downloadHistory"))?,
+    );
+    out.insert(
+        "userNote".into(),
+        Value::String(crate::memory_note::note_from(
+            input.get("userNote"),
+            crate::memory_note::USER_NOTE_CHARS,
+            "userNote",
+        )?),
+    );
+    out.insert(
+        "memoryNote".into(),
+        Value::String(crate::memory_note::note_from(
+            input.get("memoryNote"),
+            crate::memory_note::MEMORY_NOTE_CHARS,
+            "memoryNote",
+        )?),
     );
     Ok(Value::Object(out))
 }
@@ -846,9 +864,45 @@ mod tests {
             "theme": "dark",
             "retentionDays": null,
             "modelDirs": ["/models"],
-            "downloadHistory": []
+            "downloadHistory": [],
+            "userNote": "",
+            "memoryNote": ""
         });
         assert_eq!(saved, electron);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn memory_notes_persist_reload_and_stay_capped() {
+        let path = temp_file("notes");
+        let store = SettingsStore::open(&path);
+        assert_eq!(store.current()["userNote"], "");
+        assert_eq!(store.current()["memoryNote"], "");
+
+        store
+            .patch(&json!({
+                "userNote": "Prefers short answers.",
+                "memoryNote": "The project is Lowerbeam."
+            }))
+            .unwrap();
+        let reopened = SettingsStore::open(&path);
+        assert_eq!(reopened.current()["userNote"], "Prefers short answers.");
+        assert_eq!(reopened.current()["memoryNote"], "The project is Lowerbeam.");
+
+        let too_long_user = "u".repeat(crate::memory_note::USER_NOTE_CHARS + 25);
+        let too_long_memory = "m".repeat(crate::memory_note::MEMORY_NOTE_CHARS + 25);
+        store
+            .patch(&json!({ "userNote": too_long_user, "memoryNote": too_long_memory }))
+            .unwrap();
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved["userNote"].as_str().unwrap().chars().count(),
+            crate::memory_note::USER_NOTE_CHARS
+        );
+        assert_eq!(
+            saved["memoryNote"].as_str().unwrap().chars().count(),
+            crate::memory_note::MEMORY_NOTE_CHARS
+        );
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 

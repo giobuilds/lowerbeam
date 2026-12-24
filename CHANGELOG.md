@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Memory notes. Settings holds two short notes, about you and about the work, kept on this machine and sent at the start of every chat and coding run. Each note has a hard character cap, and the page shows how many characters and roughly how many tokens are left, so a small model’s context does not fill up unnoticed. Empty notes send nothing. PRIVACY.md lists them with the rest of the settings.
+
 ## [0.20.0] - 2026-12-23
 
 ### Added

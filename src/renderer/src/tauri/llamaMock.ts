@@ -38,6 +38,7 @@ import type {
 } from '@shared/types.js'
 import { DEFAULT_LOCAL_API } from '@shared/types.js'
 import type { ThemeChoice } from '@shared/theme.js'
+import { EMPTY_MEMORY_NOTES, normalizeMemoryNotes, type MemoryNotes } from '@shared/memoryNote.js'
 import type { NetworkView } from '@shared/network.js'
 import type { SharedProfileOffer } from '@shared/sharedProfile.js'
 import type {
@@ -235,6 +236,7 @@ function summaryOf(conversation: ConversationView): ConversationSummaryView {
 
 export function createLlamaMock(): LlamaGuiApi {
   let theme: ThemeChoice = 'system'
+  let memory: MemoryNotes = { ...EMPTY_MEMORY_NOTES }
   let network: NetworkView = { offline: false, active: [] }
   let localApi: LocalApiSettings = { ...DEFAULT_LOCAL_API }
   let searchBackend = ''
@@ -556,6 +558,11 @@ export function createLlamaMock(): LlamaGuiApi {
       setTheme: async (choice: ThemeChoice) => {
         theme = choice
         return canned(theme)
+      },
+      memory: async () => canned({ ...memory }),
+      setMemory: async (notes: MemoryNotes) => {
+        memory = normalizeMemoryNotes(notes)
+        return canned({ ...memory })
       }
     },
     network: {

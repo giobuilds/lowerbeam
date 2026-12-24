@@ -12,6 +12,7 @@
  */
 import type { ChatMessageView, ConversationView } from '@shared/types.js'
 import { streamChat, type ChatTurn, type ServerEndpoint } from '@shared/chatClient.js'
+import { memoryPromptTokens, type MemoryNotes } from '@shared/memoryNote.js'
 
 /**
  * Compact once the next request would use this much of the window.
@@ -91,14 +92,18 @@ const VERBATIM_SHARE = 0.1
  * guess: the last request's prompt plus what it generated is exactly what the
  * next prompt will contain, give or take the new message.
  */
-export function projectedPromptTokens(conversation: ConversationView, pending: string): number {
+export function projectedPromptTokens(
+  conversation: ConversationView,
+  pending: string,
+  notes?: MemoryNotes
+): number {
   const withUsage = [...conversation.messages].reverse().find((m) => m.usage)
   // Cached prefix plus what was processed plus what was written: the whole
   // window, not the part the server happened to work on this time.
   const measured = withUsage?.usage
     ? (withUsage.usage.cacheTokens ?? 0) + withUsage.usage.promptTokens + withUsage.usage.predictedTokens
     : null
-  if (measured === null) return estimateTokens(conversation)
+  if (measured === null) return estimateTokens(conversation, notes)
   // Anything after the measured turn has not been through the server yet.
   const index = conversation.messages.indexOf(withUsage!)
   const since = conversation.messages
@@ -108,8 +113,9 @@ export function projectedPromptTokens(conversation: ConversationView, pending: s
 }
 
 /** Only used before the first reply, when the server has counted nothing yet. */
-function estimateTokens(conversation: ConversationView): number {
+function estimateTokens(conversation: ConversationView, notes?: MemoryNotes): number {
   return (
+    memoryPromptTokens(notes) +
     roughTokens(conversation.systemPrompt) +
     conversation.messages.reduce((n, m) => n + roughTokens(m.content), 0)
   )
@@ -124,11 +130,12 @@ function roughTokens(text: string): number {
 export function shouldCompact(
   conversation: ConversationView,
   pending: string,
-  contextPerSlot: number | null
+  contextPerSlot: number | null,
+  notes?: MemoryNotes
 ): boolean {
   if (!conversation.autoCompact || !contextPerSlot) return false
   if (compactableMessages(conversation, contextPerSlot).length === 0) return false
-  return projectedPromptTokens(conversation, pending) > contextPerSlot * COMPACT_AT
+  return projectedPromptTokens(conversation, pending, notes) > contextPerSlot * COMPACT_AT
 }
 
 /**

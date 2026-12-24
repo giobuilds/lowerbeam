@@ -135,6 +135,8 @@ export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
   'presets_save',
   'settings_theme',
   'settings_set_theme',
+  'settings_memory',
+  'settings_set_memory',
   'network_get',
   'network_set_offline',
   'dialog_pick_model_file',
@@ -460,7 +462,9 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     },
     settings: {
       theme: () => cmd('settings', 'theme', {}, () => fallback.settings.theme()),
-      setTheme: (theme) => cmd('settings', 'setTheme', { theme }, () => fallback.settings.setTheme(theme))
+      setTheme: (theme) => cmd('settings', 'setTheme', { theme }, () => fallback.settings.setTheme(theme)),
+      memory: () => cmd('settings', 'memory', {}, () => fallback.settings.memory()),
+      setMemory: (notes) => cmd('settings', 'setMemory', { notes }, () => fallback.settings.setMemory(notes))
     },
     network: {
       get: () => cmd('network', 'get', {}, () => fallback.network.get()),

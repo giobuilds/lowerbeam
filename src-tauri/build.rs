@@ -8,6 +8,8 @@ fn main() {
             "settings_patch",
             "settings_theme",
             "settings_set_theme",
+            "settings_memory",
+            "settings_set_memory",
             "network_get",
             "network_set_offline",
             "profiles_get",

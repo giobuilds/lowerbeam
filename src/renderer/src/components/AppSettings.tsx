@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react'
 import type { ThemeChoice } from '@shared/theme.js'
 import type { NetworkView } from '@shared/network.js'
+import {
+  EMPTY_MEMORY_NOTES,
+  MEMORY_NOTE_CHARS,
+  USER_NOTE_CHARS,
+  clampNote,
+  estimateNoteTokens,
+  memoryPromptTokens,
+  noteChars,
+  type MemoryNotes
+} from '@shared/memoryNote.js'
 import { applyTheme } from '../theme.js'
+import { useChatStore } from '../state/chatStore.js'
 import { useDialog } from './useDialog.js'
 
 /**
@@ -42,6 +53,7 @@ export function AppSettings({ onClose }: { onClose: () => void }): React.JSX.Ele
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
           <Appearance />
+          <Memory />
           <Network />
         </div>
       </div>
@@ -104,6 +116,103 @@ function Appearance(): React.JSX.Element {
       </fieldset>
       {error && <p className="mt-2 text-[11px] text-rose-200">{error}</p>}
     </section>
+  )
+}
+
+function Memory(): React.JSX.Element {
+  const [notes, setNotes] = useState<MemoryNotes>({ ...EMPTY_MEMORY_NOTES })
+  const [error, setError] = useState('')
+  const setMemoryNotes = useChatStore((s) => s.setMemoryNotes)
+
+  useEffect(() => {
+    void window.llama.settings.memory().then(setNotes).catch((e: unknown) => {
+      setError(e instanceof Error ? e.message : String(e))
+    })
+  }, [])
+
+  const save = (next: MemoryNotes): void => {
+    setNotes(next)
+    setError('')
+    void window.llama.settings
+      .setMemory(next)
+      .then((saved) => {
+        setNotes(saved)
+        setMemoryNotes(saved)
+      })
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : String(e))
+      })
+  }
+
+  const totalTokens = memoryPromptTokens(notes)
+
+  return (
+    <section className="rounded border border-edge bg-ink/40 p-3">
+      <h3 className="text-xs font-semibold text-slate-200">Memory</h3>
+      <p className="mt-1 text-[11px] leading-snug text-muted">
+        Short notes sent at the start of every chat and coding run. Kept on this machine. Leave a box empty to send nothing. Caps keep a small model’s context from filling up.
+      </p>
+      <NoteField
+        label="About you"
+        hint="Name, preferences, how you like answers written."
+        value={notes.userNote}
+        max={USER_NOTE_CHARS}
+        onChange={(userNote) => setNotes({ ...notes, userNote })}
+        onSave={(userNote) => save({ ...notes, userNote })}
+      />
+      <NoteField
+        label="About the work"
+        hint="Project facts, decisions and names a new chat would otherwise forget."
+        value={notes.memoryNote}
+        max={MEMORY_NOTE_CHARS}
+        onChange={(memoryNote) => setNotes({ ...notes, memoryNote })}
+        onSave={(memoryNote) => save({ ...notes, memoryNote })}
+      />
+      <p className="mt-2 text-[11px] text-muted">
+        {totalTokens > 0
+          ? `About ${totalTokens.toLocaleString()} tokens sent with every session.`
+          : 'Nothing is sent while both notes are empty.'}
+      </p>
+      {error && <p className="mt-2 text-[11px] text-rose-200">{error}</p>}
+    </section>
+  )
+}
+
+function NoteField({
+  label,
+  hint,
+  value,
+  max,
+  onChange,
+  onSave
+}: {
+  label: string
+  hint: string
+  value: string
+  max: number
+  onChange: (text: string) => void
+  onSave: (text: string) => void
+}): React.JSX.Element {
+  const used = noteChars(value)
+  const left = Math.max(0, max - used)
+  return (
+    <label className="mt-3 block">
+      <span className="flex items-baseline gap-2 text-[11px] font-medium text-muted">
+        {label}
+        <span className="ml-auto font-normal">
+          {left} left · ~{estimateNoteTokens(value)} tokens
+        </span>
+      </span>
+      <textarea
+        aria-label={label}
+        value={value}
+        rows={3}
+        onChange={(e) => onChange(clampNote(e.target.value, max))}
+        onBlur={(e) => onSave(clampNote(e.target.value, max))}
+        placeholder={hint}
+        className="mt-1 w-full resize-y rounded border border-field bg-ink px-2 py-1.5 text-xs outline-none focus:border-accent"
+      />
+    </label>
   )
 }
 

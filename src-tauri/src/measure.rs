@@ -381,6 +381,7 @@ fn run_task(task: &MeasureTask, ctx: &MeasureContext, base: &Path) -> Result<Tas
             model: ctx.model,
             artifact: &artifact,
             observe: Some(&observe),
+            memory: "",
         },
         &mut emit,
     );
