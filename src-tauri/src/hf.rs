@@ -1091,9 +1091,38 @@ fn metadata_from_remote(file: &str, header: &crate::gguf::GgufHeader) -> Option<
     })
 }
 
+/// Quants of one model share a header. The quant is dropped so
+/// `RVN-Q4_K_M.gguf` and `RVN-IQ1_S.gguf` are one group, while a
+/// multilingual or vision file stays separate.
 fn base_model_name(file: &str) -> String {
-    let name = file.rsplit('/').next().unwrap_or(file).to_ascii_lowercase();
-    name.trim_end_matches(".gguf").to_string()
+    let name = file.rsplit('/').next().unwrap_or(file);
+    let stem = name
+        .strip_suffix(".gguf")
+        .or_else(|| name.strip_suffix(".GGUF"))
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    let parts: Vec<&str> = stem
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .filter(|part| !part.is_empty())
+        .collect();
+    if !parts.iter().any(|part| is_quant_token(part)) {
+        return stem;
+    }
+    parts
+        .into_iter()
+        .filter(|part| !is_quant_token(part) && *part != "ud")
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// `Q4_K_M` and `IQ1_S` are quants. `Qwen3` is not: it starts with Q but not a digit.
+fn is_quant_token(part: &str) -> bool {
+    let upper = part.to_ascii_uppercase();
+    if matches!(upper.as_str(), "F16" | "BF16" | "F32") {
+        return true;
+    }
+    let digits = upper.strip_prefix("IQ").or_else(|| upper.strip_prefix('Q'));
+    digits.is_some_and(|tail| tail.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 pub fn model_search_request(query: Option<&str>, chat_only: Option<bool>) -> (String, bool) {
@@ -1108,6 +1137,24 @@ fn _keep_hf_api() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quants_of_one_model_share_a_header_and_variants_do_not() {
+        use super::base_model_name;
+        assert_eq!(base_model_name("RVN-Q4_K_M.gguf"), base_model_name("RVN-IQ1_S.gguf"));
+        assert_eq!(base_model_name("RVN-Q4_K_M.gguf"), "rvn");
+        assert_eq!(
+            base_model_name("RVN-IQ1_S-multilingual.gguf"),
+            base_model_name("RVN-Q4_K_M-multilingual.gguf")
+        );
+        assert_ne!(base_model_name("RVN-Q4_K_M.gguf"), base_model_name("RVN-Q4_K_M-multilingual.gguf"));
+        assert_ne!(base_model_name("RVN-Q4_K_M.gguf"), base_model_name("RVN-Q4_K_M-vision.gguf"));
+        assert_ne!(
+            base_model_name("RVN-Q4_K_M.gguf"),
+            base_model_name("Qwen3.8-27B-Heretic-Q4_K_M.gguf")
+        );
+        assert_eq!(base_model_name("mmproj-Qwen3.8-27B-Q8_0.gguf"), "mmproj-qwen3-8-27b");
+    }
+
     #[test]
     fn a_usable_hybrid_is_not_labelled_a_slow_partial() {
         use super::verdict_for;
