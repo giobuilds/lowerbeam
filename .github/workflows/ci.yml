@@ -43,9 +43,16 @@ jobs:
       - id: filter
         name: Decide whether the Tauri job needs to run
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          git diff --name-only "${BASE_SHA}...HEAD" > changed.txt
+          # pull_request checkouts are the merge commit, so the first parent is
+          # the base GitHub actually merged against. pull_request.base.sha can
+          # lag behind main and would then count unrelated files from main.
+          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            git diff --name-only HEAD^1 HEAD > changed.txt
+          else
+            git diff --name-only "origin/${BASE_REF}...HEAD" > changed.txt
+          fi
           echo 'Changed files:'
           cat changed.txt
           tauri=false
