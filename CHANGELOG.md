@@ -24,6 +24,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Memory notes. Settings holds two short notes, about you and about the work, kept on this machine and sent at the start of every chat and coding run. Each note has a hard character cap, and the page shows how many characters and roughly how many tokens are left, so a small model’s context does not fill up unnoticed. Empty notes send nothing. PRIVACY.md lists them with the rest of the settings.
 
+### Fixed
+
+- The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.
+- Chat keeps the same tool list on every round of a reply, including after two web searches. Dropping `web_search` mid-reply changed the prompt llama.cpp had cached, so the next round re-read the whole conversation. A third search is refused with a result the model can read, and the two-search limit still holds.
+
 ## [0.20.0] - 2026-12-23
 
 ### Added

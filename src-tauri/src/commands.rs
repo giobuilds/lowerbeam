@@ -378,60 +378,88 @@ pub fn models_remove(state: State<AppState>, path: String) -> Value {
     }))
 }
 
-#[tauri::command(async)]
-pub fn downloads_search(state: State<AppState>, query: Option<String>, chat_only: Option<bool>) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let _hold = state.network.hold(crate::network::NetReason::Models)?;
-        let (query, chat_only) = crate::hf::model_search_request(query.as_deref(), chat_only);
-        let client = crate::hf::HfClient::production(runtime.offline.clone());
-        client.search(&query, chat_only)
-    })())
+/// Blocking HTTP clients hang when they are built on the async runtime.
+/// Hugging Face commands do that work on the blocking pool instead.
+async fn off_runtime<T, F>(work: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|_| Err("The request stopped.".into()))
 }
 
 #[tauri::command(async)]
-pub fn downloads_files(state: State<AppState>, repo: String) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let _hold = state.network.hold(crate::network::NetReason::Models)?;
-        crate::hf::HfClient::production(runtime.offline.clone()).list_files(&repo)
-    })())
+pub async fn downloads_search(state: State<'_, AppState>, query: Option<String>, chat_only: Option<bool>) -> Result<Value, String> {
+    let runtime = runtime(&state)?;
+    let _hold = state.network.hold(crate::network::NetReason::Models)?;
+    let (query, chat_only) = crate::hf::model_search_request(query.as_deref(), chat_only);
+    let offline = runtime.offline.clone();
+    Ok(from_result(
+        off_runtime(move || crate::hf::HfClient::production(offline).search(&query, chat_only)).await,
+    ))
 }
 
 #[tauri::command(async)]
-pub fn downloads_fit(state: State<AppState>, repo: String) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let _hold = state.network.hold(crate::network::NetReason::Models)?;
-        let client = crate::hf::HfClient::production(runtime.offline.clone());
-        let files = client.list_files(&repo)?;
-        client.estimate_fit(&repo, &files, &runtime.supervisor.binary_info(), state.settings.current().get("calibration"))
-    })())
+pub async fn downloads_files(state: State<'_, AppState>, repo: String) -> Result<Value, String> {
+    let runtime = runtime(&state)?;
+    let _hold = state.network.hold(crate::network::NetReason::Models)?;
+    let offline = runtime.offline.clone();
+    Ok(from_result(
+        off_runtime(move || crate::hf::HfClient::production(offline).list_files(&repo)).await,
+    ))
 }
 
 #[tauri::command(async)]
-pub fn downloads_start(app: AppHandle, state: State<AppState>, repo: String, file: String, expected_bytes: Option<f64>) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        if state.network.is_offline() {
-            return Err(crate::network::OFFLINE_MESSAGE.to_string());
-        }
-        runtime.downloads.set_dest(crate::hf::download_dir(&state.settings));
-        let job = runtime.downloads.start(
-            Some(app.clone()),
-            &repo,
-            &file,
-            expected_bytes.filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0) as u64,
-        )?;
-        if !crate::hf::is_projector_name(&file) {
-            if let Ok(files) = crate::hf::HfClient::production(runtime.offline.clone()).list_files(&repo) {
-                if let Some(projector) = crate::hf::projector_for(&file, &files) {
-                    let _ = runtime.downloads.start(Some(app), &repo, &projector.path, projector.size);
-                }
+pub async fn downloads_fit(state: State<'_, AppState>, repo: String) -> Result<Value, String> {
+    let runtime = runtime(&state)?;
+    let _hold = state.network.hold(crate::network::NetReason::Models)?;
+    let offline = runtime.offline.clone();
+    let binary = runtime.supervisor.binary_info();
+    let calibration = state.settings.current().get("calibration").cloned();
+    Ok(from_result(
+        off_runtime(move || {
+            let client = crate::hf::HfClient::production(offline);
+            let files = client.list_files(&repo)?;
+            client.estimate_fit(&repo, &files, &binary, calibration.as_ref())
+        })
+        .await,
+    ))
+}
+
+#[tauri::command(async)]
+pub async fn downloads_start(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    repo: String,
+    file: String,
+    expected_bytes: Option<f64>,
+) -> Result<Value, String> {
+    let runtime = runtime(&state)?;
+    if state.network.is_offline() {
+        return Ok(err(crate::network::OFFLINE_MESSAGE));
+    }
+    runtime.downloads.set_dest(crate::hf::download_dir(&state.settings));
+    let job = match runtime.downloads.start(
+        Some(app.clone()),
+        &repo,
+        &file,
+        expected_bytes.filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0) as u64,
+    ) {
+        Ok(job) => job,
+        Err(error) => return Ok(err(error)),
+    };
+    if !crate::hf::is_projector_name(&file) {
+        let offline = runtime.offline.clone();
+        let repo_for_list = repo.clone();
+        if let Ok(files) = off_runtime(move || crate::hf::HfClient::production(offline).list_files(&repo_for_list)).await {
+            if let Some(projector) = crate::hf::projector_for(&file, &files) {
+                let _ = runtime.downloads.start(Some(app), &repo, &projector.path, projector.size);
             }
         }
-        Ok(job)
-    })())
+    }
+    Ok(ok(job))
 }
 
 #[tauri::command(async)]
