@@ -85,7 +85,8 @@ and Rust 1.92 or newer.
 ## Before you open a pull request
 
 Run these from the repository root. CI runs the same checks on Node 22.12 and
-Node 24 for every pull request.
+Node 24 for every pull request. A pull request that changes only docs or tests
+skips the Tauri package job; anything that can change the app still builds it.
 
 ```bash
 npm run typecheck   # TypeScript, for the renderer and shared modules

@@ -3,7 +3,10 @@
 # the one it is developed on. Weekly as well, so a new advisory surfaces
 # without waiting for a change. The Tauri shell is checked the same way:
 # WebKitGTK 4.1, a Rust toolchain at or above src-tauri/Cargo.toml's
-# rust-version, the renderer build, then cargo check and cargo test.
+# rust-version, the renderer build, then cargo check and cargo test, then
+# the AppImage, RPM and deb. Cargo's registry and dependency artifacts are
+# cached between runs. A pull request that touches only docs or tests skips
+# the Tauri job: those files cannot change the shell or the packages.
 # Integration suites need a llama.cpp binary, a model or the network, and
 # stay manual (`npm run test:all`).
 name: CI
@@ -20,10 +23,41 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Pull requests only. Push and the weekly run always take the Tauri job.
+  changes:
+    name: paths
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tauri: ${{ steps.filter.outputs.tauri }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - id: filter
+        name: Decide whether the Tauri job needs to run
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --name-only "${BASE_SHA}...HEAD" > changed.txt
+          echo 'Changed files:'
+          cat changed.txt
+          tauri=false
+          while IFS= read -r file; do
+            case "$file" in
+              src/*|src-tauri/*|resources/*|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
+                tauri=true
+                ;;
+            esac
+          done < changed.txt
+          echo "tauri=${tauri}" >> "$GITHUB_OUTPUT"
+
   check:
     strategy:
       fail-fast: false
@@ -34,9 +68,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -61,17 +95,26 @@ jobs:
 
   tauri:
     name: tauri
+    needs: changes
+    if: >-
+      always() && !cancelled() &&
+      (needs.changes.result == 'skipped' ||
+       (needs.changes.result == 'success' && needs.changes.outputs.tauri == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: '24'
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
       - name: Install WebKitGTK 4.1
         run: |
