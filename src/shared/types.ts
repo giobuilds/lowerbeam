@@ -415,6 +415,11 @@ export interface VramPlanView {
   notes: string[]
   speculationMiB: number
   projectorMiB: number
+  /** Cache types this plan was costed with, after any automatic fallback. */
+  cacheTypeK?: string
+  cacheTypeV?: string
+  /** True when the planner picked q8_0 because f16 would not fit. */
+  kvCacheAuto?: boolean
 }
 
 /** Mirrors main/registry.ts ModelEntry. */

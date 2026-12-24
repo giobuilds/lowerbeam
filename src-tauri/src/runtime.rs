@@ -23,7 +23,10 @@ use crate::types::{
     local_api_from_settings, BinaryInfo, BinarySelection, FitSuggestion, LaunchConfig, MachineProfileView, ModelEntryView,
     PlanRequest, RouterLaunch, RouterPlanModel, RouterPlanView, ServerStatus,
 };
-use crate::vram_planner::{plan_vram, router_worst_case, ComputeProfile, PlanInput, Speculation};
+use crate::vram_planner::{
+    apply_kv_fallback, choose_kv_cache, kv_fallback_note, plan_vram, router_worst_case, wanted_context, ComputeProfile,
+    PlanInput, Speculation,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -288,7 +291,7 @@ impl Runtime {
         let free = read_devices(&binary).first().map(|d| d.free_mi_b);
         let speculative = speculation_for(&req.speculative, &req.draft_model_path, &models);
         let projector = projector_bytes(&req.mmproj_path, req.mmproj_offload);
-        let input = PlanInput {
+        let mut input = PlanInput {
             meta,
             gpu_layers: req.gpu_layers,
             context_size: req.context_size,
@@ -306,6 +309,20 @@ impl Runtime {
             speculative,
             projector_bytes: projector,
         };
+        let flash = binary.flags.iter().any(|f| f == "--flash-attn");
+        if flash {
+            let choice = choose_kv_cache(&input, free, req.auto_fit);
+            if choice.automatic {
+                input.cache_type_k = choice.cache_type_k;
+                input.cache_type_v = choice.cache_type_v;
+            }
+            let mut plan = plan_vram(&input, free);
+            if choice.automatic {
+                plan.kv_cache_auto = true;
+                plan.notes.insert(0, kv_fallback_note(wanted_context(&input.meta, req.context_size, req.auto_fit)));
+            }
+            return Ok(plan);
+        }
         Ok(plan_vram(&input, free))
     }
 
@@ -329,6 +346,7 @@ impl Runtime {
                 draft_model_path: config.draft_model_path.clone(),
                 mmproj_path: config.mmproj_path.clone(),
                 mmproj_offload: config.mmproj_offload,
+                auto_fit: config.auto_fit,
             };
             match self.plan(settings, req) {
                 Ok(plan) => planned.push(RouterPlanModel {
@@ -418,11 +436,60 @@ impl Runtime {
     }
 
     pub fn start(&self, settings: &SettingsStore, config: LaunchConfig) -> Result<ServerStatus, String> {
+        let config = self.with_planned_kv(settings, config);
         self.supervisor.start(config, local_api_from_settings(&settings.current()))
     }
 
-    pub fn start_router(&self, settings: &SettingsStore, launch: RouterLaunch) -> Result<ServerStatus, String> {
+    pub fn start_router(&self, settings: &SettingsStore, mut launch: RouterLaunch) -> Result<ServerStatus, String> {
+        for config in &mut launch.models {
+            *config = self.with_planned_kv(settings, config.clone());
+        }
         self.supervisor.start_router(launch, local_api_from_settings(&settings.current()))
+    }
+
+    /// Keep f16 when it fits; otherwise launch with q8_0 on K and V.
+    fn with_planned_kv(&self, settings: &SettingsStore, config: LaunchConfig) -> LaunchConfig {
+        if config.embed {
+            return config;
+        }
+        let models = self.list_models(settings, false);
+        let Ok(meta) = models
+            .iter()
+            .find(|m| m.path == config.model_path)
+            .ok_or(())
+            .and_then(|view| meta_from_view(view).map_err(|_| ()))
+            .or_else(|_| read_gguf_metadata(std::path::Path::new(&config.model_path)).map_err(|_| ()))
+        else {
+            return config;
+        };
+        let binary = self.supervisor.binary_info();
+        let free = read_devices(&binary).first().map(|d| d.free_mi_b);
+        let speculative = speculation_for(&config.speculative, &config.draft_model_path, &models);
+        let projector = projector_bytes(&config.mmproj_path, config.mmproj_offload);
+        let input = PlanInput {
+            meta,
+            gpu_layers: if config.auto_fit { 999 } else { config.gpu_layers },
+            context_size: config.context_size,
+            cache_type_k: config.cache_type_k.clone(),
+            cache_type_v: config.cache_type_v.clone(),
+            ubatch: 512,
+            parallel: config.parallel,
+            compute_profile: if binary.kind == "unified" {
+                ComputeProfile::Modern
+            } else {
+                ComputeProfile::Classic
+            },
+            has_gpu_backend: !binary.devices.is_empty(),
+            cpu_moe_layers: config.cpu_moe_layers,
+            speculative,
+            projector_bytes: projector,
+        };
+        apply_kv_fallback(
+            &config,
+            &input,
+            free,
+            binary.flags.iter().any(|f| f == "--flash-attn"),
+        )
     }
 
     pub fn install_official(

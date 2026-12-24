@@ -24,7 +24,7 @@ use crate::recorder::Recorder;
 use crate::settings::SettingsStore;
 use crate::supervisor::Supervisor;
 use crate::types::{local_api_from_settings, BinaryInfo, LaunchConfig, LocalApiSettings, ServerStatus};
-use crate::vram_planner::ComputeProfile;
+use crate::vram_planner::{apply_kv_fallback, kv_fallback_note, wanted_context, ComputeProfile, PlanInput};
 
 /// How long a model gets to load. A large one from a slow disk takes minutes.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -258,10 +258,29 @@ fn prepare_with(
     if let Some(note) = &choice.note {
         say(note);
     }
-    if let Some(reason) = unfit_launch(&choice.config, meta, free_mib, compute) {
+    let input = PlanInput {
+        meta: meta.clone(),
+        gpu_layers: if choice.config.auto_fit { 999 } else { choice.config.gpu_layers },
+        context_size: choice.config.context_size,
+        cache_type_k: choice.config.cache_type_k.clone(),
+        cache_type_v: choice.config.cache_type_v.clone(),
+        ubatch: 512,
+        parallel: choice.config.parallel,
+        compute_profile: compute,
+        has_gpu_backend: free_mib.is_some(),
+        cpu_moe_layers: choice.config.cpu_moe_layers,
+        speculative: None,
+        projector_bytes: None,
+    };
+    let flash = binary.flags.iter().any(|f| f == "--flash-attn");
+    let planned = apply_kv_fallback(&choice.config, &input, free_mib, flash);
+    if planned.cache_type_k != choice.config.cache_type_k || planned.cache_type_v != choice.config.cache_type_v {
+        say(&kv_fallback_note(wanted_context(meta, planned.context_size, planned.auto_fit)));
+    }
+    if let Some(reason) = unfit_launch(&planned, meta, free_mib, compute) {
         return Err(reason);
     }
-    Ok(choice.config)
+    Ok(planned)
 }
 
 /// Everything `run` reads from outside, as for `serve`.
@@ -824,6 +843,47 @@ mod tests {
         assert_eq!(prepare_with(config.clone(), &big, Some(40_000.0), 32 << 30, &binary(), &say).unwrap(), config);
         // And with no reading of the card there is nothing to refuse it on.
         assert_eq!(prepare_with(config.clone(), &big, None, 32 << 30, &binary(), &say).unwrap(), config);
+    }
+
+    #[test]
+    fn serve_falls_back_to_q8_0_when_f16_misses_the_wanted_context() {
+        let eight_b = GgufMetadata {
+            file_name: "llama-8b-q4.gguf".into(),
+            file_size: 4_920_000_000,
+            block_count: Some(32),
+            context_length: Some(32768),
+            embedding_length: Some(4096),
+            head_count: Some(32),
+            head_count_kv: Some(8),
+            vocab_size: Some(128256),
+            feed_forward_length: Some(14336),
+            key_length: Some(128),
+            value_length: Some(128),
+            ..Default::default()
+        };
+        let mut config: LaunchConfig = serde_json::from_value(serde_json::json!({
+            "modelPath": "/models/llama-8b-q4.gguf", "autoFit": false, "gpuLayers": 999, "contextSize": 32768,
+            "flashAttn": false, "noWarmup": false, "cacheTypeK": "f16", "cacheTypeV": "f16",
+            "parallel": 1, "threads": -1, "mmprojPath": null
+        }))
+        .unwrap();
+        let said = Mutex::new(Vec::<String>::new());
+        let say = |line: &str| said.lock().unwrap().push(line.to_string());
+        let planned = prepare_with(config.clone(), &eight_b, Some(8142.0), 32 << 30, &binary(), &say).unwrap();
+        assert_eq!((planned.cache_type_k.as_str(), planned.cache_type_v.as_str()), ("q8_0", "q8_0"));
+        assert!(planned.flash_attn);
+        assert!(said.lock().unwrap().iter().any(|line| line.contains("q8_0")), "{:?}", said.lock().unwrap());
+
+        config.context_size = 4096;
+        said.lock().unwrap().clear();
+        let stays = prepare_with(config.clone(), &eight_b, Some(8142.0), 32 << 30, &binary(), &say).unwrap();
+        assert_eq!((stays.cache_type_k.as_str(), stays.cache_type_v.as_str()), ("f16", "f16"));
+
+        config.context_size = 32768;
+        config.cache_type_k = "q4_0".into();
+        config.cache_type_v = "q4_0".into();
+        let explicit = prepare_with(config.clone(), &eight_b, Some(8142.0), 32 << 30, &binary(), &say).unwrap();
+        assert_eq!((explicit.cache_type_k.as_str(), explicit.cache_type_v.as_str()), ("q4_0", "q4_0"));
     }
 
     #[test]

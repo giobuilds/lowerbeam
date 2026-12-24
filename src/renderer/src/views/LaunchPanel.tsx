@@ -121,6 +121,12 @@ export function LaunchPanel(): React.JSX.Element {
               )}
             </p>
           )}
+          {draft.autoFit && plan?.kvCacheAuto && (
+            <p className="mt-2 text-[11px] text-sky-200">
+              KV cache will use q8_0 for K and V so the trained context can fit.
+              f16 stays the default when it fits; pick a cache type yourself to override.
+            </p>
+          )}
         </section>
       )}
 
@@ -206,6 +212,13 @@ export function LaunchPanel(): React.JSX.Element {
               ))}
             </select>
           </Field>
+        )}
+        {plan?.kvCacheAuto && (
+          <p className="col-span-2 text-[11px] leading-snug text-sky-200">
+            This launch will use q8_0 for both K and V. f16 would not fit the wanted
+            context; q8_0 keeps the same quality at about half the KV memory. Change
+            either cache type to override.
+          </p>
         )}
         <Field
           label="Concurrent chats (-np)"

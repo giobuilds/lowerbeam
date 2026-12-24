@@ -70,6 +70,90 @@ pub struct ActiveParams {
     pub active_expert: f64,
 }
 
+/// f16/f16 is the untouched default. Any other pair is a choice the user made.
+pub fn kv_is_default(cache_type_k: &str, cache_type_v: &str) -> bool {
+    cache_type_k == "f16" && cache_type_v == "f16"
+}
+
+/// Context the launch is trying to keep. Auto-fit aims at the trained length;
+/// a manual 0 means the same thing.
+pub fn wanted_context(meta: &GgufMetadata, context_size: i64, auto_fit: bool) -> i64 {
+    if auto_fit {
+        return meta.context_length.filter(|n| *n > 0).unwrap_or(if context_size > 0 { context_size } else { 4096 });
+    }
+    if context_size > 0 {
+        context_size
+    } else {
+        meta.context_length.unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KvCacheChoice {
+    pub cache_type_k: String,
+    pub cache_type_v: String,
+    /// True when q8_0 was picked because f16 would not fit the wanted context.
+    pub automatic: bool,
+}
+
+/// Keep f16 when it fits the wanted context. When it does not, and K and V
+/// are still the f16 default, use q8_0 for both so llama.cpp does not fall
+/// back to a mixed-type CPU path. An explicit cache type is left alone.
+pub fn choose_kv_cache(input: &PlanInput, free_mib: Option<f64>, auto_fit: bool) -> KvCacheChoice {
+    let keep = KvCacheChoice {
+        cache_type_k: input.cache_type_k.clone(),
+        cache_type_v: input.cache_type_v.clone(),
+        automatic: false,
+    };
+    if !kv_is_default(&input.cache_type_k, &input.cache_type_v) {
+        return keep;
+    }
+    let Some(free) = free_mib else { return keep };
+    let wanted = wanted_context(&input.meta, input.context_size, auto_fit);
+    if wanted <= 0 {
+        return keep;
+    }
+    let mut trial = input.clone();
+    trial.context_size = wanted;
+    trial.cache_type_k = "f16".into();
+    trial.cache_type_v = "f16".into();
+    if plan_vram(&trial, Some(free)).fits != Some(false) {
+        return keep;
+    }
+    KvCacheChoice {
+        cache_type_k: "q8_0".into(),
+        cache_type_v: "q8_0".into(),
+        automatic: true,
+    }
+}
+
+pub fn kv_fallback_note(context: i64) -> String {
+    format!(
+        "KV cache: q8_0 for K and V, chosen automatically because f16 would not fit {context} tokens on this card."
+    )
+}
+
+/// Apply the planner's cache choice to a launch. Quantised V needs flash
+/// attention, so the fallback stays off when the binary cannot turn that on.
+pub fn apply_kv_fallback(
+    config: &crate::types::LaunchConfig,
+    input: &PlanInput,
+    free_mib: Option<f64>,
+    flash_attn_available: bool,
+) -> crate::types::LaunchConfig {
+    let mut next = config.clone();
+    if config.embed || !flash_attn_available {
+        return next;
+    }
+    let choice = choose_kv_cache(input, free_mib, config.auto_fit);
+    if choice.automatic {
+        next.cache_type_k = choice.cache_type_k;
+        next.cache_type_v = choice.cache_type_v;
+        next.flash_attn = true;
+    }
+    next
+}
+
 pub fn kv_bytes_per_element(kind: &str) -> f64 {
     match kind {
         "f32" => 4.0,
@@ -418,6 +502,9 @@ pub fn plan_vram(input: &PlanInput, free_mib: Option<f64>) -> VramPlanView {
         notes,
         speculation_mi_b: speculation_mib,
         projector_mi_b: projector_mib,
+        cache_type_k: input.cache_type_k.clone(),
+        cache_type_v: input.cache_type_v.clone(),
+        kv_cache_auto: false,
     }
 }
 
@@ -530,5 +617,78 @@ mod tests {
         let mut cpu = PlanInput::simple(meta, 999, 4096, "f16", "f16");
         cpu.has_gpu_backend = false;
         assert_eq!(plan_vram(&cpu, None).backend_overhead_mi_b, 0.0);
+    }
+
+    /// An 8B-class model whose 32K f16 cache does not fit an 8 GB card.
+    fn llama8b() -> GgufMetadata {
+        GgufMetadata {
+            path: "/fixture/llama-8b-q4.gguf".into(),
+            file_name: "llama-8b-q4.gguf".into(),
+            file_size: 4_920_000_000,
+            architecture: "llama".into(),
+            name: "llama-8b".into(),
+            block_count: Some(32),
+            context_length: Some(32768),
+            embedding_length: Some(4096),
+            head_count: Some(32),
+            head_count_kv: Some(8),
+            quant: Some("Q4_K_M".into()),
+            parameter_count: Some(8_000_000_000.0),
+            has_chat_template: true,
+            vocab_size: Some(128256),
+            feed_forward_length: Some(14336),
+            key_length: Some(128),
+            value_length: Some(128),
+            ..Default::default()
+        }
+    }
+
+    const EIGHT_GB: Option<f64> = Some(8142.0);
+
+    #[test]
+    fn f16_stays_when_the_wanted_context_fits() {
+        let input = PlanInput::simple(llama8b(), 999, 4096, "f16", "f16");
+        let f16 = plan_vram(&input, EIGHT_GB);
+        assert_eq!(f16.fits, Some(true), "fixture should fit at 4K with f16: {} MiB", f16.total_mi_b);
+        let choice = choose_kv_cache(&input, EIGHT_GB, false);
+        assert_eq!((choice.cache_type_k.as_str(), choice.cache_type_v.as_str(), choice.automatic), ("f16", "f16", false));
+    }
+
+    #[test]
+    fn q8_0_is_chosen_for_both_when_f16_misses_the_target_context() {
+        let input = PlanInput::simple(llama8b(), 999, 32768, "f16", "f16");
+        let f16 = plan_vram(&input, EIGHT_GB);
+        assert_eq!(f16.fits, Some(false), "fixture should miss 32K with f16: {} MiB", f16.total_mi_b);
+        let choice = choose_kv_cache(&input, EIGHT_GB, false);
+        assert_eq!((choice.cache_type_k.as_str(), choice.cache_type_v.as_str(), choice.automatic), ("q8_0", "q8_0", true));
+        let mut q8 = input.clone();
+        q8.cache_type_k = "q8_0".into();
+        q8.cache_type_v = "q8_0".into();
+        assert!(plan_vram(&q8, EIGHT_GB).kv_cache_mi_b < f16.kv_cache_mi_b);
+        assert!(kv_fallback_note(32768).contains("q8_0"));
+        assert!(kv_fallback_note(32768).contains("32768"));
+    }
+
+    #[test]
+    fn an_explicit_kv_cache_choice_is_respected() {
+        for (k, v) in [("q8_0", "q8_0"), ("q4_0", "q4_0"), ("f32", "f32"), ("f16", "q8_0"), ("q4_0", "f16")] {
+            let input = PlanInput::simple(llama8b(), 999, 32768, k, v);
+            let choice = choose_kv_cache(&input, EIGHT_GB, false);
+            assert_eq!((choice.cache_type_k.as_str(), choice.cache_type_v.as_str(), choice.automatic), (k, v, false), "{k}/{v}");
+        }
+        // Without a reading of the card the default stays f16.
+        let input = PlanInput::simple(llama8b(), 999, 32768, "f16", "f16");
+        let choice = choose_kv_cache(&input, None, false);
+        assert_eq!((choice.cache_type_k.as_str(), choice.automatic), ("f16", false));
+    }
+
+    #[test]
+    fn auto_fit_uses_the_trained_context_as_the_target() {
+        let input = PlanInput::simple(llama8b(), 999, 4096, "f16", "f16");
+        assert_eq!(wanted_context(&input.meta, 4096, true), 32768);
+        let choice = choose_kv_cache(&input, EIGHT_GB, true);
+        assert_eq!((choice.cache_type_k.as_str(), choice.cache_type_v.as_str(), choice.automatic), ("q8_0", "q8_0", true));
+        let manual = choose_kv_cache(&input, EIGHT_GB, false);
+        assert_eq!((manual.cache_type_k.as_str(), manual.automatic), ("f16", false));
     }
 }

@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The planner keeps an f16 KV cache when the wanted context fits, and otherwise launches with q8_0 for both K and V so a long context can stay on an 8 GB card. The Server panel says when that fallback was chosen. A cache type you pick yourself is left alone.
+
 ### Fixed
 
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.
