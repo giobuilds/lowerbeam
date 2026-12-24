@@ -5,6 +5,11 @@
  * spends both on rephrased queries, then keeps calling the tool until the turn
  * is cut off with no answer. The loop matches that limit: one search is sent
  * per step, two per reply, and a rate limit ends searching immediately.
+ *
+ * The tool stays declared after the budget is spent. llama.cpp caches the
+ * prompt prefix, and the tool list is part of that prefix: dropping
+ * `web_search` mid-reply would force the whole prompt to be read again. A
+ * third search is answered with SEARCH_CLOSED instead.
  */
 
 export const WEB_SEARCH = 'web_search'
@@ -45,4 +50,15 @@ export function partitionSearches<T extends { name: string }>(
   const searches = calls.filter((call) => call.name === WEB_SEARCH)
   if (!open || searches.length === 0) return { send: null, held: searches }
   return { send: searches[0] ?? null, held: searches.slice(1) }
+}
+
+/**
+ * Tools declared on one round of a Chat reply.
+ *
+ * The list is the same for every round that may still call tools, including
+ * after the search budget is spent. The last round is sent with none, so a
+ * model that would keep calling answers from what it already has.
+ */
+export function toolsForReplyRound<T>(tools: readonly T[], lastRound: boolean): T[] {
+  return lastRound ? [] : [...tools]
 }
