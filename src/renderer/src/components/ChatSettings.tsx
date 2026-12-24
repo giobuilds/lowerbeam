@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
-import type { PromptPreset } from '@shared/types.js'
+import type { PromptPreset, ToolDefinition } from '@shared/types.js'
 import { DEFAULT_OUTPUT, outputConstraint, type OutputMode } from '@shared/structuredOutput.js'
-import { activeConversation, useChatStore } from '../state/chatStore.js'
+import { enabledToolCost, groupChatTools, serverToggleState } from '@shared/chatTools.js'
+import { activeConversation, isStreaming, useChatStore } from '../state/chatStore.js'
 import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 
 /**
  * Which tools the model may call.
  *
- * Switched individually rather than all at once, because every enabled
- * definition is sent with every message whether it is used or not — measured at
- * roughly 50 tokens each on this machine. The running cost is shown so the
- * trade is visible at the point of making it.
+ * Built-in tools are switched one by one. An MCP server can be switched as a
+ * group, because every enabled definition is sent with every message whether
+ * it is used or not — measured at roughly 50 tokens each on this machine. The
+ * running cost is shown so the trade is visible at the point of making it.
  */
 /**
  * A conversation outlives its context window; this decides what happens then.
@@ -54,13 +55,15 @@ function ToolToggles({ onConfigure }: { onConfigure: () => void }): React.JSX.El
   const tools = useChatStore((s) => s.availableTools)
   const enabled = useChatStore((s) => activeConversation(s)?.tools ?? [])
   const toggle = useChatStore((s) => s.toggleTool)
+  const toggleServer = useChatStore((s) => s.toggleServer)
+  const streaming = useChatStore((s) => (s.activeId ? isStreaming(s, s.activeId) : false))
   const canCall = useServerStore((s) => servedModel(s.status, s.activeModel)?.supportsTools ?? false)
+  const serverNames = useMcpServerNames()
+  const [openServers, setOpenServers] = useState<Record<string, boolean>>({})
   if (tools.length === 0) return null
 
-  // Roughly four characters to a token, over the JSON actually sent.
-  const cost = tools
-    .filter((t) => enabled.includes(t.name))
-    .reduce((total, t) => total + Math.ceil(JSON.stringify(t).length / 4), 0)
+  const grouped = groupChatTools(tools)
+  const cost = enabledToolCost(tools, enabled)
 
   return (
     <section className="rounded border border-edge bg-ink/50 p-2.5">
@@ -86,28 +89,138 @@ function ToolToggles({ onConfigure }: { onConfigure: () => void }): React.JSX.El
         </p>
       )}
 
+      {streaming && (
+        <p className="mt-1 text-[11px] text-muted">
+          Tools stay as they are until this reply finishes.
+        </p>
+      )}
+
       <div className="mt-1.5 space-y-1">
-        {tools.map((t) => (
-          <label key={t.name} className="flex gap-2">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              checked={enabled.includes(t.name)}
-              onChange={() => void toggle(t.name)}
-            />
-            <span>
-              <span className="text-xs text-slate-200">{t.label}</span>
-              <span className="block text-[11px] leading-snug text-muted">{t.description}</span>
-              {t.source === 'mcp' && (
-                <span className="block text-[11px] text-muted">Asks before it runs.</span>
-              )}
-              {t.name === 'web_search' && enabled.includes(t.name) && <SearchProvider onConfigure={onConfigure} />}
-            </span>
-          </label>
+        {grouped.builtin.map((t) => (
+          <ToolToggle
+            key={t.name}
+            tool={t}
+            enabled={enabled}
+            disabled={streaming}
+            onToggle={toggle}
+            onConfigure={onConfigure}
+          />
         ))}
+
+        {grouped.servers.map((server) => {
+          const names = server.tools.map((t) => t.name)
+          const state = serverToggleState(enabled, names)
+          const open = Boolean(openServers[server.id])
+          const label = serverNames[server.id] ?? server.id
+          const serverCost = enabledToolCost(server.tools, enabled)
+          return (
+            <div key={server.id} className="rounded border border-edge/80 bg-ink/30 p-1.5">
+              <div className="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={state === 'on'}
+                  disabled={streaming}
+                  aria-label={`${label} tools`}
+                  ref={(el) => {
+                    if (el) el.indeterminate = state === 'mixed'
+                  }}
+                  onChange={() => void toggleServer(server.id)}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-xs text-slate-200">{label}</span>
+                    <span className="text-[11px] text-muted">
+                      {server.tools.length} tool{server.tools.length === 1 ? '' : 's'}
+                      {serverCost > 0 ? ` · ~${serverCost} tokens` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => setOpenServers((current) => ({ ...current, [server.id]: !open }))}
+                      className="ml-auto text-[11px] text-muted hover:text-slate-200"
+                    >
+                      {open ? 'Hide tools' : 'Show tools'}
+                    </button>
+                  </div>
+                  <span className="block text-[11px] leading-snug text-muted">
+                    MCP server. Asks before a tool runs.
+                  </span>
+                </div>
+              </div>
+              {open && (
+                <div className="mt-1.5 space-y-1 pl-5">
+                  {server.tools.map((t) => (
+                    <ToolToggle
+                      key={t.name}
+                      tool={t}
+                      enabled={enabled}
+                      disabled={streaming}
+                      onToggle={toggle}
+                      onConfigure={onConfigure}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
     </section>
   )
+}
+
+function ToolToggle({
+  tool,
+  enabled,
+  disabled,
+  onToggle,
+  onConfigure
+}: {
+  tool: ToolDefinition
+  enabled: string[]
+  disabled: boolean
+  onToggle: (name: string) => Promise<void>
+  onConfigure: () => void
+}): React.JSX.Element {
+  return (
+    <label className="flex gap-2">
+      <input
+        type="checkbox"
+        className="mt-0.5"
+        checked={enabled.includes(tool.name)}
+        disabled={disabled}
+        onChange={() => void onToggle(tool.name)}
+      />
+      <span>
+        <span className="text-xs text-slate-200">{tool.label}</span>
+        <span className="block text-[11px] leading-snug text-muted">{tool.description}</span>
+        {tool.source === 'mcp' && (
+          <span className="block text-[11px] text-muted">Asks before it runs.</span>
+        )}
+        {tool.name === 'web_search' && enabled.includes(tool.name) && <SearchProvider onConfigure={onConfigure} />}
+      </span>
+    </label>
+  )
+}
+
+/** Configured MCP names, so a group is labelled the way the user named the server. */
+function useMcpServerNames(): Record<string, string> {
+  const [names, setNames] = useState<Record<string, string>>({})
+  const loadTools = useChatStore((s) => s.loadTools)
+  useEffect(() => {
+    const apply = (configs: Array<{ id: string; name: string }>): void => {
+      const next: Record<string, string> = {}
+      for (const config of configs) next[config.id] = config.name
+      setNames(next)
+    }
+    void window.llama.mcp.list().then((snap) => apply(snap.configs)).catch(() => {})
+    return window.llama.mcp.onChanged((snap) => {
+      apply(snap.configs)
+      void loadTools()
+    })
+  }, [loadTools])
+  return names
 }
 
 /**

@@ -65,8 +65,8 @@ impl LaunchConfig {
             }
         }
         if let Some(mode) = &self.speculative {
-            if !matches!(mode.as_str(), "off" | "mtp" | "ngram" | "draft") {
-                return Err("speculative: expected off, mtp, ngram or draft".into());
+            if !matches!(mode.as_str(), "auto" | "off" | "mtp" | "ngram" | "draft") {
+                return Err("speculative: expected auto, off, mtp, ngram or draft".into());
             }
         }
         Ok(())

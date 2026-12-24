@@ -130,16 +130,26 @@ pub fn serve(command: &ServeCommand, env: &ServeEnv) -> Result<(), String> {
         let status = supervisor.status();
         if status.phase != "ready" {
             let saved = Saved { profiles: &profiles, model: command.model.as_deref(), api: &api, stop: env.stop, timeout: env.ready_timeout, say: env.say };
-            start_saved_launch(&supervisor, &saved, Some((&binary, env.ram_bytes)))?;
-        } else if let Some(model) = &command.model {
-            if !model_matches(&status, model) {
-                let loaded = status
-                    .config
-                    .as_ref()
-                    .map(|c| basename(&c.model_path))
-                    .unwrap_or_else(|| "the running server".into());
-                return Err(format!("{loaded} is already loaded. Stop it before serving {model}."));
+            start_saved_launch(&supervisor, &saved, Some((&binary, env.ram_bytes)), &settings, crate::speculation::Task::Chat)?;
+        } else {
+            if let Some(model) = &command.model {
+                if !model_matches(&status, model) {
+                    let loaded = status
+                        .config
+                        .as_ref()
+                        .map(|c| basename(&c.model_path))
+                        .unwrap_or_else(|| "the running server".into());
+                    return Err(format!("{loaded} is already loaded. Stop it before serving {model}."));
+                }
             }
+            relaunch_if_auto_needs_it(
+                &supervisor,
+                &settings,
+                &api,
+                env.stop,
+                env.ready_timeout,
+                crate::speculation::Task::Chat,
+            )?;
         }
         if env.stop.load(Ordering::SeqCst) {
             (env.say)("stopping");
@@ -169,7 +179,13 @@ struct Saved<'a> {
 /// Pick the saved launch, start it and wait for ready. With a binary and the
 /// machine's RAM it is first checked the way `serve` does: experts placed in
 /// RAM when they do not fit, and a launch that cannot fit refused.
-fn start_saved_launch(supervisor: &Supervisor, saved: &Saved, check: Option<(&BinaryInfo, u64)>) -> Result<(), String> {
+fn start_saved_launch(
+    supervisor: &Supervisor,
+    saved: &Saved,
+    check: Option<(&BinaryInfo, u64)>,
+    settings: &SettingsStore,
+    task: crate::speculation::Task,
+) -> Result<(), String> {
     let profile = pick_profile(&saved.profiles.list(), saved.model).ok_or_else(|| match saved.model {
         Some(model) => format!("No saved launch matches {model}. Launch that model in the app once."),
         None => "No model has been launched from the app yet. Launch one there once, then run this again.".to_string(),
@@ -180,8 +196,36 @@ fn start_saved_launch(supervisor: &Supervisor, saved: &Saved, check: Option<(&Bi
     }
     let name = profile.get("modelName").and_then(Value::as_str).unwrap_or("the model");
     (saved.say)(&format!("loading {name}"));
+    let binary = supervisor.binary_info();
+    let resolved = crate::speculation::resolve_for_config(&config, task, &settings.current(), &binary);
+    supervisor.set_launch_speculation(resolved);
     supervisor.start(config, saved.api.clone())?;
     wait_until_ready(supervisor, saved.stop, saved.timeout)
+}
+
+fn relaunch_if_auto_needs_it(
+    supervisor: &Supervisor,
+    settings: &SettingsStore,
+    api: &crate::types::LocalApiSettings,
+    stop: &AtomicBool,
+    timeout: Duration,
+    task: crate::speculation::Task,
+) -> Result<(), String> {
+    let status = supervisor.status();
+    let Some(config) = status.config.clone() else { return Ok(()) };
+    if status.phase != "ready" || !crate::speculation::is_auto(&config.speculative) {
+        return Ok(());
+    }
+    let binary = supervisor.binary_info();
+    let wanted = crate::speculation::resolve_for_config(&config, task, &settings.current(), &binary);
+    let current = supervisor.launch_speculation().unwrap_or_else(|| "off".into());
+    if wanted == current {
+        return Ok(());
+    }
+    supervisor.stop()?;
+    supervisor.set_launch_speculation(wanted);
+    supervisor.start(config, api.clone())?;
+    wait_until_ready(supervisor, stop, timeout)
 }
 
 /// Hold until asked to stop. A server that dies on its own ends the command
@@ -349,12 +393,26 @@ pub fn run(command: &RunCommand, env: &RunEnv) -> Result<i32, String> {
         let status = supervisor.status();
         if status.phase != "ready" {
             let saved = Saved { profiles: &profiles, model: command.model.as_deref(), api: &api, stop: env.stop, timeout: env.ready_timeout, say: env.say };
-            start_saved_launch(&supervisor, &saved, None)?;
+            start_saved_launch(
+                &supervisor,
+                &saved,
+                None,
+                &settings,
+                crate::speculation::Task::for_coding_mode(command.mode.as_str()),
+            )?;
         } else if let Some(model) = command.model.as_deref().filter(|model| !model_matches(&status, model)) {
             let loaded = status.config.as_ref().map(|c| basename(&c.model_path)).unwrap_or_else(|| "the running server".into());
             return Err(format!("{loaded} is already loaded. Quit and stop it before asking for {model}."));
         } else {
             (env.say)(&format!("using the model already running on port {}", status.port.unwrap_or(0)));
+            relaunch_if_auto_needs_it(
+                &supervisor,
+                &settings,
+                &api,
+                env.stop,
+                env.ready_timeout,
+                crate::speculation::Task::for_coding_mode(command.mode.as_str()),
+            )?;
         }
         if env.stop.load(Ordering::SeqCst) {
             return Ok(1);
