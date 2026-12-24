@@ -22,9 +22,9 @@ import {
   HELD_THIS_STEP,
   SEARCH_CLOSED,
   SEARCH_RATE_LIMITED,
-  WEB_SEARCH,
   partitionSearches,
   searchOpen,
+  toolsForReplyRound,
   type SearchBudget
 } from '@shared/searchBudget.js'
 import { inOrder } from '@shared/inOrder.js'
@@ -579,12 +579,11 @@ async function runCompletion(
       let failed = false
       // The round that used to stop with an error is one more generation,
       // with nothing to call, so the person gets an answer from what came back.
+      // Search budget is enforced when a call arrives, not by dropping
+      // web_search from this list: a changed tool list invalidates llama.cpp's
+      // prompt cache and the next round re-reads the whole prompt.
       const forceAnswer = round === MAX_TOOL_ROUNDS
-      const roundSpec = forceAnswer
-        ? []
-        : searchOpen(budget)
-          ? toolSpec
-          : toolSpec.filter((tool) => tool.function.name !== WEB_SEARCH)
+      const roundSpec = toolsForReplyRound(toolSpec, forceAnswer)
 
       await streamChat(
         baseUrl,
