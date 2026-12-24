@@ -270,7 +270,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
           speculative: draft.speculative ?? 'auto',
           draftModelPath: draft.draftModelPath ?? null,
           mmprojPath: draft.mmprojPath,
-          mmprojOffload: draft.mmprojOffload ?? true
+          mmprojOffload: draft.mmprojOffload ?? true,
+          autoFit: draft.autoFit
         })
       })
     } catch {

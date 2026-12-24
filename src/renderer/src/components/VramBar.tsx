@@ -56,6 +56,13 @@ export function VramBar({ plan }: { plan: VramPlanView }): React.JSX.Element {
         )}
       </p>
 
+      {plan.kvCacheAuto && (
+        <p className="mt-2 rounded border border-sky-800 bg-sky-950/40 p-2 text-[11px] text-sky-200">
+          KV cache is q8_0 for K and V, chosen automatically because f16 would not fit
+          this context on the card. Quality matches f16; generation is a little slower.
+        </p>
+      )}
+
       {over && (
         <p className="mt-2 rounded border border-rose-800 bg-rose-950/50 p-2 text-[11px] text-rose-200">
           This exceeds free VRAM and will likely fail to allocate. Reduce GPU layers
