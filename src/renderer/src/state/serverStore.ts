@@ -267,7 +267,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
           cacheTypeV: draft.cacheTypeV,
           parallel: draft.parallel,
           cpuMoeLayers: draft.cpuMoeLayers,
-          speculative: draft.speculative ?? 'off',
+          speculative: draft.speculative ?? 'auto',
           draftModelPath: draft.draftModelPath ?? null,
           mmprojPath: draft.mmprojPath,
           mmprojOffload: draft.mmprojOffload ?? true
@@ -356,7 +356,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
 
     if (profile) {
       set((s) => ({
-        draft: { ...s.draft, ...profile.config, modelPath },
+        draft: { ...s.draft, ...profile.config, modelPath, speculative: profile.config.speculative ?? 'auto' },
         profile,
         profileApplied: true
       }))
@@ -377,7 +377,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
       // Where the projector goes, when no profile says: on the GPU only if the
       // model still has room there for the context coding runs need (#147).
       set((s) => ({
-        draft: { ...s.draft, modelPath, mmprojPath: projector, mmprojOffload: placement?.onGpu ?? true },
+        draft: { ...s.draft, modelPath, mmprojPath: projector, mmprojOffload: placement?.onGpu ?? true, speculative: 'auto' },
         projectorChoice: placement?.why ?? null,
         shared,
         sharedApplied: false

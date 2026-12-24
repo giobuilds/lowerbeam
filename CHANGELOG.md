@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Speculative decoding defaults to Auto. Coding edits turn on n-gram lookup, which needs no extra model; prose chat leaves speculation off unless a measurement showed it did not slow the story, or you pick a kind yourself. Auto stays off when enabling it would shrink the context `--fit` chooses below 16,384 tokens.
+
 ### Fixed
 
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.

@@ -225,7 +225,10 @@ pub fn speculation_bytes(input: &PlanInput, spec: &Speculation) -> (f64, String)
     };
     let compute = compute_buffer_bytes(meta, input.ubatch, input.compute_profile).unwrap_or(0.0);
     match spec {
-        Speculation::Ngram => (0.0, "speculation: n-gram lookup, no VRAM".into()),
+        Speculation::Ngram => (
+            crate::speculation::NGRAM_MIB * MIB,
+            format!("speculation: n-gram lookup, ~{} MiB", crate::speculation::NGRAM_MIB as i64),
+        ),
         Speculation::Mtp => {
             let heads = meta.unused_bytes.unwrap_or(0) as f64;
             let kv = kv_cache_bytes(

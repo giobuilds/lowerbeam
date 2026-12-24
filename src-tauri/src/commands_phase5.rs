@@ -114,6 +114,10 @@ pub fn coding_start(state: State<AppState>, req: Value) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
         let req: crate::coding::CodingStartRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
+        runtime.prepare_speculation(
+            &state.settings,
+            crate::speculation::Task::for_coding_mode(&req.mode),
+        )?;
         let status = runtime.supervisor.status();
         if status.phase != "ready" {
             return Err("Start a model on the Server tab first: a coding run needs one loaded.".into());
@@ -585,7 +589,18 @@ pub fn models_measure_speculation(app: AppHandle, state: State<AppState>, config
         let on_progress = |step: &str| {
             let _ = app.emit("models:measure-speculation-progress", step);
         };
-        crate::spec_measure::measure(config, &on_progress, &launch)
+        let result = crate::spec_measure::measure(config.clone(), &on_progress, &launch)?;
+        let mut measures = state
+            .settings
+            .current()
+            .get("speculationMeasures")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if let Some(object) = measures.as_object_mut() {
+            object.insert(config.model_path.clone(), result.clone());
+        }
+        let _ = state.settings.patch(&json!({ "speculationMeasures": measures }));
+        Ok(result)
     })())
 }
 

@@ -62,7 +62,7 @@ pub type Launch<'a> = dyn Fn(&LaunchConfig, &dyn Fn(&str)) -> Result<Launched, S
 /// Both launches and both requests. Refuses a second measurement while one runs.
 pub fn measure(config: LaunchConfig, on_progress: &dyn Fn(&str), launch: &Launch<'_>) -> Result<Value, String> {
     let mode = config.speculative.clone().unwrap_or_else(|| "off".into());
-    if mode == "off" {
+    if mode == "off" || mode == "auto" {
         return Err("Choose a kind of speculative decoding to measure.".into());
     }
     if MEASURING.swap(true, Ordering::SeqCst) {
