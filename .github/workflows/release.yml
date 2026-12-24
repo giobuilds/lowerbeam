@@ -57,13 +57,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
-      # Creating the release and uploading its files. A dry run only reads.
-      contents: ${{ startsWith(github.ref, 'refs/tags/') && 'write' || 'read' }}
+      # Creating the release and uploading its files.
+      contents: write
     steps:
       - uses: actions/checkout@v5
         with:
           # The whole history, to check the tag is on main's own line.
-          fetch-depth: ${{ startsWith(github.ref, 'refs/tags/') && 0 || 1 }}
+          fetch-depth: 0
 
       - uses: actions/setup-node@v5
         with:
