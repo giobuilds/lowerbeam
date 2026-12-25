@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { DEFAULT_TERMS, sameTerms, type ChangeSet, type CodingRunSummary, type GitState, type GrantTerms, type JournalEvent } from '@shared/coding.js'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { DEFAULT_TERMS, groupCodingConversations, sameTerms, type ChangeSet, type CodingRunSummary, type GitState, type GrantTerms, type JournalEvent } from '@shared/coding.js'
 import { useCodingStore } from '../state/codingStore.js'
 import { verdictFor, type CapabilityStatus } from '@shared/capability.js'
 import { isTestPath, type CommandEvidence } from '@shared/evidence.js'
@@ -7,23 +7,20 @@ import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 import { renderMarkdown } from '../api/markdown.js'
 
-/**
- * The Coding tab, Stage 1: one project, one question, and the journal of what
- * the model did to answer it.
- *
- * Everything shown here is a rendering of the run's journal — the same record
- * that survives a reload and a crash. The access mode is fixed at "inspect"
- * because that is all Stage 1 can do: list, search and read, inside the
- * project, nothing else.
- */
+/** A project conversation is a sequence of independent, journalled runs. */
 export function Coding(): React.JSX.Element {
   const init = useCodingStore((s) => s.init)
   const project = useCodingStore((s) => s.project)
   const pickProject = useCodingStore((s) => s.pickProject)
   const runs = useCodingStore((s) => s.runs)
-  const activeRunId = useCodingStore((s) => s.activeRunId)
+  const activeConversationId = useCodingStore((s) => s.activeConversationId)
+  const newConversation = useCodingStore((s) => s.newConversation)
+  const starting = useCodingStore((s) => s.starting)
   const open = useCodingStore((s) => s.open)
-  const remove = useCodingStore((s) => s.remove)
+  const remove = useCodingStore((s) => s.removeConversation)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const timeline = useRef<HTMLDivElement>(null)
+  const pinned = useRef(true)
   const error = useCodingStore((s) => s.error)
   const clearError = useCodingStore((s) => s.clearError)
   const loadCapability = useCodingStore((s) => s.loadCapability)
@@ -32,7 +29,19 @@ export function Coding(): React.JSX.Element {
     void init()
   }, [init])
 
-  const active = runs.find((r) => r.id === activeRunId) ?? null
+  const conversations = useMemo(() => groupCodingConversations(runs), [runs])
+  const active = conversations.find((c) => c.id === activeConversationId) ?? null
+  const projects = useMemo(() => [...new Set([...(project ? [project] : []), ...conversations.map((c) => c.projectRoot)])], [project, conversations])
+  const latest = active?.runs.at(-1)
+  useEffect(() => {
+    const el = timeline.current
+    pinned.current = true
+    if (el) el.scrollTop = el.scrollHeight
+  }, [activeConversationId, latest?.id])
+  useEffect(() => {
+    const el = timeline.current
+    if (el && pinned.current) el.scrollTop = el.scrollHeight
+  }, [latest?.outcome, latest?.answer])
   // The model a run would use: in a router, the one picked in the header.
   const modelPath = useServerStore((s) => (s.status?.phase === 'ready' ? (servedModel(s.status, s.activeModel)?.modelPath ?? null) : null))
   const window_ = useServerStore((s) => (s.status?.phase === 'ready' ? (servedModel(s.status, s.activeModel)?.contextPerSlot ?? null) : null))
@@ -49,6 +58,7 @@ export function Coding(): React.JSX.Element {
           <p className="text-[11px] font-medium text-muted">Project</p>
           <button
             type="button"
+            disabled={starting}
             onClick={() => void pickProject()}
             title={project ?? 'Choose a project folder'}
             className="mt-1 w-full truncate rounded border border-edge px-2 py-1 text-left text-xs text-slate-200 hover:border-accent"
@@ -56,38 +66,56 @@ export function Coding(): React.JSX.Element {
             {project ? project.split('/').slice(-2).join('/') : 'Choose a folder…'}
           </button>
           <ModeBadge />
+          <button type="button" disabled={!project || starting} onClick={() => void newConversation()}
+            className="mt-3 w-full rounded-md border border-edge px-3 py-1.5 text-xs hover:border-accent hover:text-accent disabled:opacity-40">
+            + New conversation
+          </button>
         </div>
-        <ul className="min-h-0 flex-1 overflow-y-auto">
-          {runs.length === 0 && <li className="p-3 text-[11px] text-muted">No runs yet.</li>}
-          {[...runs].reverse().map((run) => (
-            <li key={run.id} className="group relative border-b border-edge">
-              <button
-                type="button"
-                onClick={() => void open(run.id)}
-                className={`block w-full px-3 py-2 text-left hover:bg-ink/60 ${
-                  run.id === activeRunId ? 'bg-ink' : ''
-                }`}
-              >
-                <p className="truncate pr-4 text-xs text-slate-200">{run.task}</p>
-                <p className="mt-0.5 truncate pr-4 text-[11px] text-muted">
-                  <Outcome outcome={run.outcome} /> · {run.model}
-                </p>
-              </button>
-              <button
-                type="button"
-                title={run.outcome === 'running' ? 'Stop this run before deleting it.' : 'Delete run'}
-                onClick={() => void remove(run.id)}
-                className="absolute right-1 top-1 opacity-0 rounded px-1.5 text-[11px] text-muted hover:text-rose-300 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:opacity-100"
-              >
-                ✕
-              </button>
-            </li>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {conversations.length === 0 && <p className="p-3 text-[11px] text-muted">No conversations yet.</p>}
+          {projects.map((root) => (
+            <div key={root} className="border-b border-edge py-2">
+              <p title={root} className="truncate px-3 pb-1 text-[11px] font-medium text-muted">{root.split('/').slice(-2).join('/')}</p>
+              <ul>
+                {conversations.filter((c) => c.projectRoot === root).map((conversation) => {
+                  const last = conversation.runs[conversation.runs.length - 1]
+                  const running = conversation.runs.some((run) => run.outcome === 'running')
+                  return (
+                    <li key={conversation.id} className="group relative">
+                      <button
+                        type="button"
+                        disabled={starting}
+                        onClick={() => { setConfirmDelete(null); void open(conversation.id) }}
+                        aria-current={conversation.id === activeConversationId ? 'true' : undefined}
+                        className={`block w-full px-3 py-2 text-left hover:bg-ink/60 ${conversation.id === activeConversationId ? 'bg-ink' : ''}`}
+                      >
+                        <p className="truncate pr-4 text-xs text-slate-200">{conversation.title}</p>
+                        <p className="mt-0.5 truncate pr-4 text-[11px] text-muted"><Outcome outcome={last?.outcome ?? 'error'} /> · {conversation.runs.length} turn{conversation.runs.length === 1 ? '' : 's'}</p>
+                      </button>
+                      {confirmDelete === conversation.id ? (
+                        <div className="px-3 pb-2 text-[11px]">
+                          <p className="text-rose-300">Delete this conversation and its run copies? Applied project files will stay.</p>
+                          <button type="button" disabled={starting || running} onClick={() => { setConfirmDelete(null); void remove(conversation.id) }} className="mr-3 text-rose-300 hover:underline">Delete</button>
+                          <button type="button" onClick={() => setConfirmDelete(null)} className="text-muted hover:underline">Cancel</button>
+                        </div>
+                      ) : (
+                        <button type="button" disabled={starting || running} aria-label={`Delete conversation: ${conversation.title}`}
+                          title={running ? 'Stop this run before deleting it.' : 'Delete conversation'}
+                          onClick={() => setConfirmDelete(conversation.id)}
+                          className="absolute right-1 top-1 opacity-0 rounded px-1.5 text-[11px] text-muted hover:text-rose-300 group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-30">
+                          ✕
+                        </button>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
           ))}
-        </ul>
+        </div>
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <Composer disabled={!project || !modelName} modelName={modelName ?? null} />
         {error && (
           <p role="alert"
             onClick={clearError}
@@ -96,9 +124,16 @@ export function Coding(): React.JSX.Element {
             {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {active ? <Run run={active} /> : <Empty hasProject={Boolean(project)} hasModel={Boolean(modelName)} />}
+        <div className="border-b border-edge px-4 py-2 text-xs text-muted">
+          {active?.title ?? 'New coding conversation'}{project && <span title={project}> · {project.split('/').pop()}</span>}
         </div>
+        <div ref={timeline} onScroll={(event) => {
+          const el = event.currentTarget
+          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 180
+        }} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          {active ? active.runs.map((run) => <Run key={run.id} run={run} newest={run.id === latest?.id} />) : <Empty hasProject={Boolean(project)} hasModel={Boolean(modelName)} />}
+        </div>
+        <Composer disabled={!project || !modelName} modelName={modelName ?? null} />
       </section>
     </div>
   )
@@ -111,12 +146,13 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
   const cancel = useCodingStore((s) => s.cancel)
   const mode = useCodingStore((s) => s.mode)
   const running = useCodingStore((s) => s.runs.some((r) => r.outcome === 'running'))
+  const starting = useCodingStore((s) => s.starting)
   // The model is being measured: it is not shared with a run until that ends.
   const measuring = useCodingStore((s) => s.measure?.state === 'running')
-  const disabled = noProjectOrModel || measuring
+  const disabled = noProjectOrModel || measuring || starting
 
   return (
-    <div className="border-b border-edge px-4 py-3">
+    <div className="border-t border-edge px-4 py-3">
       <div className="flex gap-2">
         <textarea
           aria-label="Task"
@@ -131,7 +167,7 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
           disabled={disabled || running}
           placeholder={
             modelName
-              ? 'Ask something about this project — where is…, why does…'
+              ? 'Ask or follow up about this project…'
               : 'Start a model on the Server tab first'
           }
           rows={2}
@@ -152,13 +188,13 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
             disabled={disabled || !task.trim()}
             className="rounded-md bg-accent px-4 text-sm font-medium text-ink disabled:opacity-40"
           >
-            Ask
+            {starting ? 'Starting…' : 'Send'}
           </button>
         )}
       </div>
       <div className="mt-2 flex items-center gap-3">
-        <ModeToggle disabled={running} />
-        <TermsRow disabled={running} />
+        <ModeToggle disabled={running || starting} />
+        <TermsRow disabled={running || starting} />
         {modelName && (
           <p className="text-[11px] text-muted">
             Using <span className="text-slate-300">{modelName}</span>. <Measured />{' '}
@@ -170,8 +206,8 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
           </p>
         )}
       </div>
-      <HarnessRow disabled={running} />
-      {modelName && <MeasureBar runBusy={running} />}
+      <HarnessRow disabled={running || starting} />
+      {modelName && <MeasureBar runBusy={running || starting} />}
     </div>
   )
 }
@@ -511,16 +547,17 @@ function Refused({ run, events }: { run: CodingRunSummary; events: JournalEvent[
 }
 
 /** One run: its journal as a readable log, and its answer when it has one. */
-function Run({ run }: { run: CodingRunSummary }): React.JSX.Element {
+function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React.JSX.Element {
+  const [review, setReview] = useState(false)
   // The default lives outside the selector: `?? []` inside it would hand the
   // store a new array on every call, which it reads as a change, forever.
   const events = useCodingStore((s) => s.events[run.id]) ?? NO_EVENTS
   const answerHtml = useMemo(() => (run.answer ? renderMarkdown(run.answer) : ''), [run.answer])
 
   return (
-    <div className="mx-auto max-w-3xl">
+    <div className="mx-auto mb-6 max-w-3xl border-b border-edge pb-6 last:border-b-0">
       <div className="mb-3 flex items-baseline gap-3">
-        <h2 className="text-sm font-medium text-slate-100">{run.task}</h2>
+        <h2 className="whitespace-pre-wrap break-words text-sm font-medium text-slate-100">{run.task}</h2>
         <span className="ml-auto text-[11px] text-muted">
           <Outcome outcome={run.outcome} />
           {run.finishedAt && ` · ${Math.round((run.finishedAt - run.startedAt) / 1000)}s · ${run.rounds} rounds`}
@@ -532,7 +569,9 @@ function Run({ run }: { run: CodingRunSummary }): React.JSX.Element {
       <TermsHeld terms={run.grant} masked={run.masked ?? []} />
       <Refused run={run} events={events} />
 
-      <ol className="space-y-1 rounded border border-edge bg-panel p-3 font-mono text-[11px] leading-snug">
+      <details className="rounded border border-edge bg-panel p-2 text-[11px] text-muted">
+        <summary className="cursor-pointer select-none">{run.outcome === 'running' ? 'Working…' : 'Tool activity'} · {events.length} events</summary>
+        <ol className="mt-2 space-y-1 p-1 font-mono leading-snug">
         {events.map((e) => (
           <Line key={e.seq} event={e} />
         ))}
@@ -541,7 +580,8 @@ function Run({ run }: { run: CodingRunSummary }): React.JSX.Element {
             <span className="inline-block h-3 w-1.5 animate-pulse bg-accent align-middle" /> working…
           </li>
         )}
-      </ol>
+        </ol>
+      </details>
 
       {run.answer && run.outcome !== 'running' && (
         <div className="mt-4">
@@ -555,8 +595,18 @@ function Run({ run }: { run: CodingRunSummary }): React.JSX.Element {
         </div>
       )}
 
-      {run.mode === 'run' && run.outcome !== 'running' && <EvidencePanel run={run} />}
-      {run.mode !== 'inspect' && run.outcome !== 'running' && <Changes run={run} />}
+      {run.mode !== 'inspect' && run.outcome !== 'running' && (
+        <>
+          {!newest && <button type="button" aria-expanded={review} onClick={() => setReview(!review)}
+            className="mt-3 rounded border border-edge px-2 py-1 text-xs text-muted hover:text-slate-200">{review ? 'Hide' : 'Review'} this turn's changes{run.mode === 'run' ? ' and tests' : ''}</button>}
+          {(newest || review) && (
+            <>
+              {run.mode === 'run' && <EvidencePanel run={run} />}
+              <Changes run={run} />
+            </>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -579,14 +629,15 @@ function Changes({ run }: { run: CodingRunSummary }): React.JSX.Element {
   const git = useGit(run.id, run.appliedAt)
 
   useEffect(() => {
-    if (!changes) void loadChanges(run.id)
+    if (changes === undefined) void loadChanges(run.id)
   }, [changes, loadChanges, run.id])
   // The message a commit would have, until the person writes their own.
   useEffect(() => {
     setCommitPlan((p) => (p.message ? p : { ...p, message: commitMessage(run.task) }))
   }, [run.task])
 
-  if (!changes) return <p className="mt-4 text-[11px] text-muted">Comparing with the baseline…</p>
+  if (changes === undefined) return <p className="mt-4 text-[11px] text-muted">Comparing with the baseline…</p>
+  if (changes === null) return <p className="mt-4 text-[11px] text-muted">No workspace copy remains for this turn.</p>
 
   return (
     <div className="mt-4">
@@ -613,7 +664,7 @@ function Changes({ run }: { run: CodingRunSummary }): React.JSX.Element {
               </button>
             )
           )}
-          <button type="button" disabled={busy || Boolean(run.appliedAt)} onClick={() => void discard(run.id)} className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-rose-300 disabled:opacity-50">
+          <button type="button" disabled={busy || Boolean(run.appliedAt)} title="Discard the copy, not any files already applied to the project." onClick={() => void discard(run.id)} className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-rose-300 disabled:opacity-50">
             Discard copy
           </button>
         </span>

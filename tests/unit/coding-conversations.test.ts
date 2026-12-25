@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict'
+import { DEFAULT_TERMS, groupCodingConversations, type CodingRunSummary, type CodingStartRequest, type JournalEvent } from '../../src/shared/coding.js'
+import { subscribeToCoding, useCodingStore } from '../../src/renderer/src/state/codingStore.js'
+
+const saved: CodingRunSummary[] = []
+const requests: CodingStartRequest[] = []
+const cancelled: string[] = []
+let onRuns: (runs: CodingRunSummary[]) => void = () => {}
+let onEvent: (event: JournalEvent) => void = () => {}
+let chosen = '/other'
+let counter = 0
+
+const makeRun = (req: CodingStartRequest): CodingRunSummary => {
+  const id = 'run-' + ++counter
+  return {
+    id, conversationId: req.conversationId ?? id, projectRoot: req.projectRoot,
+    task: req.task, mode: req.mode, model: 'fixture', grant: req.grant ?? DEFAULT_TERMS,
+    startedAt: counter, finishedAt: counter + 1, outcome: 'answered', answer: 'reply ' + counter,
+    appliedAt: null, denials: 0, rounds: 1
+  }
+}
+Object.assign(globalThis, {
+  window: { llama: { coding: {
+    list: async () => ({ runs: [...saved], lastProject: '/project' }),
+    sandbox: async () => ({ ok: false, reason: 'Fixture', toolchain: '' }),
+    measureState: async () => null,
+    pickProject: async () => chosen,
+    get: async (id: string) => [{ run: id, seq: 1 }],
+    start: async (req: CodingStartRequest) => {
+      requests.push(req)
+      const run = makeRun(req)
+      saved.push(run)
+      onEvent({ v: 1, run: run.id, seq: 2, ts: run.finishedAt!, type: 'run.finished',
+        outcome: 'answered', answer: run.answer, rounds: 1, ms: 1,
+        tokens: { promptTokens: 10, predictedTokens: 2 }, denials: 0 })
+      // The backend summary event arrives before the invocation resolves.
+      onRuns([...saved])
+      return { ...run, finishedAt: null, outcome: 'running' as const, answer: '' }
+    },
+    cancel: async (id: string) => { cancelled.push(id) },
+    remove: async (id: string) => { saved.splice(saved.findIndex((r) => r.id === id), 1); onRuns([...saved]) },
+    onRunsChanged: (fn: typeof onRuns) => { onRuns = fn; return () => {} },
+    onEvent: (fn: typeof onEvent) => { onEvent = fn; return () => {} },
+    onMeasure: () => () => {}
+  } } }
+})
+const stop = subscribeToCoding()
+const state = () => useCodingStore.getState()
+await state().init()
+assert.equal(state().project, '/project')
+state().setTask('First question')
+await state().start()
+const firstId = state().activeConversationId
+assert.equal(firstId, 'run-1')
+assert.equal(requests[0]!.conversationId, undefined)
+assert.equal(state().runs.length, 1)
+assert.equal(state().runs[0]!.outcome, 'answered')
+assert.deepEqual(state().events['run-1']!.map((e) => e.seq), [1, 2])
+state().setTask('Second question')
+await state().start()
+assert.equal(requests[1]!.conversationId, firstId)
+assert.equal(groupCodingConversations(state().runs).length, 1)
+assert.equal(groupCodingConversations(state().runs)[0]!.title, 'First question')
+assert.equal(groupCodingConversations(state().runs)[0]!.runs.length, 2)
+state().newConversation()
+assert.equal(state().activeConversationId, null)
+state().setTask('Independent question')
+await state().start()
+assert.equal(requests[2]!.conversationId, undefined)
+assert.equal(groupCodingConversations(state().runs).length, 2)
+await state().open(firstId!)
+assert.equal(state().project, '/project')
+assert.equal(state().activeConversationId, firstId)
+state().setTerms({ network: true, alsoRead: ['/extra'] })
+await state().pickProject()
+assert.equal(state().project, '/other')
+assert.equal(state().activeConversationId, null)
+assert.deepEqual(state().terms, DEFAULT_TERMS)
+state().setTask('Other project')
+await state().start()
+assert.equal(requests[3]!.projectRoot, '/other')
+assert.equal(requests[3]!.conversationId, undefined)
+await state().open(firstId!)
+assert.equal(state().project, '/project')
+assert.equal(state().activeConversationId, firstId)
+// Simulate restart: only the durable list remains.
+useCodingStore.setState({ runs: [], events: {}, initialized: false, activeConversationId: null, project: null })
+await state().init()
+assert.ok(groupCodingConversations(state().runs).some((group) => group.id === firstId && group.runs.length === 2))
+assert.equal(state().project, '/project')
+await state().open(firstId!)
+state().setTask('After restart')
+await state().start()
+assert.equal(requests[4]!.conversationId, firstId)
+assert.equal(groupCodingConversations(state().runs).find((c) => c.id === firstId)!.runs.length, 3)
+// A running turn in another conversation must still be the Stop target.
+const running = { ...saved[2]!, outcome: 'running' as const }
+onRuns(saved.map((r) => r.id === running.id ? running : r))
+await state().cancel()
+assert.deepEqual(cancelled, [running.id])
+onRuns([...saved])
+await state().removeConversation(firstId!)
+assert.equal(groupCodingConversations(state().runs).length, 2)
+assert.ok(!state().runs.some((run) => run.conversationId === firstId))
+const legacy = { ...saved[0]!, id: 'legacy', conversationId: undefined }
+assert.equal(groupCodingConversations([legacy])[0]!.id, 'legacy')
+stop()
+console.log('30 assertions passed')

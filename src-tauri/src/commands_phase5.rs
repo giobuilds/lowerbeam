@@ -135,7 +135,7 @@ pub fn coding_start(state: State<AppState>, req: Value) -> Value {
             model,
             status.config.as_ref().map(|config| config.model_path.as_str()),
         )?;
-        let _ = state.settings.patch(&json!({ "lastProject": req.project_root }));
+        let _ = state.settings.patch(&json!({ "lastProject": run.project_root }));
         Ok(json!({ "run": run, "identity": identity }))
     })())
 }

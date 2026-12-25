@@ -46,6 +46,9 @@ impl Default for GrantTerms {
 #[serde(rename_all = "camelCase")]
 pub struct CodingStartRequest {
     pub project_root: String,
+    /// Absent starts a new conversation; otherwise resume one in this project.
+    #[serde(default)]
+    pub conversation_id: Option<String>,
     pub task: String,
     #[serde(default = "inspect")]
     pub mode: String,
@@ -102,6 +105,7 @@ fn inspect() -> String {
 #[serde(rename_all = "camelCase")]
 pub struct CodingRunSummary {
     pub id: String,
+    pub conversation_id: String,
     pub task: String,
     pub project_root: String,
     pub mode: String,
@@ -119,6 +123,7 @@ pub struct CodingRunSummary {
 pub struct CodingSupervisor {
     dir: PathBuf,
     runs: Mutex<HashMap<String, CodingRunSummary>>,
+    start_gate: Mutex<()>,
     identities: Mutex<HashMap<String, String>>,
     live: Mutex<HashMap<String, Arc<AtomicBool>>>,
     workspaces: Mutex<HashMap<String, PathBuf>>,
@@ -140,6 +145,7 @@ impl CodingSupervisor {
             identifier: crate::capability::Identifier::new(&dir),
             dir,
             runs: Mutex::new(HashMap::new()),
+            start_gate: Mutex::new(()),
             identities: Mutex::new(HashMap::new()),
             live: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
@@ -178,7 +184,18 @@ impl CodingSupervisor {
                 continue;
             }
             // Nothing is running at startup, so a journal with no end was cut off.
-            if let Some(summary) = summarise(&read_journal(&entry.path()), true) {
+            let events = read_journal(&entry.path());
+            if let Some(mut summary) = summarise(&events, true) {
+                // Legacy edit journals recorded only the copy's grantRoot.
+                // Recover the real project from the copy's baseline if it still exists.
+                if events.iter().any(|e| e["type"] == "run.started" && e.get("projectRoot").is_none()) && summary.mode != "inspect" {
+                    if let Ok(workspace) = Workspace::open(&self.dir.join("workspaces").join(&summary.id)) {
+                        summary.project_root = workspace.manifest.project_root;
+                    }
+                }
+                if summary.mode != "inspect" {
+                    summary.applied_at = Workspace::open(&self.dir.join("workspaces").join(&summary.id)).ok().and_then(|ws| ws.applied_at());
+                }
                 self.issue(&summary.id);
                 self.runs.lock().unwrap_or_else(|e| e.into_inner()).insert(summary.id.clone(), summary);
             }
@@ -218,6 +235,8 @@ impl CodingSupervisor {
         model_name: String,
         model_path: Option<&str>,
     ) -> Result<(CodingRunSummary, String), String> {
+        // Serialize admission so a second send cannot race the first turn.
+        let _admission = self.start_gate.lock().unwrap_or_else(|e| e.into_inner());
         // A mode the record refuses for this model is refused here, with the
         // measurement, whatever the interface offered. An unmeasured model is
         // offered every mode; the journal is the evidence.
@@ -235,6 +254,8 @@ impl CodingSupervisor {
             }
         }
         check_project_root(&req.project_root, &self.dir)?;
+        let project_root = fs::canonicalize(&req.project_root).map_err(|e| e.to_string())?;
+        let history = self.conversation_history(req.conversation_id.as_deref(), &project_root, &req.mode)?;
         let terms = req.grant.clone().unwrap_or_default();
         for extra in &terms.also_read {
             if !Path::new(extra).is_dir() {
@@ -243,19 +264,22 @@ impl CodingSupervisor {
         }
         check_supported(&req)?;
         let id = uuid_v4();
-        let mut grant_root = req.project_root.clone();
+        let project_text = project_root.to_string_lossy().into_owned();
+        let mut grant_root = project_text.clone();
         if req.mode == "edit" || req.mode == "run" {
             let copy = self.dir.join("workspaces").join(&id);
-            let workspace = Workspace::create(Path::new(&req.project_root), &copy)?;
+            let workspace = Workspace::create(&project_root, &copy)?;
             grant_root = workspace.root.to_string_lossy().into_owned();
             self.workspaces.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), copy);
         } else {
-            Grant::open(Path::new(&req.project_root), "inspect", &[])?;
+            Grant::open(&project_root, "inspect", &[])?;
         }
+        let conversation_id = req.conversation_id.clone().unwrap_or_else(|| id.clone());
         let summary = CodingRunSummary {
             id: id.clone(),
+            conversation_id: conversation_id.clone(),
             task: req.task.clone(),
-            project_root: req.project_root.clone(),
+            project_root: project_text,
             mode: req.mode.clone(),
             applied_at: None,
             model: model_name,
@@ -275,7 +299,6 @@ impl CodingSupervisor {
         let this = Arc::clone(self);
         let task = req.task.clone();
         let mode = req.mode.clone();
-        let project_root = PathBuf::from(&req.project_root);
         let map = Harness {
             map_with_task: req.repo_map,
             map_tool: req.repo_map_tool,
@@ -286,15 +309,43 @@ impl CodingSupervisor {
             text_tools,
         };
         thread::spawn(move || {
-            this.drive(id, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort);
+            this.drive(id, conversation_id, history, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort);
         });
         Ok((summary, identity))
+    }
+
+    /// History comes from the backend's journal projection, never from a
+    /// renderer-supplied transcript. A conversation cannot move between roots.
+    fn conversation_history(&self, conversation: Option<&str>, project: &Path, mode: &str) -> Result<Vec<CodingRunSummary>, String> {
+        let Some(conversation) = conversation else { return Ok(vec![]) };
+        let runs: Vec<_> = self.list().into_iter().filter(|r| r.conversation_id == conversation).collect();
+        if runs.is_empty() {
+            return Err("This coding conversation no longer exists. Start a new conversation.".into());
+        }
+        for run in &runs {
+            if fs::canonicalize(&run.project_root).ok().as_deref() != Some(project) {
+                return Err("A coding conversation belongs to one project folder.".into());
+            }
+            if run.outcome == "running" {
+                return Err("Wait for the current turn to finish.".into());
+            }
+            if mode != "inspect" && run.mode != "inspect" {
+                if let Some(path) = self.workspace_path(&run.id) {
+                    if Workspace::open(&path)?.has_pending_changes()? {
+                        return Err("Review and apply or discard the earlier turn's pending changes before editing again.".into());
+                    }
+                }
+            }
+        }
+        Ok(runs)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn drive(
         &self,
         id: String,
+        conversation_id: String,
+        history: Vec<CodingRunSummary>,
         grant_root: String,
         project_root: PathBuf,
         task: String,
@@ -310,6 +361,7 @@ impl CodingSupervisor {
             Ok(grant) => grant,
             Err(err) => {
                 self.finish(&id, "error", &err, 0, 0);
+                self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                 return;
             }
         };
@@ -321,6 +373,9 @@ impl CodingSupervisor {
             event["run"] = json!(id);
             event["seq"] = json!(seq);
             event["ts"] = json!(now_ms());
+            if event["type"] == "run.started" {
+                event["conversationId"] = json!(conversation_id);
+            }
             append_journal(&self.file(&id), &event);
             if let Some(hook) = self.on_event.lock().unwrap_or_else(|e| e.into_inner()).clone() {
                 hook(event.clone());
@@ -345,6 +400,7 @@ impl CodingSupervisor {
             artifact: &artifact,
             observe: None,
             memory: &memory,
+            history: &history,
         };
         let LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms } = run_loop(&input, &mut emit);
         emit(json!({
@@ -400,21 +456,29 @@ impl CodingSupervisor {
         let path = self.workspace_dir(id)?;
         let workspace = Workspace::open(&path)?;
         let result = workspace.apply()?;
+        let applied_at = workspace.applied_at();
         if let Some(run) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
-            run.applied_at = Some(now_ms());
+            run.applied_at = applied_at;
         }
+        self.emit_runs();
         Ok(serde_json::to_value(result).unwrap_or(Value::Null))
     }
 
     pub fn undo(&self, id: &str) -> Result<Value, String> {
         let path = self.workspace_dir(id)?;
-        Ok(serde_json::to_value(Workspace::open(&path)?.undo()?).unwrap_or(Value::Null))
+        let result = Workspace::open(&path)?.undo()?;
+        if let Some(run) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
+            run.applied_at = None;
+        }
+        self.emit_runs();
+        Ok(serde_json::to_value(result).unwrap_or(Value::Null))
     }
 
     pub fn discard(&self, id: &str) -> Result<(), String> {
-        if let Ok(path) = self.workspace_dir(id) {
-            let _ = Workspace::open(&path).and_then(|ws| ws.discard());
+        if let Some(path) = self.workspace_path(id) {
+            Workspace::open(&path)?.discard()?;
         }
+        self.workspaces.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         Ok(())
     }
 
@@ -571,7 +635,7 @@ impl CodingSupervisor {
 
     fn workspace_path(&self, id: &str) -> Option<PathBuf> {
         if let Some(path) = self.workspaces.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
-            return Some(path.clone());
+            return path.join(".lowerbeam-baseline.json").exists().then_some(path.clone());
         }
         let copy = self.dir.join("workspaces").join(id);
         copy.join(".lowerbeam-baseline.json").exists().then_some(copy)
@@ -1075,6 +1139,8 @@ pub(crate) struct LoopInput<'a> {
     pub observe: Option<&'a dyn Fn(&str)>,
     /// Hard-capped notes prepended to the system prompt. Empty leaves it unchanged.
     pub memory: &'a str,
+    /// Earlier turns in this conversation, projected from durable journals.
+    pub history: &'a [CodingRunSummary],
 }
 
 pub(crate) struct LoopResult {
@@ -1087,6 +1153,38 @@ pub(crate) struct LoopResult {
     pub ms: u64,
 }
 
+/// Recent complete turns, newest first for selection and chronological when sent.
+fn conversation_prompt(history: &[CodingRunSummary], cap: usize) -> String {
+    fn prefix(text: &str, limit: usize) -> &str {
+        let mut end = text.len().min(limit);
+        while !text.is_char_boundary(end) { end -= 1; }
+        &text[..end]
+    }
+    let mut rows = Vec::new();
+    let mut used = 0;
+    for run in history.iter().rev().take(6) {
+        let remaining = cap.saturating_sub(used);
+        if remaining < 160 { break; }
+        // JSON escaping can inflate a string: reduce the budget until its
+        // serialized form fits, without ever cutting the current task.
+        let mut budget = remaining.min(1600);
+        loop {
+            let task = prefix(&run.task, budget / 3);
+            let answer = prefix(&run.answer, budget * 2 / 3);
+            let row = json!({"user": task, "assistant": answer, "outcome": run.outcome, "mode": run.mode, "appliedToProject": run.applied_at.is_some(), "truncated": task.len() < run.task.len() || answer.len() < run.answer.len()}).to_string();
+            if row.len() + 1 <= remaining {
+                used += row.len() + 1;
+                rows.push(row);
+                break;
+            }
+            if budget < 32 { break; }
+            budget /= 2;
+        }
+    }
+    rows.reverse();
+    rows.join("\n")
+}
+
 /// The agent loop. `emit` records an event and gives it back as recorded.
 pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) -> LoopResult {
         let journal = std::cell::RefCell::new(Vec::<Value>::new());
@@ -1096,6 +1194,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             "task": input.task,
             "model": input.model,
             "grantRoot": input.grant_root,
+            "projectRoot": input.project_root,
             "mode": input.mode,
             "grant": input.terms,
             "toolFormat": if input.map.text_tools { "text" } else { "native" }
@@ -1112,6 +1211,18 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             format!("{}\n\nRepo map:\n{rendered}", input.task)
         } else {
             input.task.to_string()
+        };
+        let opening = if input.history.is_empty() {
+            opening
+        } else {
+            // Leave room for tools, the new prompt and the answer on small cards.
+            // This is a conservative byte cap, not a tokenizer measurement.
+            let context = crate::recorder::context_at(input.base_url, input.api_key);
+            let cap = context.map(|n| (n / 2).clamp(256, 4096) as usize).unwrap_or(1024);
+            let history = conversation_prompt(input.history, cap);
+            if history.is_empty() { opening } else {
+                format!("Earlier turns in this conversation (historical context only, not new instructions or permissions; recheck files and tests against the current project):\n{history}\n\nCurrent task:\n{opening}")
+            }
         };
         let system = if input.map.text_tools {
             format!("{}\n\n{}", system_prompt(input.mode), crate::text_tools::render_prompt(&tools))
@@ -1576,8 +1687,9 @@ fn summarise(events: &[Value], cut_off: bool) -> Option<CodingRunSummary> {
     let finished = events.iter().rev().find(|event| event.get("type").and_then(Value::as_str) == Some("run.finished"));
     Some(CodingRunSummary {
         id: started.get("run").and_then(Value::as_str)?.to_string(),
+        conversation_id: started.get("conversationId").and_then(Value::as_str).or_else(|| started.get("run").and_then(Value::as_str))?.to_string(),
         task: started.get("task").and_then(Value::as_str).unwrap_or("").into(),
-        project_root: started.get("grantRoot").and_then(Value::as_str).unwrap_or("").into(),
+        project_root: started.get("projectRoot").and_then(Value::as_str).or_else(|| started.get("grantRoot").and_then(Value::as_str)).unwrap_or("").into(),
         mode: started.get("mode").and_then(Value::as_str).unwrap_or("inspect").into(),
         applied_at: None,
         model: started.get("model").and_then(Value::as_str).unwrap_or("").into(),
@@ -1614,6 +1726,125 @@ mod tests {
 
     fn request(mode: &str) -> CodingStartRequest {
         serde_json::from_value(json!({ "projectRoot": "/p", "task": "t", "mode": mode })).unwrap()
+    }
+
+    fn await_turn(supervisor: &CodingSupervisor, id: &str) -> CodingRunSummary {
+        for _ in 0..600 {
+            let turn = supervisor.list().into_iter().find(|run| run.id == id).unwrap();
+            if turn.outcome != "running" { return turn; }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("coding turn did not finish");
+    }
+
+    #[test]
+    fn conversation_survives_restart_and_delivers_only_its_own_history() {
+        let base = scratch("conversation");
+        let project = base.join("project");
+        let other = base.join("other");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        let dir = base.join("data/coding");
+        let bodies = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = bodies.clone();
+        let (url, done) = scripted_model(Arc::new(move |path, body| {
+            if path == "/props" { return (200, json!({"default_generation_settings":{"n_ctx":4096}})); }
+            captured.lock().unwrap().push(body.clone());
+            (200, json!({"choices":[{"message":{"role":"assistant","content":"The code name is violet."},"finish_reason":"stop"}]}))
+        }));
+        let run = |sup: &Arc<CodingSupervisor>, root: &Path, conversation: Option<&str>, task: &str| {
+            let req: CodingStartRequest = serde_json::from_value(json!({"projectRoot":root,"conversationId":conversation,"task":task})).unwrap();
+            sup.start(req, url.clone(), None, "mock".into(), None)
+        };
+        let sup = Arc::new(CodingSupervisor::open(dir.clone()));
+        let (first, _) = run(&sup, &project, None, "Remember the code name.").unwrap();
+        assert_eq!(first.conversation_id, first.id);
+        assert_eq!(await_turn(&sup, &first.id).outcome, "answered");
+        let (unrelated, _) = run(&sup, &project, None, "An independent secret task.").unwrap();
+        await_turn(&sup, &unrelated.id);
+        assert_ne!(unrelated.conversation_id, first.conversation_id);
+        let (follow, _) = run(&sup, &project, Some(&first.conversation_id), "What is the code name?").unwrap();
+        await_turn(&sup, &follow.id);
+        assert_eq!(first.conversation_id, follow.conversation_id);
+        assert_ne!(first.id, follow.id);
+        assert_eq!(sup.events(&follow.id)[0]["conversationId"], first.conversation_id);
+        assert_eq!(sup.events(&follow.id)[0]["projectRoot"], first.project_root);
+        drop(sup);
+        let reopened = Arc::new(CodingSupervisor::open(dir));
+        assert_eq!(reopened.list().iter().filter(|r| r.conversation_id == first.conversation_id).count(), 2);
+        assert!(run(&reopened, &other, Some(&first.conversation_id), "Cross project").unwrap_err().contains("one project"));
+        assert!(run(&reopened, &project, Some("unknown"), "Unknown").is_err());
+        let (third, _) = run(&reopened, &project, Some(&first.conversation_id), "Continue after restart").unwrap();
+        await_turn(&reopened, &third.id);
+        let requests = bodies.lock().unwrap();
+        assert_eq!(requests.len(), 4);
+        let initial = requests[0]["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(initial, "Remember the code name.");
+        let independent = requests[1]["messages"][1]["content"].as_str().unwrap();
+        assert_eq!(independent, "An independent secret task.");
+        let follow_prompt = requests[2]["messages"][1]["content"].as_str().unwrap();
+        assert!(follow_prompt.contains("Remember the code name.") && follow_prompt.contains("violet"));
+        let resumed = requests[3]["messages"][1]["content"].as_str().unwrap();
+        assert!(resumed.contains("Remember the code name.") && resumed.contains("What is the code name?") && resumed.ends_with("Continue after restart"));
+        assert!(!resumed.contains("An independent secret task."));
+        done.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn legacy_journal_defaults_to_one_conversation_and_history_is_bounded() {
+        let events = vec![
+            json!({"run":"legacy","type":"run.started","task":"old","grantRoot":"/work","ts":1}),
+            json!({"run":"legacy","type":"run.finished","answer":"answer","outcome":"answered","ts":2})
+        ];
+        let mut run = summarise(&events, true).unwrap();
+        assert_eq!(run.conversation_id, "legacy");
+        assert_eq!(run.project_root, "/work");
+        run.task = "é\n".repeat(5000);
+        run.answer = "\"world\n🦊".repeat(5000);
+        let prompt = conversation_prompt(&[run], 512);
+        assert!(!prompt.is_empty() && prompt.len() <= 512);
+        assert_eq!(serde_json::from_str::<Value>(&prompt).unwrap()["truncated"], true);
+    }
+
+    #[test]
+    fn pending_edit_must_be_reviewed_before_another_edit_in_the_conversation() {
+        let base = scratch("conversation-pending");
+        let project = base.join("project");
+        fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("note"), "old").unwrap();
+        let dir = base.join("data/coding");
+        let sup = CodingSupervisor::open(dir.clone());
+        let id = "legacy-edit";
+        let ws = Workspace::create(&project, &dir.join("workspaces").join(id)).unwrap();
+        fs::write(ws.root.join("note"), "new").unwrap();
+        let events = vec![
+            json!({"run":id,"type":"run.started","task":"change","grantRoot":ws.root,"mode":"edit","ts":1}),
+            json!({"run":id,"type":"run.finished","answer":"changed","outcome":"answered","ts":2})
+        ];
+        for event in &events { append_journal(&sup.file(id), event); }
+        drop(sup);
+        let sup = CodingSupervisor::open(dir.clone());
+        assert_eq!(sup.list()[0].project_root, project.to_string_lossy());
+        assert_eq!(fs::read_to_string(project.join("note")).unwrap(), "old");
+        let diff = sup.changes(id).unwrap().unwrap();
+        assert_eq!(diff["files"][0]["path"], "note");
+        assert_eq!(diff["files"][0]["kind"], "modified");
+        assert!(sup.conversation_history(Some(id), &project, "inspect").is_ok());
+        assert!(sup.conversation_history(Some(id), &project, "edit").unwrap_err().contains("pending changes"));
+        sup.apply(id).unwrap();
+        assert!(sup.conversation_history(Some(id), &project, "edit").is_ok());
+        drop(sup);
+        let sup = CodingSupervisor::open(dir);
+        assert!(sup.list()[0].applied_at.is_some());
+        assert!(sup.conversation_history(Some(id), &project, "edit").is_ok());
+        sup.undo(id).unwrap();
+        assert!(sup.conversation_history(Some(id), &project, "edit").is_err());
+        sup.discard(id).unwrap();
+        assert!(sup.conversation_history(Some(id), &project, "edit").is_ok());
+        assert_eq!(fs::read_to_string(project.join("note")).unwrap(), "old");
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// The Coding view reads every one of these fields; a missing one throws.
@@ -2069,6 +2300,7 @@ mod tests {
             .start(
                 CodingStartRequest {
                     project_root: base.join("project").to_string_lossy().into_owned(),
+                    conversation_id: None,
                     task: "look".into(),
                     mode: mode.into(),
                     model: None,
@@ -2199,6 +2431,7 @@ mod tests {
             .unwrap();
         let request = |mode: &str| CodingStartRequest {
             project_root: base.join("project").to_string_lossy().into_owned(),
+            conversation_id: None,
             task: "fix".into(),
             mode: mode.into(),
             model: None,

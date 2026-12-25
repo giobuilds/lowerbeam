@@ -3,6 +3,7 @@ import { DEFAULT_TERMS, type ApplyOptions, type ApplyResult, type ChangeSet, typ
 import type { CapabilityStatus, MeasureProgress } from '@shared/capability.js'
 import type { Evidence } from '@shared/evidence.js'
 import { useServerStore } from './serverStore.js'
+import { conversationId, groupCodingConversations } from '@shared/coding.js'
 
 /**
  * A projection of the coding supervisor's state — never a second engine.
@@ -15,7 +16,9 @@ import { useServerStore } from './serverStore.js'
 interface CodingState {
   project: string | null
   runs: CodingRunSummary[]
-  activeRunId: string | null
+  activeConversationId: string | null
+  initialized: boolean
+  starting: boolean
   /** Events per run, in sequence order, for the runs that have been opened. */
   events: Record<string, JournalEvent[]>
   task: string
@@ -35,7 +38,7 @@ interface CodingState {
   /** "Measure this model": the one running, or the last one this session. */
   measure: MeasureProgress | null
   /** An edit run's changes, once fetched; the last apply or undo result beside them. */
-  changes: Record<string, ChangeSet>
+  changes: Record<string, ChangeSet | null>
   /** What a run's commands show, once fetched. */
   evidence: Record<string, Evidence>
   applyResults: Record<string, ApplyResult>
@@ -61,18 +64,23 @@ interface CodingState {
   discard: (runId: string) => Promise<void>
   /** Remove one run from the list. A run that is still going is refused. */
   remove: (runId: string) => Promise<void>
+  removeConversation: (id: string) => Promise<void>
+  newConversation: () => void
   pickProject: () => Promise<void>
   setTask: (task: string) => void
   start: () => Promise<void>
   cancel: (runId?: string) => Promise<void>
-  open: (runId: string) => Promise<void>
+  open: (id: string) => Promise<void>
+  loadEvents: (runId: string) => Promise<void>
   clearError: () => void
 }
 
 export const useCodingStore = create<CodingState>((set, get) => ({
   project: null,
   runs: [],
-  activeRunId: null,
+  activeConversationId: null,
+  initialized: false,
+  starting: false,
   events: {},
   task: '',
   mode: 'inspect',
@@ -92,17 +100,31 @@ export const useCodingStore = create<CodingState>((set, get) => ({
 
   async init() {
     const { runs, lastProject } = await window.llama.coding.list()
-    set({ runs, project: lastProject })
+    const state = get()
+    set({ runs, initialized: true, project: state.initialized ? state.project : lastProject })
     void window.llama.coding.sandbox().then((sandbox) => set({ sandbox }))
     void window.llama.coding.measureState().then((measure) => set({ measure }))
-    // Reopen the newest run so a reload lands where the user was.
-    const newest = runs[runs.length - 1]
-    if (newest) await get().open(newest.id)
+    const conversations = groupCodingConversations(runs)
+    const active = conversations.find((c) => c.id === state.activeConversationId)
+    // New blank conversations are intentional; don't replace their draft on a tab switch.
+    if (active) await get().open(active.id)
+    else if (!state.initialized && conversations.length) {
+      const recent = conversations.find((c) => c.projectRoot === lastProject) ?? conversations[0]
+      if (recent) await get().open(recent.id)
+    } else if (state.activeConversationId) set({ activeConversationId: null })
   },
 
   async pickProject() {
+    if (get().starting) return
     const chosen = await window.llama.coding.pickProject()
-    if (chosen) set({ project: chosen, error: null })
+    if (chosen && chosen !== get().project && !get().starting) {
+      set({ project: chosen, activeConversationId: null, terms: DEFAULT_TERMS, task: '', error: null })
+    }
+  },
+
+  newConversation() {
+    if (get().starting) return
+    set({ activeConversationId: null, task: '', terms: DEFAULT_TERMS, error: null })
   },
 
   setTask(task) {
@@ -175,7 +197,7 @@ export const useCodingStore = create<CodingState>((set, get) => ({
 
   async loadChanges(runId) {
     const changes = await window.llama.coding.changes(runId)
-    if (changes) set({ changes: { ...get().changes, [runId]: changes } })
+    set({ changes: { ...get().changes, [runId]: changes } })
   },
 
   async loadEvidence(runId) {
@@ -224,9 +246,12 @@ export const useCodingStore = create<CodingState>((set, get) => ({
   },
 
   async discard(runId) {
-    await window.llama.coding.discard(runId)
-    const { [runId]: _gone, ...changes } = get().changes
-    set({ changes })
+    try {
+      await window.llama.coding.discard(runId)
+      set({ changes: { ...get().changes, [runId]: null }, error: null })
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
   },
 
   async remove(runId) {
@@ -243,23 +268,28 @@ export const useCodingStore = create<CodingState>((set, get) => ({
     const { [runId]: _applied, ...applyResults } = state.applyResults
     const { [runId]: _busy, ...busy } = state.busy
     const runs = state.runs.filter((r) => r.id !== runId)
-    const wasActive = state.activeRunId === runId
-    set({ events, changes, evidence, applyResults, busy, runs, error: null })
-    // The run on screen is gone: open the newest one still listed.
-    if (wasActive) {
-      const next = runs.at(-1)
-      if (next) await get().open(next.id)
-      else set({ activeRunId: null })
+    const activeConversationId = runs.some((run) => conversationId(run) === state.activeConversationId) ? state.activeConversationId : null
+    set({ events, changes, evidence, applyResults, busy, runs, activeConversationId, error: null })
+  },
+
+  async removeConversation(id) {
+    const turns = get().runs.filter((run) => conversationId(run) === id)
+    if (get().starting || turns.some((run) => run.outcome === 'running')) return
+    for (const turn of turns) {
+      await get().remove(turn.id)
+      if (get().error) break
     }
   },
 
   async start() {
-    const { project, task } = get()
-    if (!project || !task.trim()) return
+    const state = get()
+    const { project, task, activeConversationId } = state
+    if (!project || !task.trim() || state.starting || state.runs.some((r) => r.outcome === 'running') || state.measure?.state === 'running') return
+    set({ starting: true, error: null })
     try {
-      const state = get()
       const run = await window.llama.coding.start({
         projectRoot: project,
+        ...(activeConversationId ? { conversationId: activeConversationId } : {}),
         task: task.trim(),
         mode: state.mode,
         grant: state.terms,
@@ -270,28 +300,40 @@ export const useCodingStore = create<CodingState>((set, get) => ({
         snapshotTriggerShare: state.snapshotTriggerShare,
         snapshotKeepShare: state.snapshotKeepShare
       })
-      set({
-        runs: [...get().runs, run],
-        activeRunId: run.id,
-        events: { ...get().events, [run.id]: get().events[run.id] ?? [] },
+      // A runs-changed event can precede the start reply (even the finished
+      // event). Keep its newer summary and never insert the same run twice.
+      set((current) => ({
+        runs: current.runs.some((r) => r.id === run.id) ? current.runs : [...current.runs, run],
+        activeConversationId: conversationId(run),
+        project: run.projectRoot,
         task: '',
         error: null
-      })
+      }))
+      await get().loadEvents(run.id)
     } catch (err) {
       set({ error: (err as Error).message })
+    } finally {
+      set({ starting: false })
     }
   },
 
   async cancel(runId) {
-    const id = runId ?? get().activeRunId
+    const id = runId ?? get().runs.find((run) => run.outcome === 'running')?.id
     if (id) await window.llama.coding.cancel(id)
   },
 
-  async open(runId) {
-    set({ activeRunId: runId })
-    // Always fetch and merge: what arrived live may be missing its head — the
-    // first events race the reply that carries the run id — and the journal
-    // is the record, so it wins on any gap.
+  async open(id) {
+    if (get().starting) return
+    const conversation = groupCodingConversations(get().runs).find((c) => c.id === id)
+    if (!conversation) return
+    const state = get()
+    const switched = state.activeConversationId !== id
+    set({ activeConversationId: id, project: conversation.projectRoot, ...(switched ? { task: '', terms: DEFAULT_TERMS, error: null } : {}) })
+    await Promise.all(conversation.runs.map((run) => get().loadEvents(run.id)))
+  },
+
+  async loadEvents(runId) {
+    // Always fetch and merge: what arrived live may be missing its head.
     const fromDisk = await window.llama.coding.get(runId)
     const live = get().events[runId] ?? []
     const bySeq = new Map<number, JournalEvent>()
@@ -318,11 +360,9 @@ export function subscribeToCoding(): () => void {
     useCodingStore.setState({ events: { ...events, [event.run]: [...list, event] } })
   })
   const offRuns = window.llama.coding.onRunsChanged((runs) => {
-    const { activeRunId } = useCodingStore.getState()
-    const gone = activeRunId !== null && !runs.some((r) => r.id === activeRunId)
-    const next = gone ? (runs.at(-1) ?? null) : null
-    useCodingStore.setState(gone ? { runs, activeRunId: next?.id ?? null } : { runs })
-    if (next) void useCodingStore.getState().open(next.id)
+    const { activeConversationId } = useCodingStore.getState()
+    const gone = activeConversationId !== null && !runs.some((r) => conversationId(r) === activeConversationId)
+    useCodingStore.setState(gone ? { runs, activeConversationId: null } : { runs })
   })
   const offMeasure = window.llama.coding.onMeasure((measure) => {
     useCodingStore.setState({ measure })

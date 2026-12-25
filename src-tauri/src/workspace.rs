@@ -164,6 +164,25 @@ impl Workspace {
         })
     }
 
+    /// A later isolated edit may begin only after all earlier changes have
+    /// been applied (receipt matches the copy) or the copy has been discarded.
+    /// A partially applied or undone change remains pending across restarts.
+    pub fn has_pending_changes(&self) -> Result<bool, String> {
+        let receipt: serde_json::Value = fs::read_to_string(self.root.join(UNDO_DIR).join("record.json"))
+            .ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(serde_json::Value::Null);
+        Ok(self.changes()?.files.iter().any(|change| {
+            if change.kind == "symlink" { return true; }
+            let Some(entry) = receipt.get("entries").and_then(|entries| entries.get(&change.path)) else { return true; };
+            entry.get("after") != Some(&serde_json::json!(hash_file_or_null(&self.root.join(&change.path))))
+        }))
+    }
+
+    pub fn applied_at(&self) -> Option<u64> {
+        let receipt: serde_json::Value = serde_json::from_str(&fs::read_to_string(self.root.join(UNDO_DIR).join("record.json")).ok()?).ok()?;
+        if self.has_pending_changes().ok()? { return None; }
+        receipt.get("at").and_then(|v| v.as_u64())
+    }
+
     pub fn apply(&self) -> Result<ApplyResult, String> {
         let project = fs::canonicalize(&self.manifest.project_root).map_err(|e| e.to_string())?;
         let changes = self.changes()?;
