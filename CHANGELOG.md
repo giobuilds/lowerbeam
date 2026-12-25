@@ -23,6 +23,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.
+- Local GGUF models with generic or missing names now display their filename instead. (#287)
+- Completed downloads with missing files now display a muted status instead of a sucess green. (#288)
 
 ## [0.20.0] - 2026-12-23
 
