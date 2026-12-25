@@ -426,6 +426,8 @@ pub fn run(command: &RunCommand, env: &RunEnv) -> Result<i32, String> {
         let model = status.config.as_ref().map(|c| basename(&c.model_path)).unwrap_or_else(|| "model".into());
 
         (env.say)(&format!("{} {project}", command.mode.as_str()));
+        let mut request = request;
+        request.context_window = status.context_per_slot;
         let (run, _identity) = coding.start(
             request,
             format!("http://127.0.0.1:{port}"),

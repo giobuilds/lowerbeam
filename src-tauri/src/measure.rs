@@ -383,6 +383,7 @@ fn run_task(task: &MeasureTask, ctx: &MeasureContext, base: &Path) -> Result<Tas
             observe: Some(&observe),
             memory: "",
             history: &[],
+            context_window: None,
         },
         &mut emit,
     );

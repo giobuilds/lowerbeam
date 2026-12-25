@@ -113,7 +113,7 @@ pub fn coding_pick_read_root() -> Value {
 pub fn coding_start(state: State<AppState>, req: Value) -> Value {
     from_result((|| {
         let runtime = runtime(&state)?;
-        let req: crate::coding::CodingStartRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
+        let mut req: crate::coding::CodingStartRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
         runtime.prepare_speculation(
             &state.settings,
             crate::speculation::Task::for_coding_mode(&req.mode),
@@ -123,6 +123,7 @@ pub fn coding_start(state: State<AppState>, req: Value) -> Value {
             return Err("Start a model on the Server tab first: a coding run needs one loaded.".into());
         }
         let port = status.port.ok_or("The server has no port.")?;
+        req.context_window = if status.router.is_none() { status.context_per_slot } else { None };
         let model = status
             .config
             .as_ref()

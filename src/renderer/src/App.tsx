@@ -14,6 +14,7 @@ import { ContextMenu } from './components/ContextMenu.js'
 import { ToolSettings } from './components/ToolSettings.js'
 import { AppSettings } from './components/AppSettings.js'
 import { About } from './components/About.js'
+import { CodingHelp } from './components/CodingHelp.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
 import { ReaderPanel } from './components/ReaderPanel.js'
 import { subscribeToReader, useReaderStore } from './state/readerStore.js'
@@ -35,6 +36,7 @@ export default function App(): React.JSX.Element {
   const [showTools, setShowTools] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
+  const [showCodingHelp, setShowCodingHelp] = useState(false)
 
   const activeDownloads = useDownloadStore(
     (s) => s.jobs.filter((j) => j.state === 'running' || j.state === 'queued').length
@@ -58,6 +60,7 @@ export default function App(): React.JSX.Element {
         case 'tab:tuning': setTab('tuning'); break
         case 'tab:coding': setTab('coding'); break
         case 'help:flags': setShowFlags(true); break
+        case 'help:coding': setShowCodingHelp(true); break
         case 'tools:configure': setShowTools(true); break
         case 'settings:open': setShowSettings(true); break
         case 'help:about': setShowAbout(true); break
@@ -126,8 +129,8 @@ export default function App(): React.JSX.Element {
 
   // The pane draws over the window, so it has to stand down for a modal.
   useEffect(() => {
-    useReaderStore.getState().setHidden(showFlags || showTools || showSettings || showAbout)
-  }, [showFlags, showTools, showSettings, showAbout])
+    useReaderStore.getState().setHidden(showFlags || showTools || showSettings || showAbout || showCodingHelp)
+  }, [showFlags, showTools, showSettings, showAbout, showCodingHelp])
 
   // A reply is persisted when it finishes, so closing mid-generation would drop
   // whatever had streamed. Flush what is in flight before the window goes.
@@ -202,7 +205,7 @@ export default function App(): React.JSX.Element {
         ) : tab === 'tuning' ? (
           <Tuning />
         ) : tab === 'coding' ? (
-          <Coding />
+          <Coding onHelp={() => setShowCodingHelp(true)} />
         ) : (
           <div className="flex h-full">
             <LaunchPanel />
@@ -228,6 +231,7 @@ export default function App(): React.JSX.Element {
       {showTools && <ToolSettings onClose={() => setShowTools(false)} />}
       {showSettings && <AppSettings onClose={() => setShowSettings(false)} />}
       {showAbout && <About onClose={() => setShowAbout(false)} />}
+      {showCodingHelp && <CodingHelp onClose={() => setShowCodingHelp(false)} />}
       <ContextMenu />
     </div>
   )

@@ -6,9 +6,11 @@ import { isTestPath, type CommandEvidence } from '@shared/evidence.js'
 import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 import { renderMarkdown } from '../api/markdown.js'
+import { CodingContextMeter } from '../components/CodingContextMeter.js'
+import { codingContext } from '@shared/codingContext.js'
 
 /** A project conversation is a sequence of independent, journalled runs. */
-export function Coding(): React.JSX.Element {
+export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Element {
   const init = useCodingStore((s) => s.init)
   const project = useCodingStore((s) => s.project)
   const pickProject = useCodingStore((s) => s.pickProject)
@@ -18,6 +20,7 @@ export function Coding(): React.JSX.Element {
   const starting = useCodingStore((s) => s.starting)
   const open = useCodingStore((s) => s.open)
   const remove = useCodingStore((s) => s.removeConversation)
+  const [showSettings, setShowSettings] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const timeline = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -65,7 +68,6 @@ export function Coding(): React.JSX.Element {
           >
             {project ? project.split('/').slice(-2).join('/') : 'Choose a folder…'}
           </button>
-          <ModeBadge />
           <button type="button" disabled={!project || starting} onClick={() => void newConversation()}
             className="mt-3 w-full rounded-md border border-edge px-3 py-1.5 text-xs hover:border-accent hover:text-accent disabled:opacity-40">
             + New conversation
@@ -124,9 +126,18 @@ export function Coding(): React.JSX.Element {
             {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
           </p>
         )}
-        <div className="border-b border-edge px-4 py-2 text-xs text-muted">
-          {active?.title ?? 'New coding conversation'}{project && <span title={project}> · {project.split('/').pop()}</span>}
-        </div>
+        <header className="flex flex-wrap items-center gap-3 border-b border-edge px-4 py-2">
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium" title={active?.title}>
+            {active?.title ?? 'New coding conversation'}
+          </h2>
+          <CodingContextMeter key={latest?.id ?? 'new'} run={latest} currentLimit={window_} />
+          <button type="button" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}
+            className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-accent">
+            {showSettings ? 'Hide settings' : 'Settings'}
+          </button>
+        </header>
+        {showSettings && <CodingSettings onHelp={onHelp} modelName={modelName} />}
+
         <div ref={timeline} onScroll={(event) => {
           const el = event.currentTarget
           pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 180
@@ -144,7 +155,6 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
   const setTask = useCodingStore((s) => s.setTask)
   const start = useCodingStore((s) => s.start)
   const cancel = useCodingStore((s) => s.cancel)
-  const mode = useCodingStore((s) => s.mode)
   const running = useCodingStore((s) => s.runs.some((r) => r.outcome === 'running'))
   const starting = useCodingStore((s) => s.starting)
   // The model is being measured: it is not shared with a run until that ends.
@@ -192,24 +202,68 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
           </button>
         )}
       </div>
-      <div className="mt-2 flex items-center gap-3">
-        <ModeToggle disabled={running || starting} />
-        <TermsRow disabled={running || starting} />
-        {modelName && (
-          <p className="text-[11px] text-muted">
-            Using <span className="text-slate-300">{modelName}</span>. <Measured />{' '}
-            {mode === 'run'
-              ? 'Edits go to a copy; the model can run commands there in a sandbox with no network, and you apply the result, or not.'
-              : mode === 'edit'
-                ? 'Edits go to a copy of the project; you apply them, or not, from the Changes panel.'
-                : 'The model can list, search and read files in the project; it cannot change anything.'}
-          </p>
-        )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <ModeToggle disabled={running || starting || measuring} />
+        <ActiveGrants />
+        <MeasurementStatus />
       </div>
-      <HarnessRow disabled={running || starting} />
-      {modelName && <MeasureBar runBusy={running || starting} />}
     </div>
   )
+}
+
+/** Keep optional features close at hand, but off the conversation surface. */
+function CodingSettings({ onHelp, modelName }: { onHelp?: () => void; modelName: string | null }): React.JSX.Element {
+  const running = useCodingStore((s) => s.runs.some((r) => r.outcome === 'running'))
+  const starting = useCodingStore((s) => s.starting)
+  const measuring = useCodingStore((s) => s.measure?.state === 'running')
+  const busy = running || starting || measuring
+  return (
+    <div className="max-h-[45vh] shrink-0 space-y-3 overflow-y-auto border-b border-edge bg-panel px-4 py-3 text-xs">
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-medium text-slate-200">Coding settings</span>
+        {onHelp && <button type="button" onClick={onHelp} className="text-xs text-accent hover:underline">Coding guide</button>}
+      </div>
+      <section className="rounded border border-edge bg-ink/50 p-2.5">
+        <h3 className="mb-2 font-medium text-muted">Permissions</h3>
+        <TermsRow disabled={busy} />
+        <p className="mt-2 text-[11px] text-muted">Extra access applies only to the run's grant; changes in a copy still need Apply.</p>
+      </section>
+      <section className="rounded border border-edge bg-ink/50 p-2.5">
+        <h3 className="font-medium text-muted">Context</h3>
+        <HarnessRow disabled={busy} />
+      </section>
+      {modelName && <section className="rounded border border-edge bg-ink/50 p-2.5">
+        <h3 className="mb-1 font-medium text-muted">Model capability</h3>
+        <p className="text-[11px] text-muted"><Measured /></p>
+        <MeasureBar runBusy={running || starting} />
+      </section>}
+    </div>
+  )
+}
+
+/** Elevated permissions must remain visible when the settings panel is hidden. */
+function ActiveGrants(): React.JSX.Element | null {
+  const mode = useCodingStore((s) => s.mode)
+  const terms = useCodingStore((s) => s.terms)
+  const labels = [
+    ...(terms.alsoRead.length ? [`+${terms.alsoRead.length} read folder${terms.alsoRead.length === 1 ? '' : 's'}`] : []),
+    ...(mode === 'run' && terms.network ? ['Network allowed'] : []),
+    ...(mode === 'run' && terms.install ? ['Installs allowed'] : [])
+  ]
+  if (!labels.length) return null
+  return <span title={['Extra permissions for the next turn. See Coding settings.', ...terms.alsoRead].join('\n')}
+    className="rounded border border-amber-400/40 px-2 py-0.5 text-[11px] text-amber-200">{labels.join(' · ')}</span>
+}
+
+/** Measuring blocks sends, so progress and cancellation remain visible. */
+function MeasurementStatus(): React.JSX.Element | null {
+  const measure = useCodingStore((s) => s.measure)
+  const cancel = useCodingStore((s) => s.cancelMeasure)
+  if (measure?.state !== 'running') return null
+  return <div className="ml-auto flex items-center gap-2 text-[11px] text-muted">
+    <span role="status">Measuring model · {measure.done}/{measure.total}</span>
+    <button type="button" className="text-amber-200 hover:underline" onClick={() => void cancel()}>Stop measurement</button>
+  </div>
 }
 
 /**
@@ -289,7 +343,7 @@ function TermsRow({ disabled }: { disabled: boolean }): React.JSX.Element {
   )
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <span className="text-[11px] text-muted">Grant:</span>
+      <span className="text-[11px] text-muted">Extra read folders:</span>
       {terms.alsoRead.map((dir) => (
         <span key={dir} className="flex items-center gap-1 rounded bg-ink px-1.5 py-0.5 font-mono text-[10px] text-amber-200" title={`${dir} — readable, never written`}>
           reads {dir.split('/').slice(-2).join('/')}
@@ -297,10 +351,10 @@ function TermsRow({ disabled }: { disabled: boolean }): React.JSX.Element {
         </span>
       ))}
       <button type="button" disabled={disabled} onClick={() => void addReadRoot()} className="rounded border border-edge px-1.5 py-0.5 text-[11px] text-muted hover:text-slate-200 disabled:opacity-50" title="A folder outside the project the run may also read, never write.">
-        + folder to read
+        + Add folder
       </button>
-      {toggle('network', 'network', 'Commands in the sandbox may reach the network. Off, nothing outside the box is reachable.')}
-      {toggle('install', 'install', 'Commands may install dependencies: writes to node_modules land in the copy, on top of the project\u2019s tree, which is never changed. Usually needs the network too.')}
+      {toggle('network', 'Allow network', 'Commands in the sandbox may reach the network. Off, nothing outside the box is reachable.')}
+      {toggle('install', 'Allow dependency installs', 'Commands may install dependencies: writes to node_modules land in the copy, on top of the project\u2019s tree, which is never changed. Usually needs the network too.')}
     </div>
   )
 }
@@ -317,45 +371,45 @@ function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Elemen
   const share = (which: 'trigger' | 'keep', value: string): void => {
     const next = Number(value)
     if (value.trim() === '') return
-    setShare(which, next)
+    if (next >= 5 && next <= 95) setShare(which, next / 100)
   }
   return (
     <div className="mt-2 flex flex-wrap items-center gap-3 text-[11px] text-muted">
       <label className="flex items-center gap-1" title="A ranked map of the project with the task, and a repo_map tool.">
         <input type="checkbox" disabled={busy} checked={repoMap} onChange={(e) => setRepoMap(e.target.checked)} className="accent-emerald-300" />
-        Repo map
+        Project map
       </label>
       <label
         className="flex items-center gap-1"
         title="When the window fills, replace the middle turns with a checked snapshot. Off, a run that fills the window ends with the server's error."
       >
         <input type="checkbox" disabled={busy} checked={snapshot} onChange={(e) => setSnapshot(e.target.checked)} className="accent-emerald-300" />
-        Snapshot
+        Automatic compaction (snapshot)
       </label>
       {snapshot && (
         <>
           <label className="flex items-center gap-1" title="Compact once the next request would use this much of the window.">
-            Trigger
+            Trigger (%)
             <input
               type="number"
               disabled={busy}
-              min={0.05}
-              max={0.95}
-              step={0.05}
-              value={trigger}
+              min={5}
+              max={95}
+              step={5}
+              value={Math.round(trigger * 100)}
               onChange={(e) => share('trigger', e.target.value)}
               className="w-16 rounded border border-edge bg-ink px-1 py-0.5 text-[11px] text-slate-200"
             />
           </label>
           <label className="flex items-center gap-1" title="The newest share of turns left verbatim, besides the first two messages.">
-            Keep
+            Keep (%)
             <input
               type="number"
               disabled={busy}
-              min={0.05}
-              max={0.95}
-              step={0.05}
-              value={keep}
+              min={5}
+              max={95}
+              step={5}
+              value={Math.round(keep * 100)}
               onChange={(e) => share('keep', e.target.value)}
               className="w-16 rounded border border-edge bg-ink px-1 py-0.5 text-[11px] text-slate-200"
             />
@@ -375,31 +429,22 @@ function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
     const v = verdictFor(capability, value)
     return v.verdict === 'refused' ? v.evidence : null
   }
-  const option = (value: 'inspect' | 'edit' | 'run', label: string, off = false, why = ''): React.JSX.Element => (
-    <button
-      type="button"
-      disabled={disabled || off}
-      title={why}
-      onClick={() => setMode(value)}
-      aria-pressed={mode === value}
-      className={`rounded px-2 py-0.5 text-[11px] ${
-        mode === value ? 'bg-ink text-slate-100' : 'text-muted hover:text-slate-200'
-      } disabled:opacity-50`}
-    >
-      {label}
-    </button>
-  )
-  // The third mode is offered only where the box exists. Without it the
-  // button says why, and a run is refused by the main process as well.
-  // A mode the capability record refuses for this model is off, with the
-  // measurement as the reason; the main process refuses it as well.
   const runOff = refused('run') ?? (sandbox !== null && !sandbox.ok ? (sandbox.reason ?? 'Commands cannot be contained here.') : null)
+  const explanation = mode === 'inspect' ? 'Read only' : mode === 'edit' ? 'Edits in an isolated copy' : 'Edits and commands in a sandboxed copy'
   return (
-    <div role="group" aria-label="What the run may do" className="flex items-center gap-1 rounded border border-edge p-0.5">
-      {option('inspect', 'Inspect', refused('inspect') !== null, refused('inspect') ?? '')}
-      {option('edit', 'Edit in a copy', refused('edit') !== null, refused('edit') ?? '')}
-      {option('run', 'Edit and run', runOff !== null, runOff ?? (sandbox === null ? 'Checking whether commands can be contained…' : sandbox.toolchain))}
-    </div>
+    <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted">
+      Mode
+      <select aria-label="Coding mode" title={explanation} value={mode} disabled={disabled}
+        onChange={(event) => {
+          const value = event.target.value
+          if (value === 'inspect' || value === 'edit' || value === 'run') setMode(value)
+        }}
+        className="rounded border border-edge bg-panel px-2 py-1 text-xs text-slate-200 disabled:opacity-50">
+        <option value="inspect" disabled={refused('inspect') !== null} title={refused('inspect') ?? 'Read-only project access'}>Inspect (read only)</option>
+        <option value="edit" disabled={refused('edit') !== null} title={refused('edit') ?? 'Edit in a copy; review before applying'}>Edit in a copy</option>
+        <option value="run" disabled={runOff !== null} title={runOff ?? 'Commands in a sandboxed copy'}>Edit and run (sandbox)</option>
+      </select>
+    </label>
   )
 }
 
@@ -468,26 +513,6 @@ function summary(c: Extract<CapabilityStatus, { state: 'measured' }>): string {
   return `${c.record.name}, measured ${c.record.measured.on} under ${c.record.measured.build}, ${c.record.measured.launch.join(' ')}: ${families}. See ${c.record.measured.results}.`
 }
 
-function ModeBadge(): React.JSX.Element {
-  const mode = useCodingStore((s) => s.mode)
-  return mode === 'run' ? (
-    <p className="mt-2 text-[11px] text-muted">
-      <span className="rounded bg-ink px-1.5 py-0.5 text-rose-200">run</span> in a copy, in a sandbox —
-      no network, nothing reaches the project until you apply it
-    </p>
-  ) : mode === 'edit' ? (
-    <p className="mt-2 text-[11px] text-muted">
-      <span className="rounded bg-ink px-1.5 py-0.5 text-amber-200">edit</span> in a copy — nothing
-      reaches the project until you apply it
-    </p>
-  ) : (
-    <p className="mt-2 text-[11px] text-muted">
-      <span className="rounded bg-ink px-1.5 py-0.5 text-emerald-200">inspect</span> read-only, inside
-      this folder
-    </p>
-  )
-}
-
 function Empty({ hasProject, hasModel }: { hasProject: boolean; hasModel: boolean }): React.JSX.Element {
   return (
     <div className="flex h-full items-center justify-center">
@@ -541,7 +566,7 @@ function Refused({ run, events }: { run: CodingRunSummary; events: JournalEvent[
         ))}
         {refused.length > 8 && <li>… {refused.length - 8} more</li>}
       </ul>
-      <p className="mt-1 text-muted">If the task needs one of these, add the folder to the grant above and run again. Nothing is granted mid-run.</p>
+      <p className="mt-1 text-muted">If the task needs one of these, add the folder in Coding settings and run again. Nothing is granted mid-run.</p>
     </div>
   )
 }
@@ -553,6 +578,7 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
   // store a new array on every call, which it reads as a change, forever.
   const events = useCodingStore((s) => s.events[run.id]) ?? NO_EVENTS
   const answerHtml = useMemo(() => (run.answer ? renderMarkdown(run.answer) : ''), [run.answer])
+  const usage = useMemo(() => codingContext(events), [events])
 
   return (
     <div className="mx-auto mb-6 max-w-3xl border-b border-edge pb-6 last:border-b-0">
@@ -560,6 +586,7 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
         <h2 className="whitespace-pre-wrap break-words text-sm font-medium text-slate-100">{run.task}</h2>
         <span className="ml-auto text-[11px] text-muted">
           <Outcome outcome={run.outcome} />
+          {!newest && usage.compacted > 0 && <span className="ml-2 text-amber-200">Compacted{usage.compacted > 1 ? ` ×${usage.compacted}` : ''}</span>}
           {run.finishedAt && ` · ${Math.round((run.finishedAt - run.startedAt) / 1000)}s · ${run.rounds} rounds`}
           {run.denials > 0 && (
             <span className="ml-2 text-amber-300">{run.denials} reach{run.denials === 1 ? '' : 'es'} outside the grant refused</span>
@@ -977,6 +1004,8 @@ function Line({ event }: { event: JournalEvent }): React.JSX.Element | null {
           {event.action === 'stop' ? 'stopped' : 'nudged'} · {event.rule} · {event.count}
         </li>
       )
+    case 'snapshot.started':
+      return <li className="text-amber-200">compacting · {event.trigger === 'overflow' ? 'context overflow' : 'context filling'}</li>
     case 'snapshot':
       return (
         <li className={event.accepted ? 'text-amber-200/80' : 'text-rose-300'}>

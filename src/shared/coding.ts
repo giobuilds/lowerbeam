@@ -35,6 +35,9 @@ export type JournalEvent =
       grantRoot: string
       projectRoot?: string
       conversationId?: string
+      /** Actual per-slot context at the start; absent on legacy journals. */
+      contextWindow?: number | null
+      snapshotEnabled?: boolean
       mode?: CodingMode
       /** What the run may reach beyond the project, when anything. Absent means the defaults. */
       grant?: GrantTerms
@@ -163,6 +166,11 @@ export type JournalEvent =
       rule: 'same_call' | 'same_error' | 'same_text'
       key: string
       count: number
+    })
+  | (Base & {
+      /** The model is currently being asked to produce a checked snapshot. */
+      type: 'snapshot.started'
+      trigger: 'occupancy' | 'overflow'
     })
   | (Base & {
       /**

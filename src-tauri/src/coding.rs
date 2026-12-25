@@ -49,6 +49,9 @@ pub struct CodingStartRequest {
     /// Absent starts a new conversation; otherwise resume one in this project.
     #[serde(default)]
     pub conversation_id: Option<String>,
+    /// The supervisor's measured per-slot context, not a renderer setting.
+    #[serde(skip)]
+    pub context_window: Option<i64>,
     pub task: String,
     #[serde(default = "inspect")]
     pub mode: String,
@@ -299,6 +302,7 @@ impl CodingSupervisor {
         let this = Arc::clone(self);
         let task = req.task.clone();
         let mode = req.mode.clone();
+        let context_window = req.context_window;
         let map = Harness {
             map_with_task: req.repo_map,
             map_tool: req.repo_map_tool,
@@ -309,7 +313,7 @@ impl CodingSupervisor {
             text_tools,
         };
         thread::spawn(move || {
-            this.drive(id, conversation_id, history, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort);
+            this.drive(id, conversation_id, history, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort, context_window);
         });
         Ok((summary, identity))
     }
@@ -355,6 +359,7 @@ impl CodingSupervisor {
         base_url: String,
         api_key: Option<String>,
         abort: Arc<AtomicBool>,
+        context_window: Option<i64>,
     ) {
         let extra: Vec<PathBuf> = terms.also_read.iter().map(PathBuf::from).collect();
         let grant = match Grant::open(Path::new(&grant_root), &mode, &extra) {
@@ -401,6 +406,7 @@ impl CodingSupervisor {
             observe: None,
             memory: &memory,
             history: &history,
+            context_window,
         };
         let LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms } = run_loop(&input, &mut emit);
         emit(json!({
@@ -850,7 +856,7 @@ fn usage_of(response: &Value) -> Option<(u64, u64)> {
     let usage = response.get("usage")?;
     Some((
         usage.get("prompt_tokens").and_then(Value::as_u64)?,
-        usage.get("completion_tokens").and_then(Value::as_u64).unwrap_or(0),
+        usage.get("completion_tokens").and_then(Value::as_u64)?,
     ))
 }
 
@@ -1141,6 +1147,8 @@ pub(crate) struct LoopInput<'a> {
     pub memory: &'a str,
     /// Earlier turns in this conversation, projected from durable journals.
     pub history: &'a [CodingRunSummary],
+    /// Measured context for this run, if the server supervisor knows it.
+    pub context_window: Option<i64>,
 }
 
 pub(crate) struct LoopResult {
@@ -1189,12 +1197,22 @@ fn conversation_prompt(history: &[CodingRunSummary], cap: usize) -> String {
 pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) -> LoopResult {
         let journal = std::cell::RefCell::new(Vec::<Value>::new());
         let mut emit = |event: Value| journal.borrow_mut().push(emit(event));
+        // The existing supervisor readout is per slot, not the combined
+        // context of all parallel slots. Reuse it for the journal and for
+        // compaction; only ask /props as the old harness did when needed.
+        let context = input.context_window.filter(|n| *n > 0).or_else(|| {
+            if input.map.snapshot.is_some() || !input.history.is_empty() {
+                crate::recorder::context_at(input.base_url, input.api_key).filter(|n| *n > 0)
+            } else { None }
+        });
         emit(json!({
             "type": "run.started",
             "task": input.task,
             "model": input.model,
             "grantRoot": input.grant_root,
             "projectRoot": input.project_root,
+            "contextWindow": context,
+            "snapshotEnabled": input.map.snapshot.is_some(),
             "mode": input.mode,
             "grant": input.terms,
             "toolFormat": if input.map.text_tools { "text" } else { "native" }
@@ -1217,7 +1235,6 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         } else {
             // Leave room for tools, the new prompt and the answer on small cards.
             // This is a conservative byte cap, not a tokenizer measurement.
-            let context = crate::recorder::context_at(input.base_url, input.api_key);
             let cap = context.map(|n| (n / 2).clamp(256, 4096) as usize).unwrap_or(1024);
             let history = conversation_prompt(input.history, cap);
             if history.is_empty() { opening } else {
@@ -1247,7 +1264,6 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         let run_started = now_ms();
         let mut prompt_tokens = 0u64;
         let mut predicted_tokens = 0u64;
-        let context = input.map.snapshot.and_then(|_| crate::recorder::context_at(input.base_url, input.api_key));
         let mut previous_snapshot = None;
         let mut occupancy: Option<u64> = None;
         let mut appended_chars = 0usize;
@@ -1263,6 +1279,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             if let (Some(shares), Some(context), Some(occupied)) = (input.map.snapshot, context, occupancy) {
                 let projected = occupied as f64 + appended_chars as f64 / 3.0;
                 if projected > context as f64 * shares.trigger {
+                    emit(json!({"type":"snapshot.started","trigger":"occupancy"}));
                     let result = compact(input.base_url, input.api_key, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
                     budget = (budget + 2).min(MAX_ROUNDS + 4);
@@ -1275,6 +1292,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             let mut response = chat_complete(input.base_url, input.api_key, &messages, offered, grammar.as_deref());
             if let (Some(shares), Err(err)) = (input.map.snapshot, &response) {
                 if is_overflow(err) {
+                    emit(json!({"type":"snapshot.started","trigger":"overflow"}));
                     let result = compact(input.base_url, input.api_key, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     let accepted = result.is_ok();
                     emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
@@ -1847,6 +1865,29 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[test]
+    fn context_limit_for_new_turn_is_backend_owned() {
+        let base = scratch("context-window");
+        let project = base.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let dir = base.join("data/coding");
+        let sup = Arc::new(CodingSupervisor::open(dir));
+        let mut request: CodingStartRequest = serde_json::from_value(json!({
+            "projectRoot": project, "task": "read", "contextWindow": 99999
+        })).unwrap();
+        assert_eq!(request.context_window, None);
+        request.context_window = Some(8192);
+        let (url, done) = model_that_says("done");
+        let (run, _) = sup.start(request, url.clone(), None, "mock".into(), None).unwrap();
+        await_turn(&sup, &run.id);
+        let events = sup.events(&run.id);
+        assert_eq!(events[0]["contextWindow"], 8192);
+        assert_eq!(events[0]["snapshotEnabled"], false);
+        done.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
     /// The Coding view reads every one of these fields; a missing one throws.
     #[test]
     fn tool_results_carry_what_the_run_view_reads() {
@@ -1866,6 +1907,7 @@ mod tests {
         let response = json!({ "usage": { "prompt_tokens": 120, "completion_tokens": 30 } });
         assert_eq!(usage_of(&response), Some((120, 30)));
         assert_eq!(usage_of(&json!({})), None);
+        assert_eq!(usage_of(&json!({"usage":{"prompt_tokens":120}})), None);
         let with_tools = model_response_event(2, "  Looking at the config.  ", 1, Some((120, 30)), None, 900);
         assert_eq!(with_tools["say"], "Looking at the config.");
         assert_eq!(with_tools["usage"]["promptTokens"], 120);
@@ -1951,10 +1993,16 @@ mod tests {
         }));
         let (run, events) = drive_with("snapshot-overflow", "inspect", model, true, |_, _, _| {});
         assert_eq!((run.outcome.as_str(), run.answer.as_str()), ("answered", "done"));
+        let started = events.iter().find(|e| e["type"] == "run.started").unwrap();
+        assert_eq!(started["contextWindow"], 1_000_000);
+        assert_eq!(started["snapshotEnabled"], true);
+        let begin = events.iter().find(|e| e["type"] == "snapshot.started").unwrap();
+        assert_eq!(begin["trigger"], "overflow");
         let snapshots: Vec<&Value> = events.iter().filter(|e| e["type"] == "snapshot").collect();
         assert_eq!(snapshots.len(), 1, "{snapshots:?}");
         assert_eq!(snapshots[0]["trigger"], "overflow");
         assert_eq!(snapshots[0]["accepted"], true, "{:?}", snapshots[0]);
+        assert!(begin["seq"].as_u64().unwrap() < snapshots[0]["seq"].as_u64().unwrap());
         let bodies = bodies.lock().unwrap();
         let before = bodies[4]["messages"].as_array().unwrap();
         let retried = bodies[5]["messages"].as_array().unwrap();
@@ -1985,6 +2033,8 @@ mod tests {
         assert_eq!(run.answer, "done", "{events:?}");
         let snapshot = events.iter().find(|e| e["type"] == "snapshot").unwrap();
         assert_eq!((snapshot["trigger"].as_str(), snapshot["accepted"].as_bool()), (Some("occupancy"), Some(true)));
+        assert_eq!(events[0]["contextWindow"], 4096);
+        assert_eq!(events.iter().find(|e| e["type"] == "snapshot.started").unwrap()["trigger"], "occupancy");
     }
 
     #[test]
@@ -2301,6 +2351,7 @@ mod tests {
                 CodingStartRequest {
                     project_root: base.join("project").to_string_lossy().into_owned(),
                     conversation_id: None,
+                    context_window: None,
                     task: "look".into(),
                     mode: mode.into(),
                     model: None,
@@ -2432,6 +2483,7 @@ mod tests {
         let request = |mode: &str| CodingStartRequest {
             project_root: base.join("project").to_string_lossy().into_owned(),
             conversation_id: None,
+            context_window: None,
             task: "fix".into(),
             mode: mode.into(),
             model: None,
