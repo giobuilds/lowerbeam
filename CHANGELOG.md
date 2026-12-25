@@ -37,6 +37,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Chat stops following a streaming answer when you scroll upward, so earlier text stays readable. Scrolling back to the bottom or choosing Jump to latest resumes following.
 - Chat no longer panics before a reply when preparing or saving a model slot. Slot and model-preparation work runs on the blocking pool; Chat uses the current server endpoint after an Auto speculation relaunch and does not restart the model after choosing its slot.
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.
 - Local GGUF models with generic or missing names now display their filename instead. (#287)
