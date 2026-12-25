@@ -431,7 +431,7 @@ function outcomeOf(job: DownloadJob): string {
   return job.error ?? 'Failed'
 }
 
-function JobRow({
+export function JobRow({
   job,
   onCancel,
   onForget
@@ -444,7 +444,7 @@ function JobRow({
     job.expectedBytes > 0 ? Math.min(100, (job.receivedBytes / job.expectedBytes) * 100) : 0
   const tone =
     job.state === 'done'
-      ? 'text-emerald-300'
+      ? (job.onDisk === false ? 'text-muted' : 'text-emerald-300')
       : job.state === 'failed'
         ? 'text-rose-300'
         : job.state === 'cancelled'

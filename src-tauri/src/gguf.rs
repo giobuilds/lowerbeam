@@ -483,6 +483,26 @@ pub fn read_gguf_metadata(path: &Path) -> Result<GgufMetadata, String> {
     metadata_from_header(path, size, &header)
 }
 
+/// Prefer meaningful GGUF metadata. Some conversions use a cache directory's
+/// name (such as "Hf") for general.name, rather than the actual model name.
+/// Fall back to the file's stem, never a containing directory.
+pub(crate) fn model_display_name(name: Option<&str>, file_name: &str) -> String {
+    if let Some(name) = name.map(str::trim).filter(|name| {
+        !name.is_empty()
+            && !matches!(
+                name.to_ascii_lowercase().as_str(),
+                "hf" | "huggingface" | "model" | "models" | "gguf" | "unknown"
+            )
+    }) {
+        return name.to_string();
+    }
+    Path::new(file_name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(file_name)
+        .to_string()
+}
+
 fn metadata_from_header(path: &Path, size: u64, header: &GgufHeader) -> Result<GgufMetadata, String> {
     let kv = &header.kv;
     let file_name = path
@@ -498,7 +518,6 @@ fn metadata_from_header(path: &Path, size: u64, header: &GgufHeader) -> Result<G
     let file_type = num(kv, "general.file_type");
     let name_val = kv.get("general.name").and_then(GgufValue::as_str);
     let size_label = kv.get("general.size_label").and_then(GgufValue::as_str);
-    let stem = file_name.strip_suffix(".gguf").unwrap_or(&file_name);
     let block_count = num(kv, &format!("{arch}.block_count"));
     let nextn = num(kv, &format!("{arch}.nextn_predict_layers"));
     let ssm = match (num(kv, &format!("{arch}.ssm.state_size")), num(kv, &format!("{arch}.ssm.inner_size"))) {
@@ -517,7 +536,7 @@ fn metadata_from_header(path: &Path, size: u64, header: &GgufHeader) -> Result<G
         file_name: file_name.clone(),
         file_size,
         architecture: arch.clone(),
-        name: name_val.filter(|s| !s.is_empty()).unwrap_or(stem).to_string(),
+        name: model_display_name(name_val, &file_name),
         block_count,
         context_length: num(kv, &format!("{arch}.context_length")),
         embedding_length: num(kv, &format!("{arch}.embedding_length")),
