@@ -34,6 +34,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.
+- Local GGUF models with generic or missing names now display their filename instead. (#287)
+- Completed downloads with missing files now display a muted status instead of a sucess green. (#288)
 - Chat keeps the same tool list on every round of a reply, including after two web searches. Dropping `web_search` mid-reply changed the prompt llama.cpp had cached, so the next round re-read the whole conversation. A third search is refused with a result the model can read, and the two-search limit still holds.
 
 ## [0.20.0] - 2026-12-23

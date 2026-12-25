@@ -1,6 +1,6 @@
 //! Local GGUF library scan, matching Electron's `registry.ts`.
 
-use crate::gguf::{is_later_shard, read_gguf_metadata, GgufMetadata};
+use crate::gguf::{is_later_shard, model_display_name, read_gguf_metadata, GgufMetadata};
 use crate::types::ModelEntryView;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -82,7 +82,7 @@ fn describe(path: &Path) -> ModelEntryView {
                 file_name: file_name.clone(),
                 file_size: stat.map(|s| s.len()).unwrap_or(0),
                 architecture: "unknown".into(),
-                name: file_name.trim_end_matches(".gguf").to_string(),
+                name: model_display_name(None, &file_name),
                 block_count: None,
                 context_length: None,
                 embedding_length: None,
@@ -257,6 +257,39 @@ mod tests {
         assert_eq!(solo.name, "Solo");
         assert_eq!(solo.architecture, "llama");
         assert!(solo.file_size > 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_uses_filename_for_generic_or_missing_model_names() {
+        let root = temp_root("display-name");
+        let hf = root.join("hf");
+        let models = root.join("Models");
+        fs::create_dir_all(&hf).unwrap();
+        fs::create_dir_all(&models).unwrap();
+        write_model(&hf.join("Ornith-Q4_0.gguf"), "Hf");
+        write_model(&models.join("Qwen-Q4_K_M.GGUF"), " MODELS ");
+        write_model(&hf.join("with-metadata.gguf"), "Qwen 3.5");
+        write_model(&hf.join("blank-name.gguf"), "  ");
+        write_fixture(
+            &models.join("missing-name.gguf"),
+            &[("general.architecture", FixtureKv::Str("llama"))],
+            &[("token_embd.weight", 16)],
+        )
+        .unwrap();
+        fs::write(hf.join("unreadable.GGUF"), b"invalid header").unwrap();
+
+        let found = scan_models(&[root.clone()]);
+        let name = |file: &str| {
+            found.iter().find(|model| model.file_name == file).unwrap().name.as_str()
+        };
+        assert_eq!(name("Ornith-Q4_0.gguf"), "Ornith-Q4_0");
+        assert_eq!(name("Qwen-Q4_K_M.GGUF"), "Qwen-Q4_K_M");
+        assert_eq!(name("with-metadata.gguf"), "Qwen 3.5");
+        assert_eq!(name("blank-name.gguf"), "blank-name");
+        assert_eq!(name("missing-name.gguf"), "missing-name");
+        assert_eq!(name("unreadable.GGUF"), "unreadable");
+
         let _ = fs::remove_dir_all(&root);
     }
 
