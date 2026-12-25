@@ -34,7 +34,7 @@ tightened when the app starts.
 
 | Path | What it holds | How to delete it |
 | --- | --- | --- |
-| `settings.json` | Your settings: model folders, MCP server configurations (including any environment values you gave them), the SearXNG URL, prompt presets, download history, update and retention choices, whether the app's own network requests are switched off, the official llama.cpp build you downloaded (its tag, backend and digest), whether to look once a day for a newer one, the earlier build kept so you can go back, and the **Local API key in plain text** | About → Data → *Delete all app data* |
+| `settings.json` | Your settings: model folders, MCP server configurations (including any environment values you gave them), the SearXNG URL, prompt presets, the memory notes sent at the start of a chat or coding run, download history, update and retention choices, whether the app's own network requests are switched off, the official llama.cpp build you downloaded (its tag, backend and digest), whether to look once a day for a newer one, the earlier build kept so you can go back, and the **Local API key in plain text** | About → Data → *Delete all app data* |
 | `llama.cpp/` | Official llama.cpp builds downloaded from the Server panel, and a partial download if one was cancelled | *Remove* beside that build, or *Delete all app data* |
 | `profiles.json` | The launch settings that last worked for each model, keyed by file name and size | *Delete all app data*, or *Forget* on a model's profile |
 | `shared-profiles/` | The last shared catalog whose signature and file hashes checked. Used when the catalog cannot be fetched, including while Offline | *Delete all app data* |
@@ -67,4 +67,5 @@ system's temporary folder and removed when they finish.
 ## Changes to this statement
 
 A pull request that adds a network connection or a new kind of stored data
-updates this file in the same change, and the CHANGELOG says so.
+updates this file in the same change, and the CHANGELOG says so. The memory
+notes stay in `settings.json` on this machine and are never uploaded.

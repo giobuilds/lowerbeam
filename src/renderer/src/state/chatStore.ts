@@ -19,15 +19,23 @@ import { DEFAULT_OUTPUT, outputConstraint, type OutputSetting } from '@shared/st
 import { projectConversation } from '@context/project.js'
 import { declinedMcpCall, isMcpTool, mcpDecisions } from '@shared/mcpConfirm.js'
 import {
+  declaredToolsForReply,
+  mcpServerId,
+  serverToggleState,
+  setServerTools,
+  toggleToolName
+} from '@shared/chatTools.js'
+import {
   HELD_THIS_STEP,
   SEARCH_CLOSED,
   SEARCH_RATE_LIMITED,
-  WEB_SEARCH,
   partitionSearches,
   searchOpen,
+  toolsForReplyRound,
   type SearchBudget
 } from '@shared/searchBudget.js'
 import { inOrder } from '@shared/inOrder.js'
+import { EMPTY_MEMORY_NOTES, type MemoryNotes } from '@shared/memoryNote.js'
 
 const DEFAULT_SETTINGS: ChatSettingsView = {
   temperature: 0.8,
@@ -71,10 +79,16 @@ interface ChatState {
   /** Conversations currently being summarised, so the UI can say so. */
   compacting: Record<string, boolean>
   error: string | null
+  /** Hard-capped notes sent at the start of every chat. */
+  memoryNotes: MemoryNotes
 
   load: () => Promise<void>
   loadTools: () => Promise<void>
+  loadMemoryNotes: () => Promise<void>
+  setMemoryNotes: (notes: MemoryNotes) => void
   toggleTool: (name: string) => Promise<void>
+  /** Turn every tool of one MCP server on or off for the active conversation. */
+  toggleServer: (serverId: string) => Promise<void>
   open: (id: string) => Promise<void>
   create: () => Promise<void>
   remove: (id: string) => Promise<void>
@@ -115,6 +129,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   availableTools: [],
   compacting: {},
   error: null,
+  memoryNotes: { ...EMPTY_MEMORY_NOTES },
 
   async loadTools() {
     try {
@@ -127,10 +142,29 @@ export const useChatStore = create<ChatState>((set, get) => ({
   async toggleTool(name) {
     const conversation = activeConversation(get())
     if (!conversation) return
+    // A reply already declared its tools. Changing them now would rewrite the
+    // prompt prefix llama.cpp is caching for the rounds still to come.
+    if (get().streams[conversation.id]) return
+    const next = {
+      ...conversation,
+      tools: toggleToolName(conversation.tools ?? [], name)
+    }
+    put(set, get, next)
+    await persist(next, set, get)
+  },
+
+  async toggleServer(serverId) {
+    const conversation = activeConversation(get())
+    if (!conversation) return
+    if (get().streams[conversation.id]) return
+    const names = get()
+      .availableTools.filter((tool) => mcpServerId(tool) === serverId)
+      .map((tool) => tool.name)
+    if (names.length === 0) return
     const on = conversation.tools ?? []
     const next = {
       ...conversation,
-      tools: on.includes(name) ? on.filter((t) => t !== name) : [...on, name]
+      tools: setServerTools(on, names, serverToggleState(on, names) !== 'on')
     }
     put(set, get, next)
     await persist(next, set, get)
@@ -140,7 +174,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const conversations = await window.llama.chat.list()
     set({ conversations })
     void get().loadTools()
+    void get().loadMemoryNotes()
+    watchMcpTools(get)
     if (!get().activeId && conversations[0]) await get().open(conversations[0].id)
+  },
+
+  async loadMemoryNotes() {
+    try {
+      set({ memoryNotes: await window.llama.settings.memory() })
+    } catch {
+      // A missing command leaves the empty notes, which inject nothing.
+    }
+  },
+
+  setMemoryNotes(notes) {
+    set({ memoryNotes: notes })
   },
 
   /** Switching chats never interrupts generation — the stream keeps running. */
@@ -227,7 +275,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // so make room now, with the user waiting.
     const limit = currentServed()?.contextPerSlot ?? null
     const latest = get().byId[withUser.id] ?? withUser
-    if (shouldCompact(latest, trimmed, limit)) await get().compact(withUser.id)
+    if (shouldCompact(latest, trimmed, limit, get().memoryNotes)) await get().compact(withUser.id)
 
     await runCompletion(withUser.id, set, get)
   },
@@ -370,6 +418,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
 /** Compactions currently running, keyed by conversation. */
 const inFlight = new Map<string, Promise<void>>()
 
+/** Reload the tool list when an MCP server starts, stops or changes its tools. */
+let watchingMcp = false
+function watchMcpTools(get: Getter): void {
+  if (watchingMcp) return
+  watchingMcp = true
+  window.llama.mcp.onChanged(() => {
+    void get().loadTools()
+  })
+}
+
 async function compactNow(id: string, set: Setter, get: Getter): Promise<void> {
   {
     const conversation = get().byId[id]
@@ -502,6 +560,10 @@ async function runCompletion(
 ): Promise<void> {
   const conversation = get().byId[conversationId]
   if (!conversation) return
+  // Taken before any await, so a toggle or a newly ready MCP server cannot
+  // change what this reply declares after it has started.
+  const declaredChosen = [...(conversation.tools ?? [])]
+  const declaredAvailable = get().availableTools
 
   const status = useServerStore.getState().status
   if (!status || status.phase !== 'ready' || !status.port) {
@@ -532,7 +594,8 @@ async function runCompletion(
   }
   const constraint = checked.constraint
 
-  const turns = projectConversation(conversation)
+  await get().loadMemoryNotes()
+  const turns = projectConversation(conversation, get().memoryNotes)
 
   const reply: ChatMessageView = {
     id: newId(),
@@ -564,9 +627,10 @@ async function runCompletion(
   }
 
   // Only the tools the user switched on are declared, because every definition
-  // is sent with every request whether or not it is used.
-  const chosen = constraint ? [] : (activeConversation(get())?.tools ?? [])
-  const enabled = get().availableTools.filter((t) => chosen.includes(t.name))
+  // is sent with every request whether or not it is used. The list is taken
+  // from this conversation, not whichever chat is on screen, and kept for
+  // every round of the reply so the prompt prefix stays cacheable.
+  const enabled = declaredToolsForReply(declaredAvailable, declaredChosen, Boolean(constraint))
   const toolSpec = enabled.map((t) => ({
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.parameters }
@@ -579,12 +643,11 @@ async function runCompletion(
       let failed = false
       // The round that used to stop with an error is one more generation,
       // with nothing to call, so the person gets an answer from what came back.
+      // Search budget is enforced when a call arrives, not by dropping
+      // web_search from this list: a changed tool list invalidates llama.cpp's
+      // prompt cache and the next round re-reads the whole prompt.
       const forceAnswer = round === MAX_TOOL_ROUNDS
-      const roundSpec = forceAnswer
-        ? []
-        : searchOpen(budget)
-          ? toolSpec
-          : toolSpec.filter((tool) => tool.function.name !== WEB_SEARCH)
+      const roundSpec = toolsForReplyRound(toolSpec, forceAnswer)
 
       await streamChat(
         baseUrl,
@@ -757,7 +820,7 @@ function maybeCompactAhead(conversationId: string, get: Getter): void {
   const limit = currentServed()?.contextPerSlot ?? null
   if (!conversation?.autoCompact || !limit) return
   if (compactableMessages(conversation, limit).length === 0) return
-  if (projectedPromptTokens(conversation, '') <= limit * PREEMPT_AT) return
+  if (projectedPromptTokens(conversation, '', get().memoryNotes) <= limit * PREEMPT_AT) return
   void get().compact(conversationId)
 }
 

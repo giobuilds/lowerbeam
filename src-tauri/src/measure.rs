@@ -381,6 +381,7 @@ fn run_task(task: &MeasureTask, ctx: &MeasureContext, base: &Path) -> Result<Tas
             model: ctx.model,
             artifact: &artifact,
             observe: Some(&observe),
+            memory: "",
         },
         &mut emit,
     );
@@ -659,6 +660,7 @@ pub fn launch_of(config: &crate::types::LaunchConfig) -> Vec<String> {
     match config.speculative.as_deref() {
         Some("mtp") => out.extend(["--spec-type".into(), "draft-mtp".into()]),
         Some("ngram") => out.extend(["--spec-type".into(), "ngram-mod".into()]),
+        Some("auto") => {}
         Some("draft") => {
             out.extend(["--spec-type".into(), "draft-simple".into()]);
             if let Some(draft) = &config.draft_model_path {

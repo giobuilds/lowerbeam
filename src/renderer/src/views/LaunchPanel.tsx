@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useServerStore } from '../state/serverStore.js'
-import { canDraftFor } from '@shared/speculation.js'
+import { canDraftFor, isAutoSpeculation } from '@shared/speculation.js'
 import { contextAdvice, type CapabilityStatus } from '@shared/capability.js'
 import { assignSensors } from '@shared/gpuReadout.js'
 import { KV_CACHE_TYPES, type LocalApiSettings, type ServerStatus } from '@shared/types.js'
@@ -121,6 +121,12 @@ export function LaunchPanel(): React.JSX.Element {
               )}
             </p>
           )}
+          {draft.autoFit && plan?.kvCacheAuto && (
+            <p className="mt-2 text-[11px] text-sky-200">
+              KV cache will use q8_0 for K and V so the trained context can fit.
+              f16 stays the default when it fits; pick a cache type yourself to override.
+            </p>
+          )}
         </section>
       )}
 
@@ -206,6 +212,13 @@ export function LaunchPanel(): React.JSX.Element {
               ))}
             </select>
           </Field>
+        )}
+        {plan?.kvCacheAuto && (
+          <p className="col-span-2 text-[11px] leading-snug text-sky-200">
+            This launch will use q8_0 for both K and V. f16 would not fit the wanted
+            context; q8_0 keeps the same quality at about half the KV memory. Change
+            either cache type to override.
+          </p>
         )}
         <Field
           label="Concurrent chats (-np)"
@@ -759,11 +772,12 @@ function Speculation({ disabled, speculationMiB }: { disabled: boolean; speculat
   const model = models.find((m) => m.path === draft.modelPath)
   const typed = !binary || binary.flags.includes('--spec-type')
   const hasMtp = (model?.nextnLayers ?? 0) > 0
-  const mode = draft.speculative ?? 'off'
+  const mode = draft.speculative ?? 'auto'
   const drafts = model
     ? models.filter((m) => m.path !== model.path && !m.error && !m.isProjector && m.fileSize < model.fileSize && canDraftFor(m, model) === null)
     : []
   const result = measure.result && measure.result.modelPath === draft.modelPath && measure.result.mode === mode ? measure.result : null
+  const canMeasure = !isAutoSpeculation(mode) && mode !== 'off'
   const serverRunning = Boolean(status?.pid)
   const pct = (a: number, b: number): string => (b > 0 ? `${Math.round((a / b) * 100)}%` : '—')
   const gain = (a: number, b: number): string => (b > 0 ? `${a >= b ? '+' : ''}${Math.round(((a - b) / b) * 100)}%` : '')
@@ -779,25 +793,28 @@ function Speculation({ disabled, speculationMiB }: { disabled: boolean; speculat
           onChange={(e) => setDraft({ speculative: e.target.value as typeof mode })}
           className="ml-auto rounded border border-edge bg-ink px-1.5 py-0.5 text-[11px]"
         >
+          <option value="auto">Auto (coding edits on, chat off)</option>
           <option value="off">Off</option>
           {typed && hasMtp && <option value="mtp">The model’s own MTP head</option>}
-          {typed && <option value="ngram">N-gram lookup (no VRAM)</option>}
+          {typed && <option value="ngram">N-gram lookup (~16 MiB)</option>}
           <option value="draft" disabled={drafts.length === 0}>
             A draft model{drafts.length === 0 ? ' (none with this tokenizer)' : ''}
           </option>
         </select>
       </div>
       <p className="mt-1 leading-snug text-muted">
-        {mode === 'off'
+        {isAutoSpeculation(mode)
+          ? 'Auto turns on n-gram lookup for coding edits, where the reply copies the prompt, and leaves speculation off for prose chat unless a measurement showed it did not slow the story. It stays off if that would shrink the fitted context below 16,384 tokens.'
+          : mode === 'off'
           ? hasMtp
             ? 'This model carries a multi-token-prediction head: it can draft for itself, at no cost in quality.'
             : 'Guess a few tokens cheaply and let the model check them in one pass: faster where the text is predictable, the same output.'
           : mode === 'mtp'
             ? 'The model drafts with its own MTP head. Most effective where the reply repeats what it read, as when rewriting code.'
             : mode === 'ngram'
-              ? 'Drafts from repeats in the text so far. Costs no VRAM; helps only when the reply copies long runs of the prompt.'
+              ? 'Drafts from repeats in the text so far. About 16 MiB; helps only when the reply copies long runs of the prompt.'
               : 'A smaller model with the same tokenizer drafts, and this one checks.'}
-        {mode !== 'off' && speculationMiB > 0 && <> Adds ~{Math.round(speculationMiB)} MiB to the plan above.</>}
+        {!isAutoSpeculation(mode) && mode !== 'off' && speculationMiB > 0 && <> Adds ~{Math.round(speculationMiB)} MiB to the plan above.</>}
       </p>
       {mode === 'draft' && (
         <select
@@ -815,7 +832,7 @@ function Speculation({ disabled, speculationMiB }: { disabled: boolean; speculat
           ))}
         </select>
       )}
-      {mode !== 'off' && (
+      {canMeasure && (
         <div className="mt-1.5 space-y-0.5">
           <button
             type="button"

@@ -23,7 +23,10 @@ use crate::types::{
     local_api_from_settings, BinaryInfo, BinarySelection, FitSuggestion, LaunchConfig, MachineProfileView, ModelEntryView,
     PlanRequest, RouterLaunch, RouterPlanModel, RouterPlanView, ServerStatus,
 };
-use crate::vram_planner::{plan_vram, router_worst_case, ComputeProfile, PlanInput, Speculation};
+use crate::vram_planner::{
+    apply_kv_fallback, choose_kv_cache, kv_fallback_note, plan_vram, router_worst_case, wanted_context, ComputeProfile,
+    PlanInput, Speculation,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -56,6 +59,8 @@ pub struct Runtime {
     pub slots: crate::slots::SlotCache,
     pub bench: crate::bench::BenchRunner,
     pub reader: crate::phase5::Reader,
+    /// Chat or coding-edit: Auto speculation follows this until the next task.
+    pub speculation_task: Mutex<crate::speculation::Task>,
 }
 
 impl Runtime {
@@ -128,6 +133,7 @@ impl Runtime {
             }),
         );
         coding.set_corpus(crate::measure::corpus_in(app.path().resource_dir().ok()));
+        coding.set_memory(crate::memory_note::prompt_from_settings(&current));
         let packaged = !cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() || crate::updater::test_feed().is_some();
         let updater = Arc::new(crate::updater::Updater::new(
             current.get("updateChecks").and_then(Value::as_bool).unwrap_or(true),
@@ -152,6 +158,7 @@ impl Runtime {
             slots: crate::slots::SlotCache::open(data_dir.join("slots")),
             bench: crate::bench::BenchRunner::new(),
             reader: crate::phase5::Reader::new(),
+            speculation_task: Mutex::new(crate::speculation::Task::Chat),
         };
         runtime.slots.sweep(|id| runtime.conversations.get(id).is_some());
         runtime
@@ -286,9 +293,16 @@ impl Runtime {
         let meta = meta_from_view(&meta_view)?;
         let binary = self.supervisor.binary_info();
         let free = read_devices(&binary).first().map(|d| d.free_mi_b);
-        let speculative = speculation_for(&req.speculative, &req.draft_model_path, &models);
+        let speculative = {
+            let resolved = if crate::speculation::is_auto(&req.speculative) {
+                crate::speculation::resolve(crate::speculation::Task::Chat, &req.speculative, None, None, None).mode
+            } else {
+                req.speculative.clone().unwrap_or_else(|| "off".into())
+            };
+            speculation_for(&Some(resolved), &req.draft_model_path, &models)
+        };
         let projector = projector_bytes(&req.mmproj_path, req.mmproj_offload);
-        let input = PlanInput {
+        let mut input = PlanInput {
             meta,
             gpu_layers: req.gpu_layers,
             context_size: req.context_size,
@@ -306,6 +320,20 @@ impl Runtime {
             speculative,
             projector_bytes: projector,
         };
+        let flash = binary.flags.iter().any(|f| f == "--flash-attn");
+        if flash {
+            let choice = choose_kv_cache(&input, free, req.auto_fit);
+            if choice.automatic {
+                input.cache_type_k = choice.cache_type_k;
+                input.cache_type_v = choice.cache_type_v;
+            }
+            let mut plan = plan_vram(&input, free);
+            if choice.automatic {
+                plan.kv_cache_auto = true;
+                plan.notes.insert(0, kv_fallback_note(wanted_context(&input.meta, req.context_size, req.auto_fit)));
+            }
+            return Ok(plan);
+        }
         Ok(plan_vram(&input, free))
     }
 
@@ -329,6 +357,7 @@ impl Runtime {
                 draft_model_path: config.draft_model_path.clone(),
                 mmproj_path: config.mmproj_path.clone(),
                 mmproj_offload: config.mmproj_offload,
+                auto_fit: config.auto_fit,
             };
             match self.plan(settings, req) {
                 Ok(plan) => planned.push(RouterPlanModel {
@@ -418,11 +447,164 @@ impl Runtime {
     }
 
     pub fn start(&self, settings: &SettingsStore, config: LaunchConfig) -> Result<ServerStatus, String> {
+        *self.speculation_task.lock().unwrap_or_else(|e| e.into_inner()) = crate::speculation::Task::Chat;
+        self.start_for_task(settings, config, crate::speculation::Task::Chat)
+    }
+
+    fn start_for_task(
+        &self,
+        settings: &SettingsStore,
+        config: LaunchConfig,
+        task: crate::speculation::Task,
+    ) -> Result<ServerStatus, String> {
+        let config = self.with_planned_kv(settings, config);
+        let resolved = self.resolve_speculation(settings, &config, task);
+        self.supervisor.set_launch_speculation(resolved);
         self.supervisor.start(config, local_api_from_settings(&settings.current()))
     }
 
-    pub fn start_router(&self, settings: &SettingsStore, launch: RouterLaunch) -> Result<ServerStatus, String> {
+    fn resolve_speculation(
+        &self,
+        settings: &SettingsStore,
+        config: &LaunchConfig,
+        task: crate::speculation::Task,
+    ) -> String {
+        let models = self.list_models(settings, false);
+        let binary = self.supervisor.binary_info();
+        let free = read_devices(&binary).first().map(|d| d.free_mi_b);
+        let measurement = crate::speculation::measurement_for(&settings.current(), &config.model_path);
+        let meta = models
+            .iter()
+            .find(|m| m.path == config.model_path)
+            .and_then(|view| meta_from_view(view).ok())
+            .or_else(|| read_gguf_metadata(std::path::Path::new(&config.model_path)).ok());
+        let draft_meta = config.draft_model_path.as_ref().and_then(|path| {
+            models.iter().find(|m| m.path == *path).and_then(|view| meta_from_view(view).ok())
+        });
+        let input = meta.map(|meta| PlanInput {
+            meta,
+            gpu_layers: if config.auto_fit { 999 } else { config.gpu_layers },
+            context_size: config.context_size,
+            cache_type_k: config.cache_type_k.clone(),
+            cache_type_v: config.cache_type_v.clone(),
+            ubatch: 512,
+            parallel: config.parallel,
+            compute_profile: if binary.kind == "unified" {
+                ComputeProfile::Modern
+            } else {
+                ComputeProfile::Classic
+            },
+            has_gpu_backend: !binary.devices.is_empty(),
+            cpu_moe_layers: config.cpu_moe_layers,
+            speculative: None,
+            projector_bytes: projector_bytes(&config.mmproj_path, config.mmproj_offload),
+        });
+        crate::speculation::resolve_launch(
+            task,
+            &config.speculative,
+            measurement.as_ref(),
+            input,
+            draft_meta,
+            free,
+        )
+        .mode
+    }
+
+    /// Switch Auto speculation to the task about to run, relaunching when the
+    /// concrete mode would change. An explicit Off/MTP/n-gram/draft is left alone.
+    pub fn prepare_speculation(&self, settings: &SettingsStore, task: crate::speculation::Task) -> Result<(), String> {
+        *self.speculation_task.lock().unwrap_or_else(|e| e.into_inner()) = task;
+        let status = self.supervisor.status();
+        if status.phase != "ready" || status.router.is_some() {
+            return Ok(());
+        }
+        let Some(config) = status.config.clone() else { return Ok(()) };
+        if !crate::speculation::is_auto(&config.speculative) {
+            return Ok(());
+        }
+        if task == crate::speculation::Task::Chat
+            && self.coding.list().iter().any(|run| run.outcome == "running")
+        {
+            return Ok(());
+        }
+        let wanted = self.resolve_speculation(settings, &config, task);
+        let current = self.supervisor.launch_speculation().unwrap_or_else(|| "off".into());
+        if wanted == current {
+            return Ok(());
+        }
+        self.supervisor.stop()?;
+        self.start_for_task(settings, config, task)?;
+        self.wait_until_ready()
+    }
+
+    fn wait_until_ready(&self) -> Result<(), String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10 * 60);
+        loop {
+            let status = self.supervisor.status();
+            match status.phase.as_str() {
+                "ready" => return Ok(()),
+                "crashed" | "stopped" => {
+                    return Err(status.error.unwrap_or_else(|| "The model stopped before it was ready.".into()));
+                }
+                _ => {}
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err("The model did not become ready in time.".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    pub fn start_router(&self, settings: &SettingsStore, mut launch: RouterLaunch) -> Result<ServerStatus, String> {
+        for config in &mut launch.models {
+            *config = self.with_planned_kv(settings, config.clone());
+        }
         self.supervisor.start_router(launch, local_api_from_settings(&settings.current()))
+    }
+
+    /// Keep f16 when it fits; otherwise launch with q8_0 on K and V.
+    fn with_planned_kv(&self, settings: &SettingsStore, config: LaunchConfig) -> LaunchConfig {
+        if config.embed {
+            return config;
+        }
+        let models = self.list_models(settings, false);
+        let Ok(meta) = models
+            .iter()
+            .find(|m| m.path == config.model_path)
+            .ok_or(())
+            .and_then(|view| meta_from_view(view).map_err(|_| ()))
+            .or_else(|_| read_gguf_metadata(std::path::Path::new(&config.model_path)).map_err(|_| ()))
+        else {
+            return config;
+        };
+        let binary = self.supervisor.binary_info();
+        let free = read_devices(&binary).first().map(|d| d.free_mi_b);
+        let speculative = speculation_for(&config.speculative, &config.draft_model_path, &models);
+        let projector = projector_bytes(&config.mmproj_path, config.mmproj_offload);
+        let input = PlanInput {
+            meta,
+            gpu_layers: if config.auto_fit { 999 } else { config.gpu_layers },
+            context_size: config.context_size,
+            cache_type_k: config.cache_type_k.clone(),
+            cache_type_v: config.cache_type_v.clone(),
+            ubatch: 512,
+            parallel: config.parallel,
+            compute_profile: if binary.kind == "unified" {
+                ComputeProfile::Modern
+            } else {
+                ComputeProfile::Classic
+            },
+            has_gpu_backend: !binary.devices.is_empty(),
+            cpu_moe_layers: config.cpu_moe_layers,
+            speculative,
+            projector_bytes: projector,
+        };
+        apply_kv_fallback(
+            &config,
+            &input,
+            free,
+            binary.flags.iter().any(|f| f == "--flash-attn"),
+        )
     }
 
     pub fn install_official(

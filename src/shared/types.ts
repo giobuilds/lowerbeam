@@ -70,10 +70,12 @@ export interface LaunchConfig {
   /**
    * Speculative decoding: guess a few tokens cheaply and have the model check
    * them in one pass. `mtp` uses the model's own multi-token-prediction head,
-   * `ngram` looks up repeats in the text so far (no VRAM), `draft` a small
-   * model with the same tokenizer. Absent means off.
+   * `ngram` looks up repeats in the text so far (~16 MiB), `draft` a small
+   * model with the same tokenizer. `auto` (the default) turns n-gram lookup
+   * on for coding edits and leaves speculation off for prose chat, unless a
+   * measurement opts in. Absent means auto.
    */
-  speculative?: SpeculativeMode
+  speculative?: SpeculativeSetting
   /** The draft model, for `speculative: 'draft'`. */
   draftModelPath?: string | null
   /**
@@ -94,6 +96,8 @@ export interface LaunchConfig {
 }
 
 export type SpeculativeMode = 'off' | 'mtp' | 'ngram' | 'draft'
+/** Auto follows the task; the others are an explicit choice. */
+export type SpeculativeSetting = SpeculativeMode | 'auto'
 
 /** One of the two launches *Measure the gain* times. */
 export interface SpeculationRun {
@@ -152,6 +156,7 @@ export const DEFAULT_LAUNCH_CONFIG: Omit<LaunchConfig, 'modelPath'> = {
   threads: -1,
   cpuMoeLayers: 0,
   extraArgs: '',
+  speculative: 'auto',
   embed: false
 }
 
@@ -415,6 +420,11 @@ export interface VramPlanView {
   notes: string[]
   speculationMiB: number
   projectorMiB: number
+  /** Cache types this plan was costed with, after any automatic fallback. */
+  cacheTypeK?: string
+  cacheTypeV?: string
+  /** True when the planner picked q8_0 because f16 would not fit. */
+  kvCacheAuto?: boolean
 }
 
 /** Mirrors main/registry.ts ModelEntry. */

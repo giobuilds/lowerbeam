@@ -37,6 +37,41 @@ pub fn settings_theme(state: State<AppState>) -> Value {
 }
 
 #[tauri::command(async)]
+pub fn settings_memory(state: State<AppState>) -> Value {
+    let (user, memory) = crate::memory_note::notes_from_settings(&state.settings.current());
+    ok(crate::memory_note::notes_value(&user, &memory))
+}
+
+#[tauri::command(async)]
+pub fn settings_set_memory(state: State<AppState>, notes: Value) -> Value {
+    let Some(object) = notes.as_object() else {
+        return err("memory notes: expected an object");
+    };
+    let user = match object.get("userNote") {
+        None => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(_) => return err("userNote: expected a string"),
+    };
+    let memory = match object.get("memoryNote") {
+        None => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(_) => return err("memoryNote: expected a string"),
+    };
+    match state.settings.patch(&json!({ "userNote": user, "memoryNote": memory })) {
+        Ok(settings) => {
+            if let Some(runtime) = state.runtime.get() {
+                runtime
+                    .coding
+                    .set_memory(crate::memory_note::prompt_from_settings(&settings));
+            }
+            let (user, memory) = crate::memory_note::notes_from_settings(&settings);
+            ok(crate::memory_note::notes_value(&user, &memory))
+        }
+        Err(error) => err(error),
+    }
+}
+
+#[tauri::command(async)]
 pub fn settings_set_theme(app: AppHandle, state: State<AppState>, theme: Value) -> Value {
     let Some(choice) = theme.as_str() else {
         return err("theme: expected system, light or dark");
@@ -183,7 +218,11 @@ pub fn server_start_router(state: State<AppState>, launch: Value) -> Value {
 
 #[tauri::command(async)]
 pub fn server_ensure_model(state: State<AppState>, id: Option<String>) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.supervisor.ensure_loaded(id)))
+    from_result((|| {
+        let runtime = runtime(&state)?;
+        runtime.prepare_speculation(&state.settings, crate::speculation::Task::Chat)?;
+        runtime.supervisor.ensure_loaded(id)
+    })())
 }
 
 #[tauri::command(async)]
@@ -525,6 +564,7 @@ pub fn chat_export(state: State<AppState>, id: String, format: String) -> Value 
 #[tauri::command(async)]
 pub fn chat_stream_start(app: AppHandle, state: State<AppState>, request: Value) -> Value {
     from_result(runtime(&state).and_then(|runtime| {
+        runtime.prepare_speculation(&state.settings, crate::speculation::Task::Chat)?;
         runtime.streams.start(app, request).map(|stream_id| json!({ "streamId": stream_id }))
     }))
 }

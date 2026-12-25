@@ -1,5 +1,6 @@
 import type { ConversationView } from '@shared/types.js'
 import type { ChatTurn } from '@shared/chatClient.js'
+import { withMemoryPrompt, type MemoryNotes } from '@shared/memoryNote.js'
 
 /**
  * What a conversation looks like to the model.
@@ -25,10 +26,11 @@ import type { ChatTurn } from '@shared/chatClient.js'
  */
 export const KEEP_FULL_RESULTS_FOR_TURNS = 1
 
-export function projectConversation(conversation: ConversationView): ChatTurn[] {
+export function projectConversation(conversation: ConversationView, notes?: MemoryNotes): ChatTurn[] {
   const turns: ChatTurn[] = []
-  if (conversation.systemPrompt.trim()) {
-    turns.push({ role: 'system', content: conversation.systemPrompt })
+  const system = withMemoryPrompt(conversation.systemPrompt, notes)
+  if (system.trim()) {
+    turns.push({ role: 'system', content: system })
   }
 
   const assistantTurns = conversation.messages.filter((m) => m.role === 'assistant')

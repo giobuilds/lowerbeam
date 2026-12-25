@@ -129,6 +129,8 @@ pub struct CodingSupervisor {
     on_event: Mutex<Option<Arc<dyn Fn(Value) + Send + Sync>>>,
     on_runs: Mutex<Option<Arc<dyn Fn(Vec<CodingRunSummary>) + Send + Sync>>>,
     on_measure: Mutex<Option<Arc<dyn Fn(Value) + Send + Sync>>>,
+    /// The hard-capped memory block sent at the start of a run. Empty is a no-op.
+    memory: Mutex<String>,
 }
 
 impl CodingSupervisor {
@@ -147,9 +149,14 @@ impl CodingSupervisor {
             on_event: Mutex::new(None),
             on_runs: Mutex::new(None),
             on_measure: Mutex::new(None),
+            memory: Mutex::new(String::new()),
         };
         supervisor.load();
         supervisor
+    }
+
+    pub fn set_memory(&self, prompt: String) {
+        *self.memory.lock().unwrap_or_else(|e| e.into_inner()) = prompt;
     }
 
     pub fn set_hooks(
@@ -322,6 +329,7 @@ impl CodingSupervisor {
         };
         let model = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|r| r.model.clone()).unwrap_or_default();
         let artifact = |k: u32| self.dir.join(format!("{id}.cmd-{k}.txt"));
+        let memory = self.memory.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let input = LoopInput {
             grant: &grant,
             grant_root: &grant_root,
@@ -336,6 +344,7 @@ impl CodingSupervisor {
             model: &model,
             artifact: &artifact,
             observe: None,
+            memory: &memory,
         };
         let LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms } = run_loop(&input, &mut emit);
         emit(json!({
@@ -1064,6 +1073,8 @@ pub(crate) struct LoopInput<'a> {
     pub artifact: &'a dyn Fn(u32) -> PathBuf,
     /// Each tool result's full text, for a caller that scores what the model was shown.
     pub observe: Option<&'a dyn Fn(&str)>,
+    /// Hard-capped notes prepended to the system prompt. Empty leaves it unchanged.
+    pub memory: &'a str,
 }
 
 pub(crate) struct LoopResult {
@@ -1107,6 +1118,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         } else {
             system_prompt(input.mode)
         };
+        let system = crate::memory_note::prepend_memory_block(&system, input.memory);
         let grammar = input.map.text_tools.then(|| crate::text_tools::grammar(&tools));
         let offered: &[Value] = if input.map.text_tools { &[] } else { &tools };
         let mut format_misses = 0u32;
