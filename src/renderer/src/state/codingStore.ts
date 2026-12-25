@@ -15,6 +15,8 @@ import { conversationId, groupCodingConversations } from '@shared/coding.js'
  */
 interface CodingState {
   project: string | null
+  /** Sidebar-only preference, restored independently from project/run selection. */
+  collapsedProjects: string[]
   runs: CodingRunSummary[]
   activeConversationId: string | null
   initialized: boolean
@@ -67,6 +69,8 @@ interface CodingState {
   removeConversation: (id: string) => Promise<void>
   newConversation: () => void
   pickProject: () => Promise<void>
+  toggleProjectCollapsed: (root: string) => void
+  expandProject: (root: string) => void
   setTask: (task: string) => void
   start: () => Promise<void>
   cancel: (runId?: string) => Promise<void>
@@ -75,8 +79,33 @@ interface CodingState {
   clearError: () => void
 }
 
+const COLLAPSED_PROJECTS = 'coding.collapsedProjects'
+
+/** The sidebar preference is local to this app; a malformed or inaccessible
+ * preference shouldn't affect any coding run or conversation. */
+export function readCollapsedProjects(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(COLLAPSED_PROJECTS) ?? '[]')
+    if (Array.isArray(value)) {
+      return [...new Set(value.filter((root): root is string => typeof root === 'string' && root.length > 0))]
+    }
+  } catch {
+    /* storage is optional */
+  }
+  return []
+}
+
+function saveCollapsedProjects(roots: string[]): void {
+  try {
+    localStorage.setItem(COLLAPSED_PROJECTS, JSON.stringify(roots))
+  } catch {
+    /* the sidebar still works for this session */
+  }
+}
+
 export const useCodingStore = create<CodingState>((set, get) => ({
   project: null,
+  collapsedProjects: readCollapsedProjects(),
   runs: [],
   activeConversationId: null,
   initialized: false,
@@ -117,14 +146,34 @@ export const useCodingStore = create<CodingState>((set, get) => ({
   async pickProject() {
     if (get().starting) return
     const chosen = await window.llama.coding.pickProject()
-    if (chosen && chosen !== get().project && !get().starting) {
-      set({ project: chosen, activeConversationId: null, terms: DEFAULT_TERMS, task: '', error: null })
+    if (chosen && !get().starting) {
+      if (chosen !== get().project) {
+        set({ project: chosen, activeConversationId: null, terms: DEFAULT_TERMS, task: '', error: null })
+      }
+      get().expandProject(chosen)
     }
   },
 
   newConversation() {
     if (get().starting) return
+    const project = get().project
+    if (project) get().expandProject(project)
     set({ activeConversationId: null, task: '', terms: DEFAULT_TERMS, error: null })
+  },
+
+  toggleProjectCollapsed(root) {
+    const collapsed = get().collapsedProjects
+    const next = collapsed.includes(root) ? collapsed.filter((item) => item !== root) : [...collapsed, root]
+    set({ collapsedProjects: next })
+    saveCollapsedProjects(next)
+  },
+
+  expandProject(root) {
+    const collapsed = get().collapsedProjects
+    if (!collapsed.includes(root)) return
+    const next = collapsed.filter((item) => item !== root)
+    set({ collapsedProjects: next })
+    saveCollapsedProjects(next)
   },
 
   setTask(task) {
@@ -309,6 +358,7 @@ export const useCodingStore = create<CodingState>((set, get) => ({
         task: '',
         error: null
       }))
+      if (!activeConversationId) get().expandProject(run.projectRoot)
       await get().loadEvents(run.id)
     } catch (err) {
       set({ error: (err as Error).message })

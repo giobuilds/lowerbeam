@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { DEFAULT_TERMS, groupCodingConversations, type CodingRunSummary, type CodingStartRequest, type JournalEvent } from '../../src/shared/coding.js'
-import { subscribeToCoding, useCodingStore } from '../../src/renderer/src/state/codingStore.js'
+import { readCollapsedProjects, subscribeToCoding, useCodingStore } from '../../src/renderer/src/state/codingStore.js'
 
 const saved: CodingRunSummary[] = []
 const requests: CodingStartRequest[] = []
@@ -44,6 +44,14 @@ Object.assign(globalThis, {
     onMeasure: () => () => {}
   } } }
 })
+const settings = new Map<string, string>()
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (key: string) => settings.get(key) ?? null,
+    setItem: (key: string, value: string) => settings.set(key, value)
+  }
+})
 const stop = subscribeToCoding()
 const state = () => useCodingStore.getState()
 await state().init()
@@ -55,6 +63,21 @@ assert.equal(firstId, 'run-1')
 assert.equal(requests[0]!.conversationId, undefined)
 assert.equal(state().runs.length, 1)
 assert.equal(state().runs[0]!.outcome, 'answered')
+// Folding a project changes neither the selected conversation nor its draft or permissions.
+state().setTask('unsent draft')
+state().setTerms({ alsoRead: ['/extra'] })
+const beforeCollapse = state()
+state().toggleProjectCollapsed('/project')
+assert.deepEqual(state().collapsedProjects, ['/project'])
+assert.deepEqual(readCollapsedProjects(), ['/project'])
+assert.equal(state().activeConversationId, beforeCollapse.activeConversationId)
+assert.equal(state().project, beforeCollapse.project)
+assert.equal(state().task, beforeCollapse.task)
+assert.equal(state().terms, beforeCollapse.terms)
+assert.equal(state().runs, beforeCollapse.runs)
+state().toggleProjectCollapsed('/project')
+assert.deepEqual(state().collapsedProjects, [])
+assert.deepEqual(readCollapsedProjects(), [])
 assert.deepEqual(state().events['run-1']!.map((e) => e.seq), [1, 2])
 state().setTask('Second question')
 await state().start()
@@ -62,8 +85,10 @@ assert.equal(requests[1]!.conversationId, firstId)
 assert.equal(groupCodingConversations(state().runs).length, 1)
 assert.equal(groupCodingConversations(state().runs)[0]!.title, 'First question')
 assert.equal(groupCodingConversations(state().runs)[0]!.runs.length, 2)
+state().toggleProjectCollapsed('/project')
 state().newConversation()
 assert.equal(state().activeConversationId, null)
+assert.ok(!state().collapsedProjects.includes('/project'))
 state().setTask('Independent question')
 await state().start()
 assert.equal(requests[2]!.conversationId, undefined)
@@ -72,7 +97,10 @@ await state().open(firstId!)
 assert.equal(state().project, '/project')
 assert.equal(state().activeConversationId, firstId)
 state().setTerms({ network: true, alsoRead: ['/extra'] })
+state().toggleProjectCollapsed('/project')
+state().toggleProjectCollapsed('/other')
 await state().pickProject()
+assert.deepEqual(state().collapsedProjects, ['/project'])
 assert.equal(state().project, '/other')
 assert.equal(state().activeConversationId, null)
 assert.deepEqual(state().terms, DEFAULT_TERMS)
@@ -84,15 +112,17 @@ await state().open(firstId!)
 assert.equal(state().project, '/project')
 assert.equal(state().activeConversationId, firstId)
 // Simulate restart: only the durable list remains.
-useCodingStore.setState({ runs: [], events: {}, initialized: false, activeConversationId: null, project: null })
+useCodingStore.setState({ runs: [], events: {}, initialized: false, activeConversationId: null, project: null, collapsedProjects: readCollapsedProjects() })
 await state().init()
 assert.ok(groupCodingConversations(state().runs).some((group) => group.id === firstId && group.runs.length === 2))
 assert.equal(state().project, '/project')
+assert.deepEqual(state().collapsedProjects, ['/project'])
 await state().open(firstId!)
 state().setTask('After restart')
 await state().start()
 assert.equal(requests[4]!.conversationId, firstId)
 assert.equal(groupCodingConversations(state().runs).find((c) => c.id === firstId)!.runs.length, 3)
+assert.deepEqual(state().collapsedProjects, ['/project'])
 // A running turn in another conversation must still be the Stop target.
 const running = { ...saved[2]!, outcome: 'running' as const }
 onRuns(saved.map((r) => r.id === running.id ? running : r))
@@ -104,5 +134,10 @@ assert.equal(groupCodingConversations(state().runs).length, 2)
 assert.ok(!state().runs.some((run) => run.conversationId === firstId))
 const legacy = { ...saved[0]!, id: 'legacy', conversationId: undefined }
 assert.equal(groupCodingConversations([legacy])[0]!.id, 'legacy')
+// A malformed or stale preference must not stop the app from opening a project.
+settings.set('coding.collapsedProjects', 'invalid json')
+assert.deepEqual(readCollapsedProjects(), [])
+settings.set('coding.collapsedProjects', '[true, null, "", "/valid", "/valid"]')
+assert.deepEqual(readCollapsedProjects(), ['/valid'])
 stop()
-console.log('30 assertions passed')
+console.log('45 assertions passed')

@@ -14,6 +14,8 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
   const init = useCodingStore((s) => s.init)
   const project = useCodingStore((s) => s.project)
   const pickProject = useCodingStore((s) => s.pickProject)
+  const collapsedProjects = useCodingStore((s) => s.collapsedProjects)
+  const toggleProjectCollapsed = useCodingStore((s) => s.toggleProjectCollapsed)
   const runs = useCodingStore((s) => s.runs)
   const activeConversationId = useCodingStore((s) => s.activeConversationId)
   const newConversation = useCodingStore((s) => s.newConversation)
@@ -75,45 +77,70 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           {conversations.length === 0 && <p className="p-3 text-[11px] text-muted">No conversations yet.</p>}
-          {projects.map((root) => (
-            <div key={root} className="border-b border-edge py-2">
-              <p title={root} className="truncate px-3 pb-1 text-[11px] font-medium text-muted">{root.split('/').slice(-2).join('/')}</p>
-              <ul>
-                {conversations.filter((c) => c.projectRoot === root).map((conversation) => {
-                  const last = conversation.runs[conversation.runs.length - 1]
-                  const running = conversation.runs.some((run) => run.outcome === 'running')
-                  return (
-                    <li key={conversation.id} className="group relative">
-                      <button
-                        type="button"
-                        disabled={starting}
-                        onClick={() => { setConfirmDelete(null); void open(conversation.id) }}
-                        aria-current={conversation.id === activeConversationId ? 'true' : undefined}
-                        className={`block w-full px-3 py-2 text-left hover:bg-ink/60 ${conversation.id === activeConversationId ? 'bg-ink' : ''}`}
-                      >
-                        <p className="truncate pr-4 text-xs text-slate-200">{conversation.title}</p>
-                        <p className="mt-0.5 truncate pr-4 text-[11px] text-muted"><Outcome outcome={last?.outcome ?? 'error'} /> · {conversation.runs.length} turn{conversation.runs.length === 1 ? '' : 's'}</p>
-                      </button>
-                      {confirmDelete === conversation.id ? (
-                        <div className="px-3 pb-2 text-[11px]">
-                          <p className="text-rose-300">Delete this conversation and its run copies? Applied project files will stay.</p>
-                          <button type="button" disabled={starting || running} onClick={() => { setConfirmDelete(null); void remove(conversation.id) }} className="mr-3 text-rose-300 hover:underline">Delete</button>
-                          <button type="button" onClick={() => setConfirmDelete(null)} className="text-muted hover:underline">Cancel</button>
-                        </div>
-                      ) : (
-                        <button type="button" disabled={starting || running} aria-label={`Delete conversation: ${conversation.title}`}
-                          title={running ? 'Stop this run before deleting it.' : 'Delete conversation'}
-                          onClick={() => setConfirmDelete(conversation.id)}
-                          className="absolute right-1 top-1 opacity-0 rounded px-1.5 text-[11px] text-muted hover:text-rose-300 group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-30">
-                          ✕
+          {projects.map((root, index) => {
+            const group = conversations.filter((c) => c.projectRoot === root)
+            const collapsed = collapsedProjects.includes(root)
+            const selected = project === root
+            const working = group.some((conversation) => conversation.runs.some((run) => run.outcome === 'running'))
+            const listId = `coding-project-conversations-${index}`
+            const label = root.split('/').slice(-2).join('/')
+            return (
+              <div key={root} className="border-b border-edge">
+                <button
+                  type="button"
+                  title={root}
+                  aria-expanded={!collapsed}
+                  aria-controls={listId}
+                  aria-label={`${label}, ${group.length} conversation${group.length === 1 ? '' : 's'}${selected ? ', current project' : ''}${working ? ', working' : ''}`}
+                  onClick={() => {
+                    if (!collapsed && group.some((c) => c.id === confirmDelete)) setConfirmDelete(null)
+                    toggleProjectCollapsed(root)
+                  }}
+                  className={`flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-medium hover:bg-ink/60 ${selected ? 'bg-ink/60 text-slate-200' : 'text-muted'}`}
+                >
+                  <span aria-hidden="true" className="w-3 shrink-0 text-center">{collapsed ? '▸' : '▾'}</span>
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  {working && <span aria-hidden="true" className="shrink-0 text-[10px] text-amber-200">Working</span>}
+                  {selected && <span aria-hidden="true" className="shrink-0 text-[10px] text-accent">Current</span>}
+                  <span aria-hidden="true" className="shrink-0 rounded bg-ink px-1 text-[11px] text-muted">{group.length}</span>
+                </button>
+                <ul id={listId} hidden={collapsed} className="pb-1">
+                  {!collapsed && group.map((conversation) => {
+                    const last = conversation.runs[conversation.runs.length - 1]
+                    const running = conversation.runs.some((run) => run.outcome === 'running')
+                    return (
+                      <li key={conversation.id} className="group relative">
+                        <button
+                          type="button"
+                          disabled={starting}
+                          onClick={() => { setConfirmDelete(null); void open(conversation.id) }}
+                          aria-current={conversation.id === activeConversationId ? 'true' : undefined}
+                          className={`block w-full px-3 py-2 text-left hover:bg-ink/60 ${conversation.id === activeConversationId ? 'bg-ink' : ''}`}
+                        >
+                          <p className="truncate pr-4 text-xs text-slate-200">{conversation.title}</p>
+                          <p className="mt-0.5 truncate pr-4 text-[11px] text-muted"><Outcome outcome={last?.outcome ?? 'error'} /> · {conversation.runs.length} turn{conversation.runs.length === 1 ? '' : 's'}</p>
                         </button>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          ))}
+                        {confirmDelete === conversation.id ? (
+                          <div className="px-3 pb-2 text-[11px]">
+                            <p className="text-rose-300">Delete this conversation and its run copies? Applied project files will stay.</p>
+                            <button type="button" disabled={starting || running} onClick={() => { setConfirmDelete(null); void remove(conversation.id) }} className="mr-3 text-rose-300 hover:underline">Delete</button>
+                            <button type="button" onClick={() => setConfirmDelete(null)} className="text-muted hover:underline">Cancel</button>
+                          </div>
+                        ) : (
+                          <button type="button" disabled={starting || running} aria-label={`Delete conversation: ${conversation.title}`}
+                            title={running ? 'Stop this run before deleting it.' : 'Delete conversation'}
+                            onClick={() => setConfirmDelete(conversation.id)}
+                            className="absolute right-1 top-1 opacity-0 rounded px-1.5 text-[11px] text-muted hover:text-rose-300 group-hover:opacity-100 focus-visible:opacity-100 disabled:opacity-30">
+                            ✕
+                          </button>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            )
+          })}
         </div>
       </aside>
 

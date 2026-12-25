@@ -49,7 +49,7 @@ tightened when the app starts.
 | `coding/workspaces/<run>/` | A full copy of the project an edit or run-mode run worked in, with its changes and the undo record | *Discard* on the run, the delete button beside its conversation, *Delete all coding runs*, or a retention period |
 | `coding/measure/` | Journals and answers from *Measure this model* (on the app's own small sample project, not yours) | *Delete all coding runs* |
 | `coding/local-capability.json`, `coding/model-hashes.json` | Results of measuring a model, and the SHA-256 of model files so they are hashed once | *Delete all app data* |
-| WebKitGTK storage (`Local Storage`, `Cache`, `Cookies`, …) | Browser storage for the app's window and the reading pane: the pane's width, and cookies and cache from pages opened in it | *Delete all app data* clears them |
+| WebKitGTK storage (`Local Storage`, `Cache`, `Cookies`, …) | Browser storage for the app's window and the reading pane: the pane's width, collapsed Coding project headings, and cookies and cache from pages opened in it | *Delete all app data* clears them |
 
 **Retention.** Nothing is deleted automatically unless you choose to. About →
 Data → *Keep runs' workspace copies and command output* can be set to 7, 14,

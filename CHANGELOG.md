@@ -22,6 +22,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Coding project headings now collapse and expand their conversations, show conversation counts and active/working status, and remember the collapsed projects on this device.
 - Coding shows the last reported context usage, per-slot token limit and per-turn token totals from the run journal. Snapshot compaction shows when it starts, succeeds or is refused; the readout doesn’t invent a new token count before the next response.
 - Coding now keeps project conversations rather than one sidebar entry per prompt. Follow-up turns use bounded history from the saved run journals, remain grouped after restart, and show earlier answers and reviewable changes in a scrollable timeline. New conversations and project folders stay separate.
 - Memory notes. Settings holds two short notes, about you and about the work, kept on this machine and sent at the start of every chat and coding run. Each note has a hard character cap, and the page shows how many characters and roughly how many tokens are left, so a small model’s context does not fill up unnoticed. Empty notes send nothing. PRIVACY.md lists them with the rest of the settings.
@@ -36,6 +37,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Chat no longer panics before a reply when preparing or saving a model slot. Slot and model-preparation work runs on the blocking pool; Chat uses the current server endpoint after an Auto speculation relaunch and does not restart the model after choosing its slot.
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.
 - Local GGUF models with generic or missing names now display their filename instead. (#287)
 - Completed downloads with missing files now display a muted status instead of a sucess green. (#288)

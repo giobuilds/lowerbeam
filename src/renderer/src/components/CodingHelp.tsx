@@ -15,7 +15,7 @@ export function CodingHelp({ onClose }: { onClose: () => void }): React.JSX.Elem
         <div className="space-y-4 overflow-y-auto p-4 text-xs leading-relaxed text-muted">
           <section>
             <h3 className="mb-1 font-semibold text-slate-100">Working in a project</h3>
-            <p>Choose a folder and ask a question. Follow-ups stay in the same conversation, and a bounded portion of earlier prompts and answers is sent on the next turn. Start a new conversation for a separate task. Run journals remain readable when you return to a project.</p>
+            <p>Choose a folder and ask a question. Follow-ups stay in the same conversation, and a bounded portion of earlier prompts and answers is sent on the next turn. Start a new conversation for a separate task. Run journals remain readable when you return to a project. Click a project heading in the sidebar to hide or reveal its conversations without closing your current conversation.</p>
           </section>
           <section>
             <h3 className="mb-1 font-semibold text-slate-100">Modes and permissions</h3>

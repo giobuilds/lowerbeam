@@ -3,7 +3,8 @@ import type {
   ChatMessageView,
   ChatSettingsView,
   ConversationSummaryView,
-  ConversationView
+  ConversationView,
+  ServerStatus
 } from '@shared/types.js'
 import { windowUsed, streamChat, type ChatTurn, type StreamedToolCall } from '@shared/chatClient.js'
 import type { ServedModel, ToolCallView, ToolDefinition } from '@shared/types.js'
@@ -565,17 +566,24 @@ async function runCompletion(
   const declaredChosen = [...(conversation.tools ?? [])]
   const declaredAvailable = get().availableTools
 
-  const status = useServerStore.getState().status
-  if (!status || status.phase !== 'ready' || !status.port) {
+  const before = useServerStore.getState().status
+  if (!before || before.phase !== 'ready' || !before.port) {
     set({ error: 'Start a model on the Server tab before chatting.' })
     return
   }
   // The model this reply comes from. A router loads it first if it has to,
   // so its window and tools are known before anything is sent.
   let served: ServedModel
+  let status: ServerStatus
+  let port: number
   try {
     set({ error: null })
     served = await window.llama.server.ensureModel(useServerStore.getState().activeModel)
+    // Auto speculation can relaunch the server when switching from Coding.
+    // The status captured before ensureModel may name its old port/key.
+    status = await window.llama.server.status()
+    if (status.phase !== 'ready' || !status.port) throw new Error('The model stopped before the chat could start.')
+    port = status.port
   } catch (err) {
     set({ error: (err as Error).message })
     return
@@ -583,7 +591,7 @@ async function runCompletion(
   // Its place in the server: the slot that still holds it, or one its saved
   // state was put back into (src/main/slots.ts). One-model servers only.
   const placed = status.router ? null : await slotWork(() => window.llama.slots.prepare(conversationId)).catch(() => null)
-  const baseUrl = { url: `http://127.0.0.1:${status.port}`, apiKey: status.apiKey, model: served.id, slot: placed?.slot ?? null }
+  const baseUrl = { url: `http://127.0.0.1:${port}`, apiKey: status.apiKey, model: served.id, slot: placed?.slot ?? null }
   // Checked here too, since a regenerate reaches this without passing send().
   // llama.cpp does not decode under a grammar and offer tools in one request,
   // so a constrained reply is asked for without them.
