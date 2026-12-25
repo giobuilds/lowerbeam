@@ -33,6 +33,11 @@ export type JournalEvent =
       task: string
       model: string
       grantRoot: string
+      projectRoot?: string
+      conversationId?: string
+      /** Actual per-slot context at the start; absent on legacy journals. */
+      contextWindow?: number | null
+      snapshotEnabled?: boolean
       mode?: CodingMode
       /** What the run may reach beyond the project, when anything. Absent means the defaults. */
       grant?: GrantTerms
@@ -161,6 +166,11 @@ export type JournalEvent =
       rule: 'same_call' | 'same_error' | 'same_text'
       key: string
       count: number
+    })
+  | (Base & {
+      /** The model is currently being asked to produce a checked snapshot. */
+      type: 'snapshot.started'
+      trigger: 'occupancy' | 'overflow'
     })
   | (Base & {
       /**
@@ -293,6 +303,8 @@ export interface GitState {
 /** What the interface needs to list runs and show one, without the whole journal. */
 export interface CodingRunSummary {
   id: string
+  /** Legacy runs without this field are their own conversation. */
+  conversationId?: string
   task: string
   projectRoot: string
   mode: CodingMode
@@ -309,6 +321,35 @@ export interface CodingRunSummary {
   grant: GrantTerms
   /** Credentials in what the box lends from outside the copy, masked inside it. Run mode only; absent when none. */
   masked?: string[]
+}
+
+/** Legacy run journals remain individually readable. */
+export function conversationId(run: CodingRunSummary): string {
+  return run.conversationId ?? run.id
+}
+
+export interface CodingConversation {
+  id: string
+  projectRoot: string
+  title: string
+  runs: CodingRunSummary[]
+  updatedAt: number
+}
+
+/** Project conversations project the durable run list, not a second record. */
+export function groupCodingConversations(runs: CodingRunSummary[]): CodingConversation[] {
+  const groups = new Map<string, CodingConversation>()
+  for (const run of [...runs].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))) {
+    const id = conversationId(run)
+    const group = groups.get(id)
+    if (group) {
+      group.runs.push(run)
+      group.updatedAt = run.startedAt
+    } else {
+      groups.set(id, { id, projectRoot: run.projectRoot, title: run.task, runs: [run], updatedAt: run.startedAt })
+    }
+  }
+  return [...groups.values()].sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /**
@@ -332,6 +373,7 @@ export interface CodingRunList {
 
 export interface CodingStartRequest {
   projectRoot: string
+  conversationId?: string
   task: string
   mode: CodingMode
   /** Which of the server's models runs it, by the name requests give it; the only one, when absent. */

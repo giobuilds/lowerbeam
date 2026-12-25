@@ -68,6 +68,11 @@ impl StreamHub {
         Ok(stream_id)
     }
 
+    /// A task switch should not restart llama-server under an active chat.
+    pub fn is_active(&self) -> bool {
+        !self.cancels.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    }
+
     pub fn abort(&self, stream_id: &str) {
         if let Some(flag) = self.cancels.lock().unwrap_or_else(|e| e.into_inner()).get(stream_id) {
             flag.store(true, Ordering::SeqCst);

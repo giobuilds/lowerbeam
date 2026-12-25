@@ -217,12 +217,18 @@ pub fn server_start_router(state: State<AppState>, launch: Value) -> Value {
 }
 
 #[tauri::command(async)]
-pub fn server_ensure_model(state: State<AppState>, id: Option<String>) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        runtime.prepare_speculation(&state.settings, crate::speculation::Task::Chat)?;
+pub async fn server_ensure_model(state: State<'_, AppState>, id: Option<String>) -> Result<Value, String> {
+    let runtime = match runtime(&state) {
+        Ok(runtime) => runtime,
+        Err(error) => return Ok(err(error)),
+    };
+    let settings = state.settings.clone();
+    // Auto speculation can stop, relaunch and wait for the model. Don't
+    // occupy the async worker while that blocking lifecycle work runs.
+    Ok(from_result(off_runtime(move || {
+        runtime.prepare_speculation(&settings, crate::speculation::Task::Chat)?;
         runtime.supervisor.ensure_loaded(id)
-    })())
+    }).await))
 }
 
 #[tauri::command(async)]
@@ -382,9 +388,9 @@ pub fn models_remove(state: State<AppState>, path: String) -> Value {
     }))
 }
 
-/// Blocking HTTP clients hang when they are built on the async runtime.
-/// Hugging Face commands do that work on the blocking pool instead.
-async fn off_runtime<T, F>(work: F) -> Result<T, String>
+/// Blocking HTTP clients can panic when built or dropped on the async runtime.
+/// Keep blocking HTTP and model lifecycle work on the blocking pool.
+pub(crate) async fn off_runtime<T, F>(work: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -563,8 +569,10 @@ pub fn chat_export(state: State<AppState>, id: String, format: String) -> Value 
 
 #[tauri::command(async)]
 pub fn chat_stream_start(app: AppHandle, state: State<AppState>, request: Value) -> Value {
+    // The caller has already prepared the model and selected its endpoint
+    // (and possibly a slot). A second Auto-speculation switch here could
+    // relaunch underneath that request, invalidating its port and API key.
     from_result(runtime(&state).and_then(|runtime| {
-        runtime.prepare_speculation(&state.settings, crate::speculation::Task::Chat)?;
         runtime.streams.start(app, request).map(|stream_id| json!({ "streamId": stream_id }))
     }))
 }

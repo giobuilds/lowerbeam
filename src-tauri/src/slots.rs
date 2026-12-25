@@ -486,6 +486,42 @@ mod tests {
         names
     }
 
+    // Exercise the same blocking-pool adapter the desktop slot commands
+    // use. A direct reqwest::blocking call in this async block panics on
+    // Tokio ("Cannot drop a runtime in a context where blocking is not
+    // allowed"), before the chat can send its completion request.
+    #[test]
+    fn chat_slot_work_can_be_awaited_from_an_async_command() {
+        let dir = scratch("async-command");
+        let (port, fake) = fake_server(dir.clone());
+        let cache = Arc::new(SlotCache::open(dir.clone()));
+        tauri::async_runtime::block_on(async {
+            let prepare = cache.clone();
+            let placed = crate::commands::off_runtime(move || {
+                Ok(prepare.prepare(A, server(port, "/m/model.gguf", 16384, 1)))
+            }).await.unwrap();
+            assert_eq!(placed.unwrap()["slot"], 0);
+            fake.lock().unwrap().tokens[0] = 9000;
+            let leave = cache.clone();
+            let saved = crate::commands::off_runtime(move || {
+                Ok(leave.leave(A, 9000, server(port, "/m/model.gguf", 16384, 1)))
+            }).await.unwrap();
+            assert!(saved);
+            let other = cache.clone();
+            fake.lock().unwrap().busy[1] = true;
+            let _ = crate::commands::off_runtime(move || {
+                Ok(other.prepare(B, server(port, "/m/model.gguf", 16384, 1)))
+            }).await.unwrap();
+            let restored = cache.clone();
+            let placed = crate::commands::off_runtime(move || {
+                Ok(restored.prepare(A, server(port, "/m/model.gguf", 16384, 1)))
+            }).await.unwrap();
+            assert_eq!(placed.unwrap()["restored"], 9000);
+        });
+        assert_eq!(bins(&dir), vec![format!("{A}.bin")]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_chat_goes_back_to_its_slot_and_a_long_one_is_saved_and_restored() {
         let dir = scratch("cycle");

@@ -422,6 +422,7 @@ export function createLlamaMock(): LlamaGuiApi {
       start: async (req: CodingStartRequest): Promise<CodingRunSummary> =>
         canned({
           id: 'mock-run',
+          conversationId: req.conversationId ?? 'mock-run',
           task: req.task,
           projectRoot: req.projectRoot,
           mode: req.mode,

@@ -57,6 +57,7 @@ pub fn effect_for(id: &str) -> MenuEffect {
         "window:minimize" => MenuEffect::Minimize,
         "window:close" => MenuEffect::CloseWindow,
         "help:flags" => MenuEffect::Emit("help:flags"),
+        "help:coding" => MenuEffect::Emit("help:coding"),
         "help:docs" => MenuEffect::Open("https://github.com/ggml-org/llama.cpp/tree/master/docs"),
         "help:readme" => MenuEffect::Open("https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md"),
         "help:issue" => MenuEffect::Open("https://github.com/giobuilds/lowerbeam/issues/new"),
@@ -139,6 +140,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         "&Help",
         true,
         &[
+            &item("help:coding", "Coding Guide…", None)?,
             &item("help:flags", "llama.cpp Flag Reference…", Some("F1"))?,
             &item("help:docs", "llama.cpp Documentation", None)?,
             &item("help:readme", "llama-server README", None)?,
@@ -263,6 +265,7 @@ mod tests {
         assert_eq!(effect_for("tab:models"), MenuEffect::Emit("tab:models"));
         assert_eq!(effect_for("tab:tuning"), MenuEffect::Emit("tab:tuning"));
         assert_eq!(effect_for("help:flags"), MenuEffect::Emit("help:flags"));
+        assert_eq!(effect_for("help:coding"), MenuEffect::Emit("help:coding"));
         assert_eq!(effect_for("help:about"), MenuEffect::Emit("help:about"));
         assert_eq!(
             effect_for("help:docs"),

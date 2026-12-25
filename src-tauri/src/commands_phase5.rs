@@ -1,6 +1,6 @@
 //! Phase 5 Tauri commands: MCP, coding, updater, tools, and the remaining bridge.
 
-use crate::commands::{err, ok};
+use crate::commands::{err, off_runtime, ok};
 use crate::mcp::{parse_configs, ToolResult};
 use crate::phase5;
 use crate::AppState;
@@ -110,12 +110,16 @@ pub fn coding_pick_read_root() -> Value {
 }
 
 #[tauri::command(async)]
-pub fn coding_start(state: State<AppState>, req: Value) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let req: crate::coding::CodingStartRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
+pub async fn coding_start(state: State<'_, AppState>, req: Value) -> Result<Value, String> {
+    let runtime = match runtime(&state) {
+        Ok(runtime) => runtime,
+        Err(error) => return Ok(err(error)),
+    };
+    let settings = state.settings.clone();
+    Ok(from_result(off_runtime(move || {
+        let mut req: crate::coding::CodingStartRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
         runtime.prepare_speculation(
-            &state.settings,
+            &settings,
             crate::speculation::Task::for_coding_mode(&req.mode),
         )?;
         let status = runtime.supervisor.status();
@@ -123,6 +127,7 @@ pub fn coding_start(state: State<AppState>, req: Value) -> Value {
             return Err("Start a model on the Server tab first: a coding run needs one loaded.".into());
         }
         let port = status.port.ok_or("The server has no port.")?;
+        req.context_window = if status.router.is_none() { status.context_per_slot } else { None };
         let model = status
             .config
             .as_ref()
@@ -135,9 +140,9 @@ pub fn coding_start(state: State<AppState>, req: Value) -> Value {
             model,
             status.config.as_ref().map(|config| config.model_path.as_str()),
         )?;
-        let _ = state.settings.patch(&json!({ "lastProject": req.project_root }));
+        let _ = settings.patch(&json!({ "lastProject": run.project_root }));
         Ok(json!({ "run": run, "identity": identity }))
-    })())
+    }).await))
 }
 
 fn coding_id(state: &AppState, run_id: &str, identity: Option<String>) -> Result<std::sync::Arc<crate::runtime::Runtime>, String> {
@@ -428,22 +433,41 @@ fn slot_server(runtime: &crate::runtime::Runtime) -> Option<crate::slots::SlotSe
     crate::slots::SlotServer::of(&runtime.supervisor.status(), &runtime.supervisor.binary_info().version)
 }
 
+// The slot cache makes synchronous reqwest requests and holds its own
+// mutex while a save/restore completes. Putting that work directly on
+// Tokio's async command worker can panic before Chat even starts streaming.
 #[tauri::command(async)]
-pub fn slots_prepare(state: State<AppState>, conversation_id: String) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.slots.prepare(&conversation_id, slot_server(&runtime))))
+pub async fn slots_prepare(state: State<'_, AppState>, conversation_id: String) -> Result<Value, String> {
+    let runtime = match runtime(&state) {
+        Ok(runtime) => runtime,
+        Err(error) => return Ok(err(error)),
+    };
+    Ok(from_result(off_runtime(move || {
+        Ok(runtime.slots.prepare(&conversation_id, slot_server(&runtime)))
+    }).await))
 }
 
 #[tauri::command(async)]
-pub fn slots_leave(state: State<AppState>, conversation_id: String, tokens: Option<f64>) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.slots.leave(&conversation_id, tokens.unwrap_or(0.0) as u32, slot_server(&runtime))))
+pub async fn slots_leave(state: State<'_, AppState>, conversation_id: String, tokens: Option<f64>) -> Result<Value, String> {
+    let runtime = match runtime(&state) {
+        Ok(runtime) => runtime,
+        Err(error) => return Ok(err(error)),
+    };
+    Ok(from_result(off_runtime(move || {
+        Ok(runtime.slots.leave(&conversation_id, tokens.unwrap_or(0.0) as u32, slot_server(&runtime)))
+    }).await))
 }
 
 #[tauri::command(async)]
-pub fn slots_report(state: State<AppState>, conversation_id: String, cache_tokens: Option<f64>) -> Value {
-    from_result(runtime(&state).map(|runtime| {
+pub async fn slots_report(state: State<'_, AppState>, conversation_id: String, cache_tokens: Option<f64>) -> Result<Value, String> {
+    let runtime = match runtime(&state) {
+        Ok(runtime) => runtime,
+        Err(error) => return Ok(err(error)),
+    };
+    Ok(from_result(off_runtime(move || {
         runtime.slots.report(&conversation_id, cache_tokens.unwrap_or(0.0) as u64, slot_server(&runtime));
-        Value::Null
-    }))
+        Ok(Value::Null)
+    }).await))
 }
 
 #[tauri::command(async)]

@@ -522,9 +522,10 @@ impl Runtime {
         if !crate::speculation::is_auto(&config.speculative) {
             return Ok(());
         }
-        if task == crate::speculation::Task::Chat
-            && self.coding.list().iter().any(|run| run.outcome == "running")
-        {
+        // Do not restart the server underneath another live generation.
+        // The next task can use the current concrete speculation mode; Auto
+        // is reconsidered when a subsequent task starts on an idle server.
+        if self.streams.is_active() || self.coding.list().iter().any(|run| run.outcome == "running") {
             return Ok(());
         }
         let wanted = self.resolve_speculation(settings, &config, task);

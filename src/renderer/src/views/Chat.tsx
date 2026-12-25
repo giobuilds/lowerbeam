@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { activeConversation, isStreaming, useChatStore } from '../state/chatStore.js'
 import { useServerStore } from '../state/serverStore.js'
 import { Message } from '../components/Message.js'
@@ -9,6 +9,7 @@ import { CompactionMark } from '../components/CompactionMark.js'
 import { Attachments } from '../components/Attachments.js'
 import { useAutoSize } from '../components/useAutoSize.js'
 import { SlotMeter } from '../components/SlotMeter.js'
+import { StreamScrollFollow } from '../components/streamScrollFollow.js'
 import { servedModel } from '@shared/served.js'
 import { transcriptThrough } from '@context/verify.js'
 
@@ -46,23 +47,45 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
   // Roughly ten lines; past that the composer stops growing and scrolls, so it
   // never crowds out the conversation.
   useAutoSize(composerRef, input, 220)
-  const stickToBottom = useRef(true)
+  const follower = useRef(new StreamScrollFollow())
+  const previousChat = useRef<string | null>(null)
+  const [following, setFollowing] = useState(true)
 
   useEffect(() => {
     void load()
   }, [load])
 
-  // Follow the stream, but stop fighting the user the moment they scroll up.
-  useEffect(() => {
-    if (!stickToBottom.current) return
+  const chatId = active?.id ?? null
+  useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [active?.messages, streaming])
+    if (!el) return
+    if (previousChat.current !== chatId) {
+      previousChat.current = chatId
+      follower.current.follow(el)
+    } else {
+      follower.current.contentChanged(el)
+    }
+    setFollowing(follower.current.following)
+  }, [chatId, active?.messages, streaming])
+
+  const jumpToLatest = (): void => {
+    const el = scrollRef.current
+    if (el) follower.current.follow(el)
+    setFollowing(true)
+  }
 
   const onScroll = (): void => {
     const el = scrollRef.current
     if (!el) return
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60
+    follower.current.observedScroll(el)
+    setFollowing(follower.current.following)
+  }
+
+  const scrollIntent = (direction: number): void => {
+    const el = scrollRef.current
+    if (!el) return
+    follower.current.intent(el, direction)
+    setFollowing(follower.current.following)
   }
 
   const submit = (): void => {
@@ -71,7 +94,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
     const attached = images
     setInput('')
     setImages([])
-    stickToBottom.current = true
+    jumpToLatest()
     void send(text, attached.length ? attached : undefined)
   }
 
@@ -147,35 +170,51 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
           </p>
         )}
 
-        <div ref={scrollRef} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto">
-          {messages.length === 0 ? (
-            <div className="flex h-full items-center justify-center p-8 text-center">
-              <div>
-                <p className="text-sm text-muted">Nothing here yet.</p>
-                <p className="mt-1 text-xs text-muted">
-                  Ask something below. Shift+Enter for a new line.
-                </p>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div ref={scrollRef} onScroll={onScroll}
+            onWheelCapture={(event) => { if (!event.ctrlKey) scrollIntent(event.deltaY) }}
+            onKeyDownCapture={(event) => {
+              if (event.target !== event.currentTarget) return
+              if (['ArrowUp', 'PageUp', 'Home'].includes(event.key) || (event.key === ' ' && event.shiftKey)) scrollIntent(-1)
+              if (['ArrowDown', 'PageDown', 'End'].includes(event.key) || (event.key === ' ' && !event.shiftKey)) scrollIntent(1)
+            }}
+            aria-label="Chat transcript" role="region" tabIndex={0}
+            className="min-h-0 flex-1 overflow-y-auto" style={{ overflowAnchor: 'none' }}>
+            {messages.length === 0 ? (
+              <div className="flex h-full items-center justify-center p-8 text-center">
+                <div>
+                  <p className="text-sm text-muted">Nothing here yet.</p>
+                  <p className="mt-1 text-xs text-muted">
+                    Ask something below. Shift+Enter for a new line.
+                  </p>
+                </div>
               </div>
-            </div>
-          ) : (
-            messages.map((m) => (
-              <div key={m.id}>
-                {m.id === active?.compaction?.throughMessageId && (
-                  <CompactionMark
-                    compaction={active.compaction}
-                    source={transcriptThrough(messages, active.compaction.throughMessageId)}
+            ) : (
+              messages.map((m) => (
+                <div key={m.id}>
+                  {m.id === active?.compaction?.throughMessageId && (
+                    <CompactionMark
+                      compaction={active.compaction}
+                      source={transcriptThrough(messages, active.compaction.throughMessageId)}
+                    />
+                  )}
+                  <Message
+                    message={m}
+                    streaming={m.id === streamingMessageId}
+                    canRegenerate={m.id === lastAssistant?.id && !streaming}
+                    onEdit={(content) => void editUserMessage(m.id, content)}
+                    onDelete={() => void deleteMessage(m.id)}
+                    onRegenerate={() => { jumpToLatest(); void regenerate() }}
                   />
-                )}
-                <Message
-                message={m}
-                streaming={m.id === streamingMessageId}
-                canRegenerate={m.id === lastAssistant?.id && !streaming}
-                onEdit={(content) => void editUserMessage(m.id, content)}
-                onDelete={() => void deleteMessage(m.id)}
-                onRegenerate={() => void regenerate()}
-                />
-              </div>
-            ))
+                </div>
+              ))
+            )}
+          </div>
+          {!following && (
+            <button type="button" onClick={jumpToLatest}
+              className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-edge bg-panel px-3 py-1.5 text-xs font-medium text-slate-200 shadow hover:border-accent hover:text-accent">
+              <span aria-hidden="true">↓ </span>Jump to latest
+            </button>
           )}
         </div>
 

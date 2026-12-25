@@ -382,6 +382,8 @@ fn run_task(task: &MeasureTask, ctx: &MeasureContext, base: &Path) -> Result<Tas
             artifact: &artifact,
             observe: Some(&observe),
             memory: "",
+            history: &[],
+            context_window: None,
         },
         &mut emit,
     );
