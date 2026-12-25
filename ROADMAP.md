@@ -51,6 +51,10 @@ This page shows what we're working on and roughly in what order. Releases come o
 
 - **File creation and editing tools.** Give local models reliable tools to create, read and edit files in a workspace, with clear diffs and tool-call feedback, so Chat and Coding mode feel like a focused coding agent rather than plain text chat.
 - **Better tool and MCP reliability for small models.** Stricter tool-call handling and recovery when a smaller model mangles a tool call or MCP server schema, so local models actually complete multi-step tasks instead of promising to do them.
+- **Project-based conversations.** Create, resume and manage coding conversations within projects. Follow-up prompts stay in the same conversation and retain relevant context across restarts.
+- **Redesigned Coding workspace.** A conversation sidebar, scrollable chat timeline, bottom composer, live progress and collapsible tool activity.
+- **File creation and editing.** Reliable workspace tools, reviewable diffs, sandboxed tests and explicit approval before applying changes.
+- **Small-model tool and MCP reliability.** Validate tool arguments, recover from malformed calls, prevent loops and verify completed work.
 
 ## Later
 
