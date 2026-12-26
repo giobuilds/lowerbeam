@@ -513,46 +513,49 @@ impl McpRegistry {
     }
 
     pub fn apply(&self, configs: Vec<McpServerConfig>, offline: bool) {
-        let mut servers = self.servers.lock().unwrap_or_else(|e| e.into_inner());
-        servers.retain(|server| {
-            if configs.iter().any(|config| config.id == server.config.id) {
-                true
-            } else {
-                server.stop();
-                false
-            }
-        });
-        for config in &configs {
-            if let Some(existing) = servers.iter().find(|server| server.config.id == config.id) {
-                if same_command(&existing.config, config) {
-                    if config.enabled && existing.state().status == "stopped" {
-                        let server = existing.clone();
-                        thread::spawn(move || {
-                            let _ = server.start(offline);
-                        });
+        // Stopping or starting a server reports its status, and the report reads
+        // this list. So the list is settled first, and let go before either.
+        let mut stopping = Vec::new();
+        let mut starting = Vec::new();
+        {
+            let mut servers = self.servers.lock().unwrap_or_else(|e| e.into_inner());
+            let mut before = std::mem::take(&mut *servers);
+            for config in &configs {
+                let held = before.iter().position(|server| server.config.id == config.id).map(|at| before.remove(at));
+                if let Some(existing) = held {
+                    if same_command(&existing.config, config) {
+                        let stopped = existing.state().status == "stopped";
+                        if config.enabled && stopped {
+                            starting.push(existing.clone());
+                        }
+                        if !config.enabled && !stopped {
+                            stopping.push(existing.clone());
+                        }
+                        servers.push(existing);
+                        continue;
                     }
-                    if !config.enabled && existing.state().status != "stopped" {
-                        existing.stop();
-                    }
-                    continue;
+                    stopping.push(existing);
                 }
-                existing.stop();
+                let server = Arc::new(McpServer::new(config.clone()));
+                let notify = self.on_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if let Some(notify) = notify {
+                    server.set_listener(notify);
+                }
+                if config.enabled {
+                    starting.push(server.clone());
+                }
+                servers.push(server);
             }
-            servers.retain(|server| server.config.id != config.id);
-            let server = Arc::new(McpServer::new(config.clone()));
-            let notify = self.on_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            if let Some(notify) = notify {
-                server.set_listener(notify);
-            }
-            if config.enabled {
-                let started = server.clone();
-                thread::spawn(move || {
-                    let _ = started.start(offline);
-                });
-            }
-            servers.push(server);
+            stopping.append(&mut before);
         }
-        drop(servers);
+        for server in stopping {
+            server.stop();
+        }
+        for server in starting {
+            thread::spawn(move || {
+                let _ = server.start(offline);
+            });
+        }
         (self.persist)(&configs);
         self.emit();
     }
@@ -630,11 +633,11 @@ impl McpRegistry {
     }
 
     pub fn shutdown(&self) {
-        let mut servers = self.servers.lock().unwrap_or_else(|e| e.into_inner());
-        for server in servers.iter() {
+        // Taken out first: each stop is reported, and the report reads the list.
+        let servers = std::mem::take(&mut *self.servers.lock().unwrap_or_else(|e| e.into_inner()));
+        for server in servers {
             server.stop();
         }
-        servers.clear();
     }
 
     fn emit(&self) {
@@ -676,6 +679,51 @@ mod tests {
 
     fn mock_script() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mock-mcp.sh")
+    }
+
+    /// The window is told of every status change, and reads the whole list to
+    /// say so. Stopping a server with the list locked waited on itself for good:
+    /// quitting, or switching a server off, removing or editing it.
+    #[test]
+    fn stopping_a_server_can_be_reported_from_the_list() {
+        let config = |id: &str, enabled: bool, args: &[&str]| McpServerConfig {
+            id: id.into(),
+            name: id.into(),
+            command: mock_script().to_string_lossy().into_owned(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            env: None,
+            enabled,
+        };
+        type Step = (&'static str, fn(&McpRegistry, Vec<McpServerConfig>), Vec<McpServerConfig>);
+        let save = |registry: &McpRegistry, configs| registry.apply_wait(configs, false);
+        let steps: [Step; 4] = [
+            ("switching off", save, vec![config("one", false, &[])]),
+            ("editing", save, vec![config("one", true, &["changed"])]),
+            ("removing", save, vec![]),
+            ("quitting", |registry, _| registry.shutdown(), vec![]),
+        ];
+        for (what, step, configs) in steps {
+            let registry = Arc::new(McpRegistry::new(|_| {}));
+            let listed = Arc::downgrade(&registry);
+            registry.set_listener(Arc::new(move || {
+                if let Some(registry) = listed.upgrade() {
+                    registry.states();
+                }
+            }));
+            registry.apply_wait(vec![config("one", true, &[])], false);
+            assert_eq!(registry.states()[0].status, "ready", "{what}");
+            let old = registry.servers.lock().unwrap()[0].pid().expect("pid");
+
+            let (done, finished) = std::sync::mpsc::channel();
+            let worker = registry.clone();
+            thread::spawn(move || {
+                step(&worker, configs);
+                let _ = done.send(());
+            });
+            assert!(finished.recv_timeout(Duration::from_secs(10)).is_ok(), "{what} never finished");
+            assert_ne!(unsafe { libc::kill(old as i32, 0) }, 0, "{what} left process {old} running");
+            registry.shutdown();
+        }
     }
 
     #[test]

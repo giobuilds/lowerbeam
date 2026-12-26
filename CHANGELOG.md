@@ -37,6 +37,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Quitting with an MCP server set up no longer hangs, which also left llama-server running and holding its VRAM. Switching an MCP server off, editing it or removing it in Settings hung the same way.
 - Web search, reading a page, MCP tools over HTTP, installing or updating the official llama.cpp and checking for an app update no longer run where they can stall the rest of the app, or panic in a development build. Loading a model, health checks, file dialogs and coding actions moved off the same threads.
 - An update check or a llama.cpp install that stops unexpectedly no longer leaves the app saying it is still checking, or refusing the next download until a restart.
 - A slow MCP tool no longer holds up the MCP settings while it runs.
