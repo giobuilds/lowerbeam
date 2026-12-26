@@ -301,23 +301,6 @@ export function unwrapBridge<T>(res: IpcResponse<T>): T {
   throw new Error(res.error)
 }
 
-/** True when a transport rejected because that command is not registered yet. */
-export function isUnimplementedCommand(err: unknown): boolean {
-  const text = commandErrorText(err)
-  return (
-    /command\s+[\w:|-]+\s+not found/i.test(text) ||
-    /^command not found\b/i.test(text) ||
-    /not allowed\b/i.test(text)
-  )
-}
-
-function commandErrorText(err: unknown): string {
-  if (typeof err === 'string') return err
-  if (err instanceof Error) return err.message
-  if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string') return err.message
-  return ''
-}
-
 /**
  * Tauri command for a page method.
  *

@@ -372,4 +372,101 @@ mod threading_tests {
             }
         }
     }
+
+    /// The commands that stay on an async worker: they read or write what the
+    /// app already holds, or start work that runs elsewhere. A new plain
+    /// command is either as quick as these and named here, or an `async fn`
+    /// that goes through `blocking` or `off_runtime`.
+    const QUICK: &[&str] = &[
+        "app_about", "bench_cancel", "bench_state", "binary_info", "binary_list", "chat_create", "chat_get", "chat_list",
+        "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
+        "coding_cancel_measure", "coding_get", "coding_list", "coding_measure_state", "context_menu_send", "downloads_cancel",
+        "downloads_clear_finished", "downloads_forget", "downloads_list", "local_api_get", "local_api_set", "logs_since",
+        "mcp_list", "network_get", "network_set_offline", "official_cancel", "official_managed", "official_open",
+        "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
+        "profiles_list", "profiles_put", "profiles_share", "profiles_shared", "reader_back", "reader_close",
+        "reader_decide_held", "reader_open", "reader_open_external", "reader_set_bounds", "search_get_backend",
+        "search_set_backend", "server_status", "settings_get", "settings_memory", "settings_patch", "settings_set_memory",
+        "settings_set_theme", "settings_theme", "shell_info", "tools_list", "update_restart", "update_state",
+    ];
+
+    #[test]
+    fn a_command_that_can_block_runs_on_the_blocking_pool() {
+        let mut quick = Vec::new();
+        for source in [include_str!("commands.rs"), include_str!("commands_phase5.rs"), include_str!("bridge.rs")] {
+            let lines: Vec<&str> = source.lines().collect();
+            for (index, _) in lines.iter().enumerate().filter(|(_, line)| line.trim().starts_with("#[tauri::command")) {
+                let declared = lines[index + 1..].iter().find(|line| line.contains("fn ")).unwrap();
+                if let Some(rest) = declared.trim().strip_prefix("pub fn ") {
+                    quick.push(rest.split(['(', '<']).next().unwrap().to_string());
+                }
+            }
+        }
+        quick.sort();
+        assert_eq!(quick, QUICK, "a plain command runs on an async worker: use `blocking`, or name it in QUICK if it only touches memory or a small file");
+    }
+
+    /// Answers every request with `body`, on loopback.
+    fn json_server(body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        url
+    }
+
+    /// Run `work` the way a command does: awaited on the app's async runtime,
+    /// done on its blocking pool.
+    fn as_a_command_does<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+        tauri::async_runtime::block_on(async { tauri::async_runtime::spawn(crate::commands::off_runtime(work)).await.unwrap() })
+    }
+
+    #[test]
+    fn every_blocking_http_client_works_from_a_command() {
+        let searx = json_server(r#"{"results":[{"url":"https://example.com/a","title":"A","content":"text"}]}"#);
+        let found = as_a_command_does(move || {
+            let gate = crate::network::NetworkGate::new(false);
+            Ok(crate::phase5::run_builtin("web_search", &serde_json::json!({ "query": "q" }), &gate, &searx))
+        });
+        assert_eq!(found.unwrap()["ok"], true);
+
+        let feed = json_server(r#"{"tag_name":"v9.9.9"}"#);
+        assert_eq!(as_a_command_does(move || crate::updater::fetch_latest(&feed)).unwrap()["tag_name"], "v9.9.9");
+
+        let github = json_server(r#"{"assets":[]}"#);
+        let resolved = as_a_command_does(move || {
+            let mut client = crate::llama_release::ReleaseClient::github(Default::default(), Default::default());
+            client.api_origin = github;
+            client.allow_private = true;
+            client.resolve("cpu", "pinned").map(|asset| asset.tag)
+        });
+        // It read the answer: only then can it say what the release lacks.
+        let refused = resolved.unwrap_err();
+        assert!(refused.contains("no nightly-tag.txt"), "{refused}");
+
+        let mcp = json_server(r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"say","inputSchema":{}}],"content":[{"type":"text","text":"hello"}]}}"#);
+        let called = as_a_command_does(move || {
+            let config = serde_json::from_value(serde_json::json!({ "id": "m", "name": "M", "command": mcp, "enabled": true })).unwrap();
+            let server = crate::mcp::McpServer::new(config);
+            server.start(false)?;
+            Ok(server.call("m__say", &serde_json::json!({})))
+        });
+        assert!(called.unwrap().content.contains("hello"));
+    }
+
+    /// What the test above is worth: the same call made directly on a worker
+    /// is the panic. reqwest only checks in a debug build.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn a_blocking_http_client_on_an_async_worker_panics() {
+        let feed = json_server("{}");
+        let direct = tauri::async_runtime::block_on(async { tauri::async_runtime::spawn(async move { crate::updater::fetch_latest(&feed) }).await });
+        assert!(direct.is_err());
+    }
 }

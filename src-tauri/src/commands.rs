@@ -197,23 +197,29 @@ pub fn server_status(state: State<AppState>) -> Value {
 }
 
 #[tauri::command(async)]
-pub fn server_start(state: State<AppState>, config: Value) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let config: crate::types::LaunchConfig =
-            serde_json::from_value(config).map_err(|e| e.to_string())?;
-        runtime.start(&state.settings, config)
-    })())
+pub async fn server_start(app: AppHandle, config: Value) -> Value {
+    blocking(app, move |_, state| {
+        from_result((|| {
+            let runtime = runtime(&state)?;
+            let config: crate::types::LaunchConfig =
+                serde_json::from_value(config).map_err(|e| e.to_string())?;
+            runtime.start(&state.settings, config)
+        })())
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn server_start_router(state: State<AppState>, launch: Value) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let launch: crate::types::RouterLaunch =
-            serde_json::from_value(launch).map_err(|e| e.to_string())?;
-        runtime.start_router(&state.settings, launch)
-    })())
+pub async fn server_start_router(app: AppHandle, launch: Value) -> Value {
+    blocking(app, move |_, state| {
+        from_result((|| {
+            let runtime = runtime(&state)?;
+            let launch: crate::types::RouterLaunch =
+                serde_json::from_value(launch).map_err(|e| e.to_string())?;
+            runtime.start_router(&state.settings, launch)
+        })())
+    })
+    .await
 }
 
 #[tauri::command(async)]
@@ -232,8 +238,11 @@ pub async fn server_ensure_model(state: State<'_, AppState>, id: Option<String>)
 }
 
 #[tauri::command(async)]
-pub fn server_stop(state: State<AppState>) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.supervisor.stop()))
+pub async fn server_stop(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| runtime.supervisor.stop()))
+    })
+    .await
 }
 
 #[tauri::command(async)]
@@ -261,23 +270,35 @@ pub fn binary_list(state: State<AppState>) -> Value {
 }
 
 #[tauri::command(async)]
-pub fn binary_select(state: State<AppState>, path: String) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.select_binary(&state.settings, &path)))
+pub async fn binary_select(app: AppHandle, path: String) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| runtime.select_binary(&state.settings, &path)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn binary_health_check(state: State<AppState>, model_path: String, gpu_layers: i64) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.health_check(&state.settings, &model_path, gpu_layers)))
+pub async fn binary_health_check(app: AppHandle, model_path: String, gpu_layers: i64) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| runtime.health_check(&state.settings, &model_path, gpu_layers)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn binary_devices(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| crate::runtime::binary_devices(&runtime)))
+pub async fn binary_devices(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).map(|runtime| crate::runtime::binary_devices(&runtime)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn gpu_sensors() -> Value {
-    ok(crate::runtime::gpu_sensors())
+pub async fn gpu_sensors(app: AppHandle) -> Value {
+    blocking(app, move |_, _| {
+        ok(crate::runtime::gpu_sensors())
+    })
+    .await
 }
 
 #[tauri::command(async)]
@@ -286,19 +307,22 @@ pub fn official_managed(state: State<AppState>) -> Value {
 }
 
 #[tauri::command(async)]
-pub fn official_install(app: AppHandle, state: State<AppState>, choice: Value) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let backend = choice
-            .get("backend")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "Choose the Vulkan build or the CPU build.".to_string())?;
-        let channel = choice
-            .get("channel")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "Choose the pinned build or the newest build.".to_string())?;
-        runtime.install_official(&state.settings, &state.network, &app, backend, channel)
-    })())
+pub async fn official_install(app: AppHandle, choice: Value) -> Value {
+    blocking(app, move |app, state| {
+        from_result((|| {
+            let runtime = runtime(&state)?;
+            let backend = choice
+                .get("backend")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "Choose the Vulkan build or the CPU build.".to_string())?;
+            let channel = choice
+                .get("channel")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "Choose the pinned build or the newest build.".to_string())?;
+            runtime.install_official(&state.settings, &state.network, &app, backend, channel)
+        })())
+    })
+    .await
 }
 
 #[tauri::command(async)]
@@ -318,23 +342,35 @@ pub fn official_open(state: State<AppState>) -> Value {
 }
 
 #[tauri::command(async)]
-pub fn official_remove(state: State<AppState>) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.remove_official(&state.settings)))
+pub async fn official_remove(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| runtime.remove_official(&state.settings)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn official_pick(state: State<AppState>) -> Value {
-    from_result(runtime(&state).and_then(|runtime| runtime.pick_binary(&state.settings)))
+pub async fn official_pick(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| runtime.pick_binary(&state.settings)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn models_list(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| present_models(&runtime, &state, false)))
+pub async fn models_list(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).map(|runtime| present_models(&runtime, &state, false)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn models_rescan(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| present_models(&runtime, &state, true)))
+pub async fn models_rescan(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).map(|runtime| present_models(&runtime, &state, true)))
+    })
+    .await
 }
 
 fn present_models(runtime: &crate::runtime::Runtime, state: &AppState, force: bool) -> Vec<crate::types::ModelEntryView> {
@@ -351,41 +387,56 @@ fn present_models(runtime: &crate::runtime::Runtime, state: &AppState, force: bo
 }
 
 #[tauri::command(async)]
-pub fn models_fit(state: State<AppState>, model_path: String) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.fit(&model_path)))
+pub async fn models_fit(app: AppHandle, model_path: String) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).map(|runtime| runtime.fit(&model_path)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn models_plan(state: State<AppState>, req: Value) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let req: crate::types::PlanRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
-        runtime.plan(&state.settings, req)
-    })())
+pub async fn models_plan(app: AppHandle, req: Value) -> Value {
+    blocking(app, move |_, state| {
+        from_result((|| {
+            let runtime = runtime(&state)?;
+            let req: crate::types::PlanRequest = serde_json::from_value(req).map_err(|e| e.to_string())?;
+            runtime.plan(&state.settings, req)
+        })())
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn models_plan_router(state: State<AppState>, launch: Value) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let launch: crate::types::RouterLaunch =
-            serde_json::from_value(launch).map_err(|e| e.to_string())?;
-        runtime.plan_router(&state.settings, launch)
-    })())
+pub async fn models_plan_router(app: AppHandle, launch: Value) -> Value {
+    blocking(app, move |_, state| {
+        from_result((|| {
+            let runtime = runtime(&state)?;
+            let launch: crate::types::RouterLaunch =
+                serde_json::from_value(launch).map_err(|e| e.to_string())?;
+            runtime.plan_router(&state.settings, launch)
+        })())
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn machine_profile(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| runtime.machine_profile(&state.settings)))
+pub async fn machine_profile(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).map(|runtime| runtime.machine_profile(&state.settings)))
+    })
+    .await
 }
 
 #[tauri::command(async)]
-pub fn models_remove(state: State<AppState>, path: String) -> Value {
-    from_result(runtime(&state).and_then(|runtime| {
-        runtime
-            .remove_model(&state.settings, &state.profiles, &path)
-            .map(|freed_bytes| json!({ "freedBytes": freed_bytes }))
-    }))
+pub async fn models_remove(app: AppHandle, path: String) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| {
+            runtime
+                .remove_model(&state.settings, &state.profiles, &path)
+                .map(|freed_bytes| json!({ "freedBytes": freed_bytes }))
+        }))
+    })
+    .await
 }
 
 /// Blocking HTTP clients can panic when built or dropped on the async runtime.
@@ -398,6 +449,24 @@ where
     tauri::async_runtime::spawn_blocking(work)
         .await
         .unwrap_or_else(|_| Err("The request stopped.".into()))
+}
+
+/// Runs a command's work on the blocking pool. `#[tauri::command(async)]` on a
+/// plain function keeps it off the window's thread, but puts it on an async
+/// worker: a blocking HTTP client panics there in a debug build, and in a
+/// release build holds up every other command that worker would have run.
+/// Anything that makes a request, runs a program, waits or asks the person
+/// goes through here.
+pub(crate) async fn blocking<F>(app: AppHandle, work: F) -> Value
+where
+    F: FnOnce(AppHandle, &AppState) -> Value + Send + 'static,
+{
+    off_runtime(move || {
+        let state = app.state::<AppState>();
+        Ok(work(app.clone(), &state))
+    })
+    .await
+    .unwrap_or_else(err)
 }
 
 #[tauri::command(async)]
@@ -543,28 +612,31 @@ pub fn chat_search(state: State<AppState>, query: String) -> Value {
 }
 
 #[tauri::command(async)]
-pub fn chat_export(state: State<AppState>, id: String, format: String) -> Value {
-    from_result((|| {
-        let runtime = runtime(&state)?;
-        let conversation = runtime
-            .conversations
-            .get(&id)
-            .ok_or_else(|| "That conversation no longer exists.".to_string())?;
-        let ext = if format == "json" { "json" } else { "md" };
-        let title = conversation.get("title").and_then(Value::as_str).unwrap_or("conversation");
-        let picked = rfd::FileDialog::new()
-            .set_title("Export conversation")
-            .set_file_name(&crate::conversations::export_file_name(title, ext))
-            .save_file();
-        let Some(path) = picked else { return Ok(Value::Null) };
-        let body = if ext == "json" {
-            serde_json::to_string_pretty(&conversation).map_err(|e| e.to_string())?
-        } else {
-            crate::conversations::conversation_markdown(&conversation)
-        };
-        std::fs::write(&path, body).map_err(|e| e.to_string())?;
-        Ok(json!(path.to_string_lossy()))
-    })())
+pub async fn chat_export(app: AppHandle, id: String, format: String) -> Value {
+    blocking(app, move |_, state| {
+        from_result((|| {
+            let runtime = runtime(&state)?;
+            let conversation = runtime
+                .conversations
+                .get(&id)
+                .ok_or_else(|| "That conversation no longer exists.".to_string())?;
+            let ext = if format == "json" { "json" } else { "md" };
+            let title = conversation.get("title").and_then(Value::as_str).unwrap_or("conversation");
+            let picked = rfd::FileDialog::new()
+                .set_title("Export conversation")
+                .set_file_name(&crate::conversations::export_file_name(title, ext))
+                .save_file();
+            let Some(path) = picked else { return Ok(Value::Null) };
+            let body = if ext == "json" {
+                serde_json::to_string_pretty(&conversation).map_err(|e| e.to_string())?
+            } else {
+                crate::conversations::conversation_markdown(&conversation)
+            };
+            std::fs::write(&path, body).map_err(|e| e.to_string())?;
+            Ok(json!(path.to_string_lossy()))
+        })())
+    })
+    .await
 }
 
 #[tauri::command(async)]

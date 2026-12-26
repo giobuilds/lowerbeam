@@ -610,11 +610,17 @@ impl McpRegistry {
     }
 
     pub fn call(&self, tool_name: &str, args: &Value) -> ToolResult {
-        let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner());
-        for server in servers.iter() {
-            if tool_name.starts_with(&format!("{}__", server.config.id)) {
-                return server.call(tool_name, args);
-            }
+        // The list is let go before the call: a slow tool must not hold up
+        // the settings page, or stopping the server it runs on.
+        let server = self
+            .servers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|server| tool_name.starts_with(&format!("{}__", server.config.id)))
+            .cloned();
+        if let Some(server) = server {
+            return server.call(tool_name, args);
         }
         ToolResult {
             ok: false,
