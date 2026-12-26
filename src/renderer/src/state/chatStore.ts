@@ -842,7 +842,7 @@ async function runCompletion(
   // from this conversation, not whichever chat is on screen, and kept for
   // every round of the reply so the prompt prefix stays cacheable.
   const enabled = declaredToolsForReply(declaredAvailable, declaredChosen, Boolean(constraint), served.supportsTools)
-  const turns = projectConversation(conversation, get().memoryNotes, new Set(enabled.map((t) => t.name)))
+  const turns = projectConversation(conversation, get().memoryNotes, new Set(enabled.map((t) => t.name)), served.contextPerSlot)
   const question = turns.at(-1)
   // At the end, so everything before it is still in the server's cache.
   const note = search ? SEARCH_FIRST : auto?.why ? AUTO_SEARCH_NOTE : null
