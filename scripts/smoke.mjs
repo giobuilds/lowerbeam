@@ -553,6 +553,20 @@ async function chat(session, check) {
     must(opened?.messages.some((m) => String(m.content).includes('Hello from mock')), opened)
     await again.shows('Say hello from the smoke test')
   })
+  // `kill`, Ctrl+C and a closed terminal; a logout can send two at once.
+  for (const signals of [['SIGTERM'], ['SIGINT'], ['SIGTERM', 'SIGHUP']]) {
+    await check(`stops the server on ${signals.join(' and ')}`, async () => {
+      if (session.app.exitCode !== null || session.app.signalCode !== null) await session.start()
+      await session.page.call('server.start', LAUNCH)
+      await session.serverReady()
+      const { app } = session
+      const ended = new Promise((done) => app.once('exit', (code, signal) => done(signal ?? code)))
+      for (const signal of signals) app.kill(signal)
+      const how = await Promise.race([ended, delay(10000, 'nothing after 10 s')])
+      const left = await session.processes()
+      must(how === 0 && left.length === 0, `the app ended with ${how}, leaving ${left.length} programs running`)
+    })
+  }
 }
 
 /** A finished edit run, as the app leaves one: its journal, its copy and what the copy started from. */
