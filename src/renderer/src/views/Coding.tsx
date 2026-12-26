@@ -680,7 +680,8 @@ function Changes({ run }: { run: CodingRunSummary }): React.JSX.Element {
   const undo = useCodingStore((s) => s.undo)
   const discard = useCodingStore((s) => s.discard)
   const [commitPlan, setCommitPlan] = useState({ on: false, message: '', branch: '' })
-  const git = useGit(run.id, run.appliedAt)
+  const [discarding, setDiscarding] = useState(false)
+  const git = useGit(run.id, changes)
 
   useEffect(() => {
     if (changes === undefined) void loadChanges(run.id)
@@ -693,6 +694,10 @@ function Changes({ run }: { run: CodingRunSummary }): React.JSX.Element {
   if (changes === undefined) return <p className="mt-4 text-[11px] text-muted">Comparing with the baseline…</p>
   if (changes === null) return <p className="mt-4 text-[11px] text-muted">No workspace copy remains for this turn.</p>
 
+  // Some files went in and others were left alone, by an apply or by an undo:
+  // both ways on are open, and the copy holds the only way back.
+  const partly = changes.canUndo && !run.appliedAt
+
   return (
     <div className="mt-4">
       <GitLine run={run} changes={changes} />
@@ -701,25 +706,32 @@ function Changes({ run }: { run: CodingRunSummary }): React.JSX.Element {
           Changes{changes.files.length ? ` · ${changes.files.length} file${changes.files.length === 1 ? '' : 's'}` : ''}
         </p>
         {run.appliedAt && <span className="text-[11px] text-emerald-300">applied to the project</span>}
+        {partly && <span className="text-[11px] text-amber-300">only partly in the project</span>}
         <span className="ml-auto flex gap-2">
-          {run.appliedAt ? (
-            <button type="button" disabled={busy} onClick={() => void undo(run.id)} className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-slate-200 disabled:opacity-50">
+          {(run.appliedAt || changes.canUndo) && (
+            <button type="button" disabled={busy} title="Restore the project files this run changed. A file edited since is left alone, and can be undone later." onClick={() => void undo(run.id)} className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-slate-200 disabled:opacity-50">
               Undo
             </button>
-          ) : (
-            changes.files.length > 0 && (
+          )}
+          {!run.appliedAt && changes.files.length > 0 && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void apply(run.id, commitPlan.on ? { commit: { message: commitPlan.message, ...(commitPlan.branch.trim() ? { branch: commitPlan.branch.trim() } : {}) } } : {})}
                 className="rounded bg-accent px-2.5 py-0.5 text-[11px] font-medium text-ink disabled:opacity-50"
               >
-                {commitPlan.on ? 'Apply and commit' : 'Apply to project'}
+                {commitPlan.on ? 'Apply and commit' : partly ? 'Apply the rest' : 'Apply to project'}
               </button>
-            )
           )}
-          <button type="button" disabled={busy || Boolean(run.appliedAt)} title="Discard the copy, not any files already applied to the project." onClick={() => void discard(run.id)} className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-rose-300 disabled:opacity-50">
-            Discard copy
+          <button
+            type="button"
+            disabled={busy || Boolean(run.appliedAt)}
+            title={partly ? 'Discards the copy and the saved originals: files already in the project stay, and can no longer be undone.' : 'Discard the copy, not any files already applied to the project.'}
+            onClick={() => (partly && !discarding ? setDiscarding(true) : void discard(run.id))}
+            onBlur={() => setDiscarding(false)}
+            className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-rose-300 disabled:opacity-50"
+          >
+            {partly && discarding ? 'Discard, and lose Undo?' : 'Discard copy'}
           </button>
         </span>
       </div>
@@ -764,6 +776,7 @@ function Changes({ run }: { run: CodingRunSummary }): React.JSX.Element {
             <p className="text-emerald-300">
               committed {result.commit.sha.slice(0, 7)}
               {result.commit.branch ? ` on ${result.commit.branch}` : ''}
+              {result.commit.ignored && <span className="text-amber-300"> · not in the commit, because git ignores them: {result.commit.ignored.join(', ')}</span>}
             </p>
           )}
           {result.commit && 'error' in result.commit && <p className="text-amber-300">{result.commit.error}</p>}
@@ -793,8 +806,8 @@ function commitMessage(task: string): string {
   return `Lowerbeam: ${line.length > 64 ? `${line.slice(0, 63)}…` : line}`
 }
 
-/** The project's git as it is now; read again after an apply or undo, which may have committed. */
-function useGit(runId: string, appliedAt: number | null): GitState | null {
+/** The project's git as it is now; read again when the changes are, as they are after an apply or undo. */
+function useGit(runId: string, changes: ChangeSet | null | undefined): GitState | null {
   const [git, setGit] = useState<GitState | null>(null)
   useEffect(() => {
     let stale = false
@@ -807,13 +820,13 @@ function useGit(runId: string, appliedAt: number | null): GitState | null {
     return () => {
       stale = true
     }
-  }, [runId, appliedAt])
+  }, [runId, changes])
   return git
 }
 
 /** Where the project stands in git: branch and what is uncommitted, so an apply lands knowingly. */
 function GitLine({ run, changes }: { run: CodingRunSummary; changes: ChangeSet }): React.JSX.Element | null {
-  const git = useGit(run.id, run.appliedAt)
+  const git = useGit(run.id, changes)
   if (!git) return null
   if (!git.repo) return <p className="mb-1 text-[11px] text-muted">The project is not a git repository: Apply writes the files, and Undo restores them.</p>
   const dirty = git.changed + git.untracked

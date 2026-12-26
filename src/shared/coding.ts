@@ -271,6 +271,8 @@ export interface ChangeSet {
   files: FileChange[]
   /** When the baseline was taken, so "since the run began" has a time. */
   baselineAt: number
+  /** Some of these are in the project and undo has a record of them, also when others were left alone. */
+  canUndo: boolean
 }
 
 export interface ApplyResult {
@@ -278,7 +280,7 @@ export interface ApplyResult {
   /** Files left alone, and why. Nothing is merged and nothing is guessed. */
   conflicts: Array<{ path: string; reason: string }>
   /** When the apply was asked to commit: the commit made, or why there is none. Undo: the commits reverted. */
-  commit?: { sha: string; branch: string | null } | { error: string }
+  commit?: { sha: string; branch: string | null; /** Applied, but not in the commit: git ignores them. */ ignored?: string[] } | { error: string }
   reverted?: string[]
 }
 

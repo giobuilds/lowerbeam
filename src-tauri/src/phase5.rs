@@ -99,7 +99,7 @@ pub fn data_usage(data_dir: &Path, retention_days: Option<u64>) -> Value {
         "path": data_dir,
         "conversations": { "count": conversation_files, "bytes": size_of(&conversations) },
         "runs": { "count": run_files, "bytes": size_of(&coding) },
-        "workspaces": { "count": list_names(&coding.join("workspaces")).len(), "bytes": size_of(&coding.join("workspaces")) },
+        "workspaces": { "count": list_names(&coding.join("workspaces")).iter().filter(|name| !name.ends_with(".undo")).count(), "bytes": size_of(&coding.join("workspaces")) },
         "slots": { "count": list_names(&data_dir.join("slots")).len(), "bytes": size_of(&data_dir.join("slots")) },
         "llamaCpp": { "bytes": size_of(&data_dir.join("llama.cpp")) },
         "total": size_of(data_dir),

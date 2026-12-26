@@ -34,6 +34,7 @@ mod network;
 mod paths;
 mod probe;
 mod profiles;
+mod project_git;
 mod recorder;
 mod repeat_guard;
 mod repo_map;

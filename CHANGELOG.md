@@ -37,12 +37,21 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Undo in Coding restores the right file. Two changed files whose paths differed only by `/` and `__` shared one backup, so Undo put the wrong contents in one of them.
+- Applying a coding run again after some files were left alone, or undoing one after editing a file, no longer loses the saved originals. Undo stays available until every file is back, including when only part of a run was applied.
+- Applying a coding run backs up and checks each original before touching the project, and replaces files whole, so a full disk or a crash partway cannot leave a half-written file or one that cannot be undone. File permissions are kept.
+- *Commit the applied files* makes the commit again, on a new branch if you name one, and Undo reverts it with a commit of its own. Since the move to Tauri the box was shown but did nothing.
+- Changes in Coding show the lines that changed with a little context, instead of the whole file removed and added again. Very long diffs are cut, and say so.
 - Chat stops following a streaming answer when you scroll upward, so earlier text stays readable. Scrolling back to the bottom or choosing Jump to latest resumes following.
 - Chat no longer panics before a reply when preparing or saving a model slot. Slot and model-preparation work runs on the blocking pool; Chat uses the current server endpoint after an Auto speculation relaunch and does not restart the model after choosing its slot.
 - The Models tab finishes checking which Hugging Face quants fit the GPU. That check ran its downloads on the async runtime, and after a few dozen files the next request never started, so the list stayed on "Checking what fits your GPU…". Quants of one model now share one header read, so a repo with many files is checked in a few requests.
 - Local GGUF models with generic or missing names now display their filename instead. (#287)
 - Completed downloads with missing files now display a muted status instead of a sucess green. (#288)
 - Chat keeps the same tool list on every round of a reply, including after two web searches. Dropping `web_search` mid-reply changed the prompt llama.cpp had cached, so the next round re-read the whole conversation. A third search is refused with a result the model can read, and the two-search limit still holds.
+
+### Security
+
+- A command run by a coding run can no longer forge what Undo restores, or point Apply at another folder. The undo record moved out of the run's copy, and Apply checks the project against the run's journal.
 
 ## [0.20.0] - 2026-12-23
 

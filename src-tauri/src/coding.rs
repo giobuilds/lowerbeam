@@ -4,6 +4,7 @@ use crate::atomic::{ensure_private_dir, PRIVATE_FILE};
 use crate::conversations::{now_ms, uuid_v4};
 use crate::edit_match::{common_indent, level_note, locate, reindent, uniform_leading_delta};
 use crate::grant::{visible_at, Grant, Resolved};
+use crate::project_git;
 use crate::repeat_guard::RepeatGuard;
 use crate::workspace::Workspace;
 use serde::{Deserialize, Serialize};
@@ -73,6 +74,21 @@ pub struct CodingStartRequest {
     pub snapshot_keep_share: Option<f64>,
 }
 
+/// How a run's changes are applied: as plain file writes, or as a commit too.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ApplyOptions {
+    #[serde(default)]
+    pub commit: Option<CommitOptions>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct CommitOptions {
+    pub message: String,
+    /// A new branch to start for it; the current one when absent.
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
 /// A command's time limit, and how much of each stream is kept.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const COMMAND_OUTPUT_BYTES: usize = 512 * 1024;
@@ -127,6 +143,7 @@ pub struct CodingSupervisor {
     dir: PathBuf,
     runs: Mutex<HashMap<String, CodingRunSummary>>,
     start_gate: Mutex<()>,
+    apply_gate: Mutex<()>,
     identities: Mutex<HashMap<String, String>>,
     live: Mutex<HashMap<String, Arc<AtomicBool>>>,
     workspaces: Mutex<HashMap<String, PathBuf>>,
@@ -149,6 +166,7 @@ impl CodingSupervisor {
             dir,
             runs: Mutex::new(HashMap::new()),
             start_gate: Mutex::new(()),
+            apply_gate: Mutex::new(()),
             identities: Mutex::new(HashMap::new()),
             live: Mutex::new(HashMap::new()),
             workspaces: Mutex::new(HashMap::new()),
@@ -458,29 +476,142 @@ impl CodingSupervisor {
         Ok(Some(serde_json::to_value(workspace.changes()?).unwrap_or(Value::Null)))
     }
 
-    pub fn apply(&self, id: &str) -> Result<Value, String> {
-        let path = self.workspace_dir(id)?;
-        let workspace = Workspace::open(&path)?;
-        let result = workspace.apply()?;
-        let applied_at = workspace.applied_at();
-        if let Some(run) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
-            run.applied_at = applied_at;
+    /// Write a finished run's changes into the project and, when asked, commit
+    /// exactly those files.
+    pub fn apply(&self, id: &str, options: ApplyOptions) -> Result<Value, String> {
+        let _one_at_a_time = self.apply_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let (workspace, project) = self.finished_workspace(id)?;
+        let commit = options.commit.map(|commit| CommitOptions {
+            message: commit.message.trim().to_string(),
+            branch: commit.branch.map(|name| name.trim().to_string()).filter(|name| !name.is_empty()),
+        });
+        if let Some(commit) = &commit {
+            // Checked before anything is written, so a refusal changes nothing.
+            if commit.message.is_empty() {
+                return Err("A commit needs a message.".into());
+            }
+            if !project_git::is_repo(&project) {
+                return Err("The project is not a git repository, so there is nothing to commit to.".into());
+            }
+            // The commit is to hold the run's changes and nothing of the
+            // person's: a file they edited and did not commit would go in too.
+            let paths: Vec<String> = workspace.changed_files()?.into_iter().filter(|f| f.kind != "symlink").map(|f| f.path).collect();
+            let theirs = project_git::uncommitted(&project, &paths)?;
+            if !theirs.is_empty() {
+                return Err(format!(
+                    "These files have changes in the project that are not committed, and a commit would include them: {}. Commit or stash them first, or apply without a commit.",
+                    theirs.join(", ")
+                ));
+            }
+            if let Some(branch) = &commit.branch {
+                project_git::check_new_branch(&project, branch)?;
+            }
         }
-        self.emit_runs();
+        let mut result = workspace.apply()?;
+        if let Some(commit) = commit.filter(|_| !result.applied.is_empty()) {
+            // The files are written either way, and undo restores them by file.
+            result.commit = Some(commit_applied(&project, &result.applied, &commit).unwrap_or_else(|err| json!({ "error": format!("the files were applied but not committed: {err}") })));
+        }
+        if !result.applied.is_empty() || !result.conflicts.is_empty() {
+            let files: Vec<Value> = result
+                .applied
+                .iter()
+                .map(|path| json!({ "path": path, "sha256": crate::workspace::hash_file(&workspace.root.join(path)).ok() }))
+                .collect();
+            let mut event = json!({ "type": "applied", "files": files, "conflicts": result.conflicts });
+            if let Some(commit) = result.commit.as_ref().filter(|commit| commit.get("sha").is_some()) {
+                event["commit"] = commit.clone();
+            }
+            self.record(id, event);
+        }
+        self.set_applied(id, workspace.applied_at());
         Ok(serde_json::to_value(result).unwrap_or(Value::Null))
     }
 
+    /// Restore what an apply changed. A commit it made is undone by a commit
+    /// of its own: the files restored, then committed alone.
     pub fn undo(&self, id: &str) -> Result<Value, String> {
-        let path = self.workspace_dir(id)?;
-        let result = Workspace::open(&path)?.undo()?;
+        let _one_at_a_time = self.apply_gate.lock().unwrap_or_else(|e| e.into_inner());
+        let (workspace, project) = self.finished_workspace(id)?;
+        let mut commits = Vec::new();
+        for sha in pending_commits(&self.events(id)) {
+            // Each must be on the branch the project is on now, or nothing is done.
+            if let Err(reason) = project_git::check_revertable(&project, &sha) {
+                return Ok(json!({ "applied": [], "conflicts": [{ "path": "(commit)", "reason": reason }] }));
+            }
+            commits.push(project_git::commit_info(&project, &sha)?);
+        }
+        let mut result = workspace.undo()?;
+        // A commit is reverted once every file it holds is back, whichever
+        // undo restored it; one with a file left alone stays pending.
+        let done: Vec<_> = commits.iter().filter(|commit| commit.paths.iter().all(|path| workspace.at_baseline(path))).collect();
+        if !done.is_empty() {
+            let mut paths: Vec<String> = done.iter().flat_map(|commit| commit.paths.iter().cloned()).collect();
+            paths.sort();
+            paths.dedup();
+            let committed = project_git::uncommitted(&project, &paths).and_then(|paths| {
+                if paths.is_empty() {
+                    return Ok(());
+                }
+                project_git::commit_paths(&project, &paths, &project_git::revert_message(&done)).map(|_| ())
+            });
+            match committed {
+                Ok(()) => result.reverted = done.iter().map(|commit| commit.sha.clone()).collect(),
+                Err(err) => result.conflicts.push(crate::workspace::Conflict {
+                    path: "(commit)".into(),
+                    reason: format!("the files were restored, but the revert was not committed: {err}"),
+                }),
+            }
+        }
+        if !result.applied.is_empty() || !result.conflicts.is_empty() || !result.reverted.is_empty() {
+            let mut event = json!({ "type": "undone", "files": result.applied, "conflicts": result.conflicts });
+            if !result.reverted.is_empty() {
+                event["reverted"] = json!(result.reverted);
+            }
+            self.record(id, event);
+        }
+        self.set_applied(id, workspace.applied_at());
+        Ok(serde_json::to_value(result).unwrap_or(Value::Null))
+    }
+
+    /// The copy of a run that is over, and the project it goes back to.
+    fn finished_workspace(&self, id: &str) -> Result<(Workspace, PathBuf), String> {
+        let workspace = Workspace::open(&self.workspace_dir(id)?)?;
+        if self.live.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
+            return Err("Wait for the run to finish, or stop it, first.".into());
+        }
+        // The baseline sits in the copy, where a command can rewrite it. The
+        // journal does not, and it says which project this run was given.
+        let root = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|run| run.project_root.clone());
+        if root.as_deref() != Some(workspace.manifest.project_root.as_str()) {
+            return Err("This run's copy names a different project from the one the run was given, so nothing was changed.".into());
+        }
+        let project = fs::canonicalize(&workspace.manifest.project_root).map_err(|e| format!("The project folder cannot be opened: {e}"))?;
+        Ok((workspace, project))
+    }
+
+    fn set_applied(&self, id: &str, at: Option<u64>) {
         if let Some(run) = self.runs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
-            run.applied_at = None;
+            run.applied_at = at;
         }
         self.emit_runs();
-        Ok(serde_json::to_value(result).unwrap_or(Value::Null))
+    }
+
+    /// Append to a finished run's journal, and pass it on as the loop's events are.
+    fn record(&self, id: &str, mut event: Value) {
+        let last = self.events(id).last().and_then(|event| event["seq"].as_u64()).unwrap_or(0);
+        event["v"] = json!(1);
+        event["run"] = json!(id);
+        event["seq"] = json!(last + 1);
+        event["ts"] = json!(now_ms());
+        append_journal(&self.file(id), &event);
+        if let Some(hook) = self.on_event.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            hook(event);
+        }
     }
 
     pub fn discard(&self, id: &str) -> Result<(), String> {
+        let _one_at_a_time = self.apply_gate.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(path) = self.workspace_path(id) {
             Workspace::open(&path)?.discard()?;
         }
@@ -1644,6 +1775,40 @@ fn post_chat(base_url: &str, api_key: Option<&str>, body: &Value) -> Result<Valu
     Ok(value)
 }
 
+fn commit_applied(project: &Path, applied: &[String], commit: &CommitOptions) -> Result<Value, String> {
+    // A file git ignores was applied like the rest, but git will not take it.
+    let ignored = project_git::ignored(project, applied)?;
+    let paths: Vec<String> = applied.iter().filter(|path| !ignored.contains(path)).cloned().collect();
+    if paths.is_empty() {
+        return Err("git ignores every one of them".into());
+    }
+    if let Some(branch) = &commit.branch {
+        project_git::switch_to_new_branch(project, branch)?;
+    }
+    let sha = project_git::commit_paths(project, &paths, &commit.message)?;
+    let mut made = json!({ "sha": sha, "branch": project_git::current_branch(project) });
+    if !ignored.is_empty() {
+        made["ignored"] = json!(ignored);
+    }
+    Ok(made)
+}
+
+/// Commits a run's applies made that no undo has reverted, oldest first.
+fn pending_commits(events: &[Value]) -> Vec<String> {
+    let mut pending: Vec<String> = Vec::new();
+    for event in events {
+        match event["type"].as_str() {
+            Some("applied") => pending.extend(event["commit"]["sha"].as_str().map(str::to_string)),
+            Some("undone") => {
+                let reverted: Vec<&str> = event["reverted"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                pending.retain(|sha| !reverted.contains(&sha.as_str()));
+            }
+            _ => {}
+        }
+    }
+    pending
+}
+
 pub fn git_state(root: &Path) -> Value {
     let git = |args: &[&str]| {
         Command::new("git")
@@ -1851,7 +2016,7 @@ mod tests {
         assert_eq!(diff["files"][0]["kind"], "modified");
         assert!(sup.conversation_history(Some(id), &project, "inspect").is_ok());
         assert!(sup.conversation_history(Some(id), &project, "edit").unwrap_err().contains("pending changes"));
-        sup.apply(id).unwrap();
+        sup.apply(id, ApplyOptions::default()).unwrap();
         assert!(sup.conversation_history(Some(id), &project, "edit").is_ok());
         drop(sup);
         let sup = CodingSupervisor::open(dir);
@@ -1863,6 +2028,139 @@ mod tests {
         assert!(sup.conversation_history(Some(id), &project, "edit").is_ok());
         assert_eq!(fs::read_to_string(project.join("note")).unwrap(), "old");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A git project with one commit, and a supervisor that knows finished
+    /// edit runs whose copies `edits` changed.
+    struct GitFixture {
+        base: PathBuf,
+        project: PathBuf,
+        sup: CodingSupervisor,
+    }
+
+    impl GitFixture {
+        fn new(label: &str, runs: &[(&str, &[(&str, &str)])]) -> Self {
+            let base = fs::canonicalize(scratch(label)).unwrap();
+            let project = base.join("project");
+            fs::create_dir_all(&project).unwrap();
+            for name in ["a.txt", "[id].txt", "i.txt", "keep.txt"] {
+                fs::write(project.join(name), format!("{name}\n")).unwrap();
+            }
+            fs::write(project.join(".gitignore"), "ignored/\n").unwrap();
+            let dir = base.join("data/coding");
+            let f = Self { project: project.clone(), sup: CodingSupervisor::open(dir.clone()), base };
+            f.git(&["init", "-q", "-b", "main"]);
+            for (key, value) in [("user.name", "Test"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+                f.git(&["config", key, value]);
+            }
+            f.git(&["add", "."]);
+            f.git(&["commit", "-q", "-m", "start"]);
+            for (id, edits) in runs {
+                let ws = Workspace::create(&project, &dir.join("workspaces").join(id)).unwrap();
+                for (path, text) in *edits {
+                    fs::create_dir_all(ws.root.join(path).parent().unwrap()).unwrap();
+                    fs::write(ws.root.join(path), text).unwrap();
+                }
+                append_journal(&f.sup.file(id), &json!({"run":id,"type":"run.started","task":"t","projectRoot":project,"grantRoot":ws.root,"mode":"edit","seq":1,"ts":1}));
+                append_journal(&f.sup.file(id), &json!({"run":id,"type":"run.finished","answer":"","outcome":"answered","seq":2,"ts":2}));
+            }
+            Self { sup: CodingSupervisor::open(dir), ..f }
+        }
+
+        fn git(&self, args: &[&str]) -> String {
+            let out = Command::new("git").arg("-C").arg(&self.project).args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+
+        fn apply(&self, id: &str, commit: Value) -> Result<Value, String> {
+            self.sup.apply(id, serde_json::from_value(json!({ "commit": commit })).unwrap())
+        }
+    }
+
+    #[test]
+    fn an_apply_commits_only_the_runs_files_and_undo_reverts_it() {
+        let f = GitFixture::new("commit", &[("one", &[("a.txt", "changed\n"), ("[id].txt", "changed\n"), ("new.txt", "new\n"), ("ignored/x", "x\n")])]);
+        fs::write(f.project.join("keep.txt"), "staged by hand\n").unwrap();
+        f.git(&["add", "keep.txt"]);
+        // Matches [id].txt as a pattern, and must not be committed with it.
+        fs::write(f.project.join("i.txt"), "mine\n").unwrap();
+        let hook = f.project.join(".git/hooks/pre-commit");
+        fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+
+        let done = f.apply("one", json!({ "message": "Lowerbeam: t", "branch": "lowerbeam/one" })).unwrap();
+        assert_eq!(done["commit"]["branch"], "lowerbeam/one", "{done}");
+        assert_eq!(done["commit"]["ignored"], json!(["ignored/x"]));
+        assert_eq!(f.git(&["show", "--name-only", "--format=%s", "HEAD"]), "Lowerbeam: t\n\n[id].txt\na.txt\nnew.txt");
+        assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "keep.txt");
+        let events = f.sup.events("one");
+        assert_eq!((&events[2]["type"], &events[2]["seq"]), (&json!("applied"), &json!(3)));
+        assert_eq!(pending_commits(&events).len(), 1);
+
+        let undone = f.sup.undo("one").unwrap();
+        assert_eq!(undone["conflicts"], json!([]), "{undone}");
+        assert_eq!(undone["reverted"].as_array().unwrap().len(), 1);
+        assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "a.txt\n");
+        assert!(!f.project.join("new.txt").exists() && !f.project.join("ignored").exists());
+        assert!(f.git(&["log", "-1", "--format=%s"]).starts_with("Revert \"Lowerbeam: t\""));
+        assert_eq!(f.git(&["rev-list", "--count", "HEAD"]), "3");
+        assert_eq!(f.git(&["diff", "--cached", "--name-only"]), "keep.txt");
+        assert!(pending_commits(&f.sup.events("one")).is_empty());
+        assert_eq!(f.sup.list()[0].applied_at, None);
+        let _ = fs::remove_dir_all(&f.base);
+    }
+
+    #[test]
+    fn a_commit_that_cannot_be_made_as_asked_is_refused_before_writing() {
+        let f = GitFixture::new("commit-refused", &[("two", &[("a.txt", "changed\n")])]);
+        for (commit, reason) in [
+            (json!({ "message": "  " }), "needs a message"),
+            (json!({ "message": "m", "branch": "main" }), "already exists"),
+            (json!({ "message": "m", "branch": "bad..name" }), "not a valid branch name"),
+            (json!({ "message": "m", "branch": "--force" }), "not a valid branch name"),
+        ] {
+            let err = f.apply("two", commit).unwrap_err();
+            assert!(err.contains(reason), "{err}");
+        }
+        fs::write(f.project.join("a.txt"), "mine\n").unwrap();
+        assert!(f.apply("two", json!({ "message": "m" })).unwrap_err().contains("would include them: a.txt"));
+        assert_eq!(fs::read_to_string(f.project.join("a.txt")).unwrap(), "mine\n");
+        assert_eq!(f.git(&["rev-list", "--count", "HEAD"]), "1");
+        let _ = fs::remove_dir_all(&f.base);
+    }
+
+    #[test]
+    fn a_committed_apply_undone_in_two_goes_is_reverted_whole() {
+        let f = GitFixture::new("commit-two-goes", &[("three", &[("a.txt", "changed\n"), ("keep.txt", "changed\n")])]);
+        f.apply("three", json!({ "message": "m" })).unwrap();
+        f.git(&["switch", "-q", "-c", "other", "HEAD~1"]);
+        assert!(f.sup.undo("three").unwrap()["conflicts"][0]["reason"].as_str().unwrap().contains("not on the branch"));
+        f.git(&["switch", "-q", "main"]);
+
+        fs::write(f.project.join("a.txt"), "mine\n").unwrap();
+        let first = f.sup.undo("three").unwrap();
+        assert_eq!((&first["applied"], first.get("reverted")), (&json!(["keep.txt"]), None));
+        assert_eq!(pending_commits(&f.sup.events("three")).len(), 1);
+        fs::write(f.project.join("a.txt"), "changed\n").unwrap();
+        assert_eq!(f.sup.undo("three").unwrap()["reverted"].as_array().unwrap().len(), 1);
+        assert_eq!(f.git(&["diff", "HEAD~2", "HEAD", "--name-only"]), "", "both files are back in the history too");
+        let _ = fs::remove_dir_all(&f.base);
+    }
+
+    #[test]
+    fn a_copy_that_names_another_project_is_refused() {
+        let f = GitFixture::new("redirected", &[("four", &[("a.txt", "changed\n")])]);
+        let other = f.base.join("other");
+        fs::create_dir_all(&other).unwrap();
+        let baseline = f.base.join("data/coding/workspaces/four/.lowerbeam-baseline.json");
+        let mut manifest: Value = serde_json::from_str(&fs::read_to_string(&baseline).unwrap()).unwrap();
+        manifest["projectRoot"] = json!(other);
+        fs::write(&baseline, manifest.to_string()).unwrap();
+        assert!(f.sup.apply("four", ApplyOptions::default()).unwrap_err().contains("different project"));
+        assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&f.base);
     }
 
     #[test]
