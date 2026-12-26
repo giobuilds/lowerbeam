@@ -6,7 +6,7 @@
 use crate::local::loopback_base;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -242,7 +242,8 @@ struct StreamState {
     model: Option<String>,
     usage: Option<TokenUsage>,
     finish_reason: Option<String>,
-    tool_calls: HashMap<u64, StreamedToolCall>,
+    /// By index, so they are handed over in the order the model asked for them.
+    tool_calls: BTreeMap<u64, StreamedToolCall>,
 }
 
 fn handle_payload(
@@ -600,6 +601,21 @@ mod tests {
         let done = events.iter().find(|(name, _)| name == "chat:stream-done").unwrap();
         assert_eq!(done.1["finishReason"], "stop");
         assert_eq!(done.1["usage"]["promptTokens"], 3);
+    }
+
+    /// Fragments of several calls arrive interleaved, each naming its index.
+    #[test]
+    fn tool_calls_are_handed_over_in_the_order_asked() {
+        let mut state = StreamState::default();
+        for part in ["\"name\":\"tool\",\"arguments\":\"{\"", "\"arguments\":\"}\""] {
+            for index in [5, 0, 3, 1, 4, 2] {
+                let payload = format!(r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":{index},"id":"c{index}","function":{{{part}}}}}]}}}}]}}"#);
+                handle_payload("s", &payload, &mut state, &mut |_, _| {}).unwrap();
+            }
+        }
+        let calls: Vec<StreamedToolCall> = state.tool_calls.into_values().collect();
+        assert_eq!(calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["c0", "c1", "c2", "c3", "c4", "c5"]);
+        assert!(calls.iter().all(|c| c.arguments_json == "{}"));
     }
 
     #[test]

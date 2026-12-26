@@ -100,3 +100,15 @@ export function declaredToolsForReply(
   if (constrained) return []
   return available.filter((tool) => chosen.includes(tool.name))
 }
+
+/**
+ * What the model is told when it calls a tool this round did not offer. Not
+ * declaring a tool does not stop a model from asking for it.
+ */
+export function refusedToolCall(name: string): { ok: false; summary: string; content: string } {
+  return {
+    ok: false,
+    summary: 'Not run',
+    content: `${name} is not switched on for this reply, so it was not run. Answer without it.`
+  }
+}

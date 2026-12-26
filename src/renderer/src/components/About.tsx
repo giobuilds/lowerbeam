@@ -203,9 +203,7 @@ function DataRow(): React.JSX.Element {
       if (what === 'runs') setUsage(await window.llama.data.deleteRuns())
       else if (what === 'conversations') {
         // Replies still streaming would write their chats back; they stop first.
-        for (const s of Object.values(useChatStore.getState().streams)) s.abort.abort()
-        setUsage(await window.llama.data.deleteConversations())
-        useChatStore.setState({ conversations: [], byId: {}, activeId: null, streams: {} })
+        setUsage(await useChatStore.getState().forgetAll(() => window.llama.data.deleteConversations()))
       } else await window.llama.data.deleteAll()
     } catch (e) {
       setError((e as Error).message)

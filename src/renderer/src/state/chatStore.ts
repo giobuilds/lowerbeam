@@ -13,7 +13,10 @@ import {
   compactableMessages,
   PREEMPT_AT,
   projectedPromptTokens,
-  shouldCompact
+  sameOpening,
+  shouldCompact,
+  withMessages,
+  withoutStaleSummary
 } from '@context/compact.js'
 import { compactConversation } from '@context/engine.js'
 import { DEFAULT_OUTPUT, outputConstraint, type OutputSetting } from '@shared/structuredOutput.js'
@@ -22,6 +25,7 @@ import { declinedMcpCall, isMcpTool, mcpDecisions } from '@shared/mcpConfirm.js'
 import {
   declaredToolsForReply,
   mcpServerId,
+  refusedToolCall,
   serverToggleState,
   setServerTools,
   toggleToolName
@@ -36,6 +40,7 @@ import {
   type SearchBudget
 } from '@shared/searchBudget.js'
 import { inOrder } from '@shared/inOrder.js'
+import { Stopped, untilStopped } from '@shared/stopped.js'
 import { EMPTY_MEMORY_NOTES, type MemoryNotes } from '@shared/memoryNote.js'
 
 const DEFAULT_SETTINGS: ChatSettingsView = {
@@ -47,10 +52,13 @@ const DEFAULT_SETTINGS: ChatSettingsView = {
   maxTokens: -1
 }
 
+/** One reply being made, from the moment it is asked for until it is saved. */
 interface ActiveStream {
   abort: AbortController
-  /** The assistant message being written into. */
-  messageId: string
+  /** The assistant message being written into, once there is one. */
+  messageId: string | null
+  /** Settles when the reply is over and the chat is free for another. */
+  done: Promise<void>
 }
 
 /**
@@ -93,6 +101,8 @@ interface ChatState {
   open: (id: string) => Promise<void>
   create: () => Promise<void>
   remove: (id: string) => Promise<void>
+  /** Let go of every chat, then run `erase`, which deletes them from disk. */
+  forgetAll: <T>(erase: () => Promise<T>) => Promise<T>
   send: (text: string, images?: string[]) => Promise<void>
   /** Summarise the oldest turns so the conversation keeps fitting. */
   compact: (conversationId?: string) => Promise<void>
@@ -151,7 +161,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       tools: toggleToolName(conversation.tools ?? [], name)
     }
     put(set, get, next)
-    await persist(next, set, get)
+    await persist(next.id, set, get)
   },
 
   async toggleServer(serverId) {
@@ -168,7 +178,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       tools: setServerTools(on, names, serverToggleState(on, names) !== 'on')
     }
     put(set, get, next)
-    await persist(next, set, get)
+    await persist(next.id, set, get)
   },
 
   async load() {
@@ -200,31 +210,52 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
     const loaded = await window.llama.chat.get(id)
     if (loaded) {
-      set({ byId: { ...get().byId, [id]: loaded }, activeId: id, error: null })
+      // Opened twice, the first may have been written in already.
+      const conversation = get().byId[id] ?? withoutStaleSummary(loaded)
+      set({ byId: { ...get().byId, [id]: conversation }, activeId: id, error: null })
     }
   },
 
-  async create() {
-    const created = await window.llama.chat.create('', activeConversation(get())?.tools ?? [])
-    set({
-      byId: { ...get().byId, [created.id]: created },
-      activeId: created.id,
-      error: null,
-      conversations: await window.llama.chat.list()
+  create() {
+    creating ??= (async () => {
+      const created = await window.llama.chat.create('', activeConversation(get())?.tools ?? [])
+      set({ byId: { ...get().byId, [created.id]: created }, activeId: created.id, error: null })
+      await refreshList(set)
+    })().finally(() => {
+      creating = null
     })
+    return creating
   },
 
   async remove(id) {
     get().stop(id)
-    await window.llama.chat.remove(id)
+    inFlight.get(id)?.abort.abort()
+    // Out of memory first, so nothing still finishing can save it again.
     const { [id]: _removed, ...rest } = get().byId
-    const conversations = await window.llama.chat.list()
-    set({ byId: rest, conversations })
+    set({ byId: rest })
+    try {
+      await inTurn(id, () => window.llama.chat.remove(id))
+    } catch (err) {
+      set({ error: `Could not delete the chat: ${(err as Error).message}` })
+    }
+    await refreshList(set)
     if (get().activeId === id) {
       set({ activeId: null })
-      const next = conversations[0]
+      const next = get().conversations[0]
       if (next) await get().open(next.id)
       else await get().create()
+    }
+  },
+
+  async forgetAll(erase) {
+    get().stopAll()
+    for (const { abort } of inFlight.values()) abort.abort()
+    set({ conversations: [], byId: {}, activeId: null })
+    await Promise.all([...fileTurns.keys()].map((id) => inTurn(id, async () => {})))
+    try {
+      return await erase()
+    } finally {
+      await refreshList(set)
     }
   },
 
@@ -239,8 +270,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
       conversation = activeConversation(get())
       if (!conversation) return
     }
-    // One in-flight reply per conversation; a second send would race the first
-    // into the same message list.
     if (get().streams[conversation.id]) return
     // A constraint that will not work is said before the message is sent, not
     // after the server has refused it.
@@ -264,21 +293,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
         : deriveTitle(trimmed || 'Image'),
       messages: [...conversation.messages, userMessage]
     }
-    put(set, get, withUser)
-    await persist(withUser, set, get)
+    await oneReply(withUser.id, set, get, async (signal) => {
+      put(set, get, withUser)
+      await untilStopped(persist(withUser.id, set, get), signal)
 
-    // A background compaction may already be running from the last reply; its
-    // result is exactly what this request needs, so wait for it rather than
-    // sending an oversized prompt or starting a second one.
-    await get().awaitCompaction(withUser.id)
+      // A background compaction may already be running from the last reply; its
+      // result is exactly what this request needs, so wait for it rather than
+      // sending an oversized prompt or starting a second one.
+      await untilStopped(get().awaitCompaction(withUser.id), signal)
 
-    // Still too full — a single turn can jump most of the window on its own —
-    // so make room now, with the user waiting.
-    const limit = currentServed()?.contextPerSlot ?? null
-    const latest = get().byId[withUser.id] ?? withUser
-    if (shouldCompact(latest, trimmed, limit, get().memoryNotes)) await get().compact(withUser.id)
+      // Still too full — a single turn can jump most of the window on its own —
+      // so make room now, with the user waiting.
+      const limit = currentServed()?.contextPerSlot ?? null
+      const latest = get().byId[withUser.id]
+      if (latest && shouldCompact(latest, trimmed, limit, get().memoryNotes)) {
+        await untilStopped(get().compact(withUser.id), signal)
+      }
 
-    await runCompletion(withUser.id, set, get)
+      await runCompletion(withUser.id, set, get, signal)
+    })
   },
 
   /**
@@ -293,9 +326,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // A background run may already be doing this; joining it is what stops two
     // summaries racing to set different anchors on the same conversation.
     const running = inFlight.get(id)
-    if (running) return running
-    const run = compactNow(id, set, get)
-    inFlight.set(id, run)
+    if (running) return running.run
+    const abort = new AbortController()
+    const run = compactNow(id, set, get, abort)
+    inFlight.set(id, { run, abort })
     try {
       await run
     } finally {
@@ -308,7 +342,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (!conversation) return
     const next = { ...conversation, output: { ...DEFAULT_OUTPUT, ...conversation.output, ...patch } }
     put(set, get, next)
-    await persist(next, set, get)
+    await persist(next.id, set, get)
   },
 
   async setAutoCompact(enabled) {
@@ -316,11 +350,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (!conversation) return
     const next = { ...conversation, autoCompact: enabled }
     put(set, get, next)
-    await persist(next, set, get)
+    await persist(next.id, set, get)
   },
 
   async awaitCompaction(conversationId) {
-    await inFlight.get(conversationId)
+    await inFlight.get(conversationId)?.run
   },
 
   stop(conversationId) {
@@ -329,6 +363,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const stream = get().streams[id]
     if (!stream) return
     stream.abort.abort()
+    // The reply may be waiting for a summary, which keeps the model busy too.
+    inFlight.get(id)?.abort.abort()
     // The stream's own finally-block clears the entry; doing it here too would
     // race with the completion writing its final state.
   },
@@ -343,18 +379,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
    * in-flight conversation as it stands.
    */
   async flushInFlight() {
-    const { streams, byId } = get()
-    await Promise.all(
-      Object.keys(streams).map(async (id) => {
-        const conversation = byId[id]
-        if (!conversation) return
-        try {
-          await window.llama.chat.save(conversation)
-        } catch {
-          // Nothing useful to do while the window is closing.
-        }
-      })
-    )
+    await Promise.all(Object.keys(get().streams).map((id) => persist(id, set, get)))
   },
 
   async regenerate() {
@@ -363,10 +388,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const messages = [...conversation.messages]
     while (messages.length && messages[messages.length - 1]!.role === 'assistant') messages.pop()
     if (!messages.length) return
-    const trimmed = { ...conversation, messages }
-    put(set, get, trimmed)
-    await persist(trimmed, set, get)
-    await runCompletion(trimmed.id, set, get)
+    await oneReply(conversation.id, set, get, async (signal) => {
+      put(set, get, withMessages(conversation, messages))
+      await untilStopped(persist(conversation.id, set, get), signal)
+      await runCompletion(conversation.id, set, get, signal)
+    })
   },
 
   /**
@@ -374,25 +400,32 @@ export const useChatStore = create<ChatState>((set, get) => ({
    * were answers to the old wording and would be misleading if kept.
    */
   async editUserMessage(id, content) {
-    const conversation = activeConversation(get())
-    if (!conversation) return
-    const idx = conversation.messages.findIndex((m) => m.id === id)
-    if (idx < 0) return
-    get().stop(conversation.id)
+    const chatId = get().activeId
+    if (!chatId || !activeConversation(get())?.messages.some((m) => m.id === id)) return
+    // The reply to the old wording ends, and lets go of the chat, before the
+    // new one starts.
+    const replying = get().streams[chatId]
+    get().stop(chatId)
+    await replying?.done
+    const conversation = get().byId[chatId]
+    const idx = conversation?.messages.findIndex((m) => m.id === id) ?? -1
+    if (!conversation || idx < 0) return
     const messages = conversation.messages.slice(0, idx + 1)
     messages[idx] = { ...messages[idx]!, content }
-    const next = { ...conversation, messages }
-    put(set, get, next)
-    await persist(next, set, get)
-    await runCompletion(next.id, set, get)
+    await oneReply(chatId, set, get, async (signal) => {
+      put(set, get, withMessages(conversation, messages))
+      await untilStopped(persist(chatId, set, get), signal)
+      await runCompletion(chatId, set, get, signal)
+    })
   },
 
   async deleteMessage(id) {
     const conversation = activeConversation(get())
     if (!conversation) return
-    const next = { ...conversation, messages: conversation.messages.filter((m) => m.id !== id) }
-    put(set, get, next)
-    await persist(next, set, get)
+    // Deleting the reply being written is asking for it to stop.
+    if (get().streams[conversation.id]?.messageId === id) get().stop(conversation.id)
+    put(set, get, withMessages(conversation, conversation.messages.filter((m) => m.id !== id)))
+    await persist(conversation.id, set, get)
   },
 
   async setSystemPrompt(text) {
@@ -400,7 +433,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (!conversation) return
     const next = { ...conversation, systemPrompt: text }
     put(set, get, next)
-    await persist(next, set, get)
+    await persist(next.id, set, get)
   },
 
   async setSettings(patch) {
@@ -408,7 +441,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (!conversation) return
     const next = { ...conversation, settings: { ...conversation.settings, ...patch } }
     put(set, get, next)
-    await persist(next, set, get)
+    await persist(next.id, set, get)
   },
 
   clearError() {
@@ -417,7 +450,53 @@ export const useChatStore = create<ChatState>((set, get) => ({
 }))
 
 /** Compactions currently running, keyed by conversation. */
-const inFlight = new Map<string, Promise<void>>()
+const inFlight = new Map<string, { run: Promise<void>; abort: AbortController }>()
+
+/** How long a summary may take. */
+const COMPACTION_LIMIT_MS = 180_000
+
+/** The new chat being made, so asking twice makes one. */
+let creating: Promise<void> | null = null
+
+/**
+ * Hold a conversation for one reply, from before anything is awaited until the
+ * reply is saved. A second one asked for meanwhile is not started: both would
+ * write into the same messages. Stop ends `work` wherever it has got to.
+ */
+async function oneReply(
+  id: string,
+  set: Setter,
+  get: Getter,
+  work: (signal: AbortSignal) => Promise<void>
+): Promise<void> {
+  if (get().streams[id]) return
+  const abort = new AbortController()
+  let finish = (): void => {}
+  const done = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  set({ streams: { ...get().streams, [id]: { abort, messageId: null, done } } })
+  try {
+    await work(abort.signal)
+  } catch (err) {
+    if (!(err instanceof Stopped)) throw err
+  } finally {
+    if (get().streams[id]?.abort === abort) {
+      const { [id]: _done, ...rest } = get().streams
+      set({ streams: rest })
+    }
+    finish()
+  }
+  // The reply is on screen and nobody is waiting: this is the moment to make
+  // room for the next one. Deliberately not awaited — the next send joins it.
+  if (!abort.signal.aborted) maybeCompactAhead(id, get)
+}
+
+/** Note which message the running reply is written into, or that there is none. */
+function writingInto(id: string, messageId: string | null, set: Setter, get: Getter): void {
+  const stream = get().streams[id]
+  if (stream) set({ streams: { ...get().streams, [id]: { ...stream, messageId } } })
+}
 
 /** Reload the tool list when an MCP server starts, stops or changes its tools. */
 let watchingMcp = false
@@ -429,7 +508,7 @@ function watchMcpTools(get: Getter): void {
   })
 }
 
-async function compactNow(id: string, set: Setter, get: Getter): Promise<void> {
+async function compactNow(id: string, set: Setter, get: Getter, abort: AbortController): Promise<void> {
   {
     const conversation = get().byId[id]
     const status = useServerStore.getState().status
@@ -441,6 +520,11 @@ async function compactNow(id: string, set: Setter, get: Getter): Promise<void> {
     if (older.length === 0) return
 
     set({ compacting: { ...get().compacting, [id]: true } })
+    let tooSlow = false
+    const timer = setTimeout(() => {
+      tooSlow = true
+      abort.abort()
+    }, COMPACTION_LIMIT_MS)
     try {
       // The same record the harness scores. Notes from an earlier compaction
       // go back into the transcript and the scan, and the new record replaces
@@ -449,19 +533,25 @@ async function compactNow(id: string, set: Setter, get: Getter): Promise<void> {
         conversation,
         { url: `http://127.0.0.1:${status.port}`, apiKey: status.apiKey, model: served?.id },
         limit,
-        AbortSignal.timeout(180_000)
+        abort.signal
       )
-      if (!compaction) return
+      if (!compaction || abort.signal.aborted) return
       const current = get().byId[id]
       if (!current) return
-      const next: ConversationView = { ...current, compaction }
-      put(set, get, next)
-      await persist(next, set, get)
+      // Written from messages that were deleted or edited meanwhile, it would
+      // bring back what they said.
+      const covered = conversation.messages.findIndex((m) => m.id === compaction.throughMessageId) + 1
+      if (current.compaction?.at !== conversation.compaction?.at) return
+      if (!sameOpening(conversation.messages, current.messages, covered)) return
+      put(set, get, { ...current, compaction })
+      await persist(id, set, get)
     } catch (err) {
       // A failed summary is not a failed conversation: say so and carry on,
-      // since the request that follows may still fit.
-      set({ error: `Could not compact this chat: ${(err as Error).message}` })
+      // since the request that follows may still fit. A stopped one is neither.
+      if (!abort.signal.aborted) set({ error: `Could not compact this chat: ${(err as Error).message}` })
     } finally {
+      clearTimeout(timer)
+      if (tooSlow) set({ error: 'Could not compact this chat: the summary took too long.' })
       const { [id]: _done, ...rest } = get().compacting
       set({ compacting: rest })
     }
@@ -489,6 +579,14 @@ function contextTooSmall(limit: number | null): string {
     'slots — the context is shared out between them, so 4 slots give each chat ' +
     'a quarter of it.'
   )
+}
+
+/** Recorded for a tool the reply never got to, or did not wait for. */
+const STOPPED_BEFORE = { ok: false, summary: 'Not run', content: 'The reply was stopped before this ran.' }
+const STOPPED_DURING = {
+  ok: false,
+  summary: 'Stopped',
+  content: 'The reply was stopped while this was running. It may still have finished.'
 }
 
 /** Arguments come from model output, so a malformed object is handled, not thrown. */
@@ -530,18 +628,41 @@ function put(set: Setter, get: Getter, conversation: ConversationView): void {
   set({ byId: { ...get().byId, [conversation.id]: conversation } })
 }
 
-async function persist(
-  conversation: ConversationView,
-  set: Setter,
-  get: Getter
-): Promise<void> {
-  try {
-    const saved = await window.llama.chat.save(conversation)
-    put(set, get, saved)
-    set({ conversations: await window.llama.chat.list() })
-  } catch (err) {
-    set({ error: `Could not save: ${(err as Error).message}` })
-  }
+/** The work under way on each chat's file, one piece at a time. */
+const fileTurns = new Map<string, ReturnType<typeof inOrder>>()
+function inTurn<T>(id: string, task: () => Promise<T>): Promise<T> {
+  const turn = fileTurns.get(id) ?? inOrder()
+  fileTurns.set(id, turn)
+  return turn(task)
+}
+
+/**
+ * Save a conversation as it stands when its turn comes, not as it stood when
+ * the save was asked for. What comes back replaces the one in memory only if
+ * nothing changed it meanwhile. A chat no longer in memory was deleted, and
+ * saving it would bring it back.
+ */
+function persist(id: string, set: Setter, get: Getter): Promise<void> {
+  return inTurn(id, async () => {
+    const conversation = get().byId[id]
+    if (!conversation) return
+    try {
+      const saved = await window.llama.chat.save(conversation)
+      const current = get().byId[id]
+      if (current) put(set, get, current === conversation ? saved : { ...current, updatedAt: saved.updatedAt })
+      await refreshList(set)
+    } catch (err) {
+      set({ error: `Could not save: ${(err as Error).message}` })
+    }
+  })
+}
+
+/** Reload the sidebar. Only the latest answer counts, whatever order they come in. */
+let listAsked = 0
+async function refreshList(set: Setter): Promise<void> {
+  const asked = ++listAsked
+  const conversations = await window.llama.chat.list()
+  if (asked === listAsked) set({ conversations })
 }
 
 /**
@@ -556,14 +677,15 @@ async function runCompletion(
   conversationId: string,
   set: Setter,
   get: Getter,
+  signal: AbortSignal,
   /** Set on the retry that follows a compaction, so a failure cannot loop. */
   afterCompaction = false
 ): Promise<void> {
-  const conversation = get().byId[conversationId]
-  if (!conversation) return
+  const asked = get().byId[conversationId]
+  if (!asked) return
   // Taken before any await, so a toggle or a newly ready MCP server cannot
   // change what this reply declares after it has started.
-  const declaredChosen = [...(conversation.tools ?? [])]
+  const declaredChosen = [...(asked.tools ?? [])]
   const declaredAvailable = get().availableTools
 
   const before = useServerStore.getState().status
@@ -578,20 +700,28 @@ async function runCompletion(
   let port: number
   try {
     set({ error: null })
-    served = await window.llama.server.ensureModel(useServerStore.getState().activeModel)
+    served = await untilStopped(window.llama.server.ensureModel(useServerStore.getState().activeModel), signal)
     // Auto speculation can relaunch the server when switching from Coding.
     // The status captured before ensureModel may name its old port/key.
-    status = await window.llama.server.status()
+    status = await untilStopped(window.llama.server.status(), signal)
     if (status.phase !== 'ready' || !status.port) throw new Error('The model stopped before the chat could start.')
     port = status.port
   } catch (err) {
+    if (err instanceof Stopped) throw err
     set({ error: (err as Error).message })
     return
   }
   // Its place in the server: the slot that still holds it, or one its saved
   // state was put back into (src/main/slots.ts). One-model servers only.
-  const placed = status.router ? null : await slotWork(() => window.llama.slots.prepare(conversationId)).catch(() => null)
+  const placed = status.router
+    ? null
+    : await untilStopped(slotWork(() => window.llama.slots.prepare(conversationId)).catch(() => null), signal)
   const baseUrl = { url: `http://127.0.0.1:${port}`, apiKey: status.apiKey, model: served.id, slot: placed?.slot ?? null }
+  await untilStopped(get().loadMemoryNotes(), signal)
+  // Loading the model can take a while, and the chat may have changed since:
+  // a message deleted, the system prompt rewritten, the question itself gone.
+  const conversation = get().byId[conversationId]
+  if (conversation?.messages.at(-1)?.role !== 'user') return
   // Checked here too, since a regenerate reaches this without passing send().
   // llama.cpp does not decode under a grammar and offer tools in one request,
   // so a constrained reply is asked for without them.
@@ -602,7 +732,6 @@ async function runCompletion(
   }
   const constraint = checked.constraint
 
-  await get().loadMemoryNotes()
   const turns = projectConversation(conversation, get().memoryNotes)
 
   const reply: ChatMessageView = {
@@ -611,13 +740,10 @@ async function runCompletion(
     content: '',
     createdAt: Date.now()
   }
-  const abort = new AbortController()
 
   put(set, get, { ...conversation, messages: [...conversation.messages, reply] })
-  set({
-    streams: { ...get().streams, [conversationId]: { abort, messageId: reply.id } },
-    error: null
-  })
+  writingInto(conversationId, reply.id, set, get)
+  set({ error: null })
 
   let content = ''
   let reasoning = ''
@@ -645,138 +771,122 @@ async function runCompletion(
   }))
   const budget: SearchBudget = { used: 0, limited: false }
 
-  try {
-    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
-      let requested: StreamedToolCall[] = []
-      let failed = false
-      // The round that used to stop with an error is one more generation,
-      // with nothing to call, so the person gets an answer from what came back.
-      // Search budget is enforced when a call arrives, not by dropping
-      // web_search from this list: a changed tool list invalidates llama.cpp's
-      // prompt cache and the next round re-reads the whole prompt.
-      const forceAnswer = round === MAX_TOOL_ROUNDS
-      const roundSpec = toolsForReplyRound(toolSpec, forceAnswer)
+  for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+    let requested: StreamedToolCall[] = []
+    let failed = false
+    // The round that used to stop with an error is one more generation,
+    // with nothing to call, so the person gets an answer from what came back.
+    // Search budget is enforced when a call arrives, not by dropping
+    // web_search from this list: a changed tool list invalidates llama.cpp's
+    // prompt cache and the next round re-reads the whole prompt.
+    const forceAnswer = round === MAX_TOOL_ROUNDS
+    const roundSpec = toolsForReplyRound(toolSpec, forceAnswer)
 
-      await streamChat(
-        baseUrl,
-        turns,
-        conversation.settings ?? DEFAULT_SETTINGS,
-        abort.signal,
-        {
-          onDelta: (text) => {
-            content += text
-            apply({ content })
-          },
-          onReasoning: (text) => {
-            reasoning += text
-            apply({ reasoning })
-          },
-          onDone: ({ tokensPerSecond, model, toolCalls: calls, usage, finishReason }) => {
-            requested = calls.filter((c) => c.name)
-            // The first reply after a restore says whether it helped.
-            if (round === 0 && placed?.restored && usage) void window.llama.slots.report(conversationId, usage.cacheTokens).catch(() => {})
-            // "length" with no max_tokens of our own means the window filled:
-            // the reply is unfinished, and saying so is the difference between
-            // a bug and a limit.
-            const capped = (conversation.settings ?? DEFAULT_SETTINGS).maxTokens > 0
-            apply({
-              content,
-              reasoning: reasoning || undefined,
-              tokensPerSecond: tokensPerSecond ?? undefined,
-              model: model ?? undefined,
-              usage: usage ?? undefined,
-              ranOutOfContext: (!capped && finishReason === 'length') || undefined,
-              stopped: abort.signal.aborted || undefined
-            })
-          },
-          onError: (message) => {
-            failed = true
-            promptTooLong = /exceed(s|_)?.{0,20}context size/i.test(message)
-            if (promptTooLong && !afterCompaction) return
-            apply({ content, error: message })
-            set({ error: message })
-          }
+    await streamChat(
+      baseUrl,
+      turns,
+      conversation.settings ?? DEFAULT_SETTINGS,
+      signal,
+      {
+        onDelta: (text) => {
+          content += text
+          apply({ content })
         },
-        roundSpec.length > 0 ? roundSpec : undefined,
-        constraint
-      )
-
-      if (failed || abort.signal.aborted || requested.length === 0 || forceAnswer) break
-
-      // Show the calls before running them, so a slow search is visible.
-      for (const call of requested) {
-        toolCalls.push({ id: call.id, name: call.name, argumentsJson: call.argumentsJson })
-      }
-      apply({ toolCalls: [...toolCalls] })
-
-      turns.push({ role: 'assistant', content, toolCalls: requested })
-
-      const open = searchOpen(budget)
-      const { send, held } = partitionSearches(requested, open)
-      const heldNote = open ? HELD_THIS_STEP : SEARCH_CLOSED
-
-      let stoppedDuringConfirm = false
-      for (const call of requested) {
-        const entry = toolCalls.find((t) => t.id === call.id)
-        if (held.includes(call)) {
-          if (entry) {
-            entry.summary = heldNote.summary
-            entry.ok = false
-            entry.content = heldNote.content
-            entry.approxTokens = Math.ceil(heldNote.content.length / 4)
-          }
-          apply({ toolCalls: [...toolCalls] })
-          turns.push({ role: 'tool', toolCallId: call.id, content: heldNote.content })
-          continue
+        onReasoning: (text) => {
+          reasoning += text
+          apply({ reasoning })
+        },
+        onDone: ({ tokensPerSecond, model, toolCalls: calls, usage, finishReason }) => {
+          requested = calls.filter((c) => c.name)
+          // The first reply after a restore says whether it helped.
+          if (round === 0 && placed?.restored && usage) void window.llama.slots.report(conversationId, usage.cacheTokens).catch(() => {})
+          // "length" with no max_tokens of our own means the window filled:
+          // the reply is unfinished, and saying so is the difference between
+          // a bug and a limit.
+          const capped = (conversation.settings ?? DEFAULT_SETTINGS).maxTokens > 0
+          apply({
+            content,
+            reasoning: reasoning || undefined,
+            tokensPerSecond: tokensPerSecond ?? undefined,
+            model: model ?? undefined,
+            usage: usage ?? undefined,
+            ranOutOfContext: (!capped && finishReason === 'length') || undefined,
+            stopped: signal.aborted || undefined
+          })
+        },
+        onError: (message) => {
+          failed = true
+          promptTooLong = /exceed(s|_)?.{0,20}context size/i.test(message)
+          if (promptTooLong && !afterCompaction) return
+          apply({ content, error: message })
+          set({ error: message })
         }
+      },
+      roundSpec.length > 0 ? roundSpec : undefined,
+      constraint
+    )
+
+    if (failed || signal.aborted || requested.length === 0 || forceAnswer) break
+
+    // Show the calls before running them, so a slow search is visible. A model
+    // may use an id again in a later round, so a call is matched to its entry
+    // by place.
+    const entries = requested.map((call): ToolCallView => ({ id: call.id, name: call.name, argumentsJson: call.argumentsJson }))
+    toolCalls.push(...entries)
+    apply({ toolCalls: [...toolCalls] })
+
+    turns.push({ role: 'assistant', content, toolCalls: requested })
+
+    // Only what this round offered may run, whatever the model asks for.
+    const offered = new Set(roundSpec.map((spec) => spec.function.name))
+    const open = searchOpen(budget)
+    const { send, held } = partitionSearches(requested.filter((call) => offered.has(call.name)), open)
+    const heldNote = open ? HELD_THIS_STEP : SEARCH_CLOSED
+
+    for (const [i, call] of requested.entries()) {
+      const entry = entries[i]!
+      const answer = async (): Promise<Awaited<ReturnType<typeof runToolCall>>> => {
+        if (signal.aborted) return STOPPED_BEFORE
+        if (!offered.has(call.name)) return refusedToolCall(call.name)
+        if (held.includes(call)) return heldNote
         let confirmed = false
         if (isMcpTool(call.name, get().availableTools)) {
-          if (entry) entry.awaiting = true
+          entry.awaiting = true
           apply({ toolCalls: [...toolCalls] })
-          confirmed = await mcpDecisions.ask(call.id, abort.signal)
-          if (entry) entry.awaiting = false
-          if (!confirmed) {
-            const declined = abort.signal.aborted
-              ? { ok: false as const, summary: 'Not run', content: 'The reply was stopped before this ran.' }
-              : declinedMcpCall(call.name)
-            if (entry) {
-              entry.summary = declined.summary
-              entry.ok = false
-              entry.content = declined.content
-            }
-            apply({ toolCalls: [...toolCalls] })
-            if (abort.signal.aborted) {
-              stoppedDuringConfirm = true
-              break
-            }
-            turns.push({ role: 'tool', toolCallId: call.id, content: declined.content })
-            continue
+          confirmed = await mcpDecisions.ask(call.id, signal)
+          entry.awaiting = false
+          if (signal.aborted) return STOPPED_BEFORE
+          if (!confirmed) return declinedMcpCall(call.name)
+        }
+        try {
+          const result = await untilStopped(runToolCall(call, confirmed), signal)
+          if (call === send) {
+            budget.used += 1
+            if (result.summary === SEARCH_RATE_LIMITED) budget.limited = true
           }
+          return result
+        } catch (err) {
+          if (err instanceof Stopped) return STOPPED_DURING
+          throw err
         }
-        const result = await runToolCall(call, confirmed)
-        if (call === send) {
-          budget.used += 1
-          if (result.summary === SEARCH_RATE_LIMITED) budget.limited = true
-        }
-        if (entry) {
-          entry.summary = result.summary
-          entry.ok = result.ok
-          entry.sources = result.sources
-          entry.content = result.content
-          entry.approxTokens = Math.ceil(result.content.length / 4)
-        }
-        apply({ toolCalls: [...toolCalls] })
-        turns.push({ role: 'tool', toolCallId: call.id, content: result.content })
       }
-      if (stoppedDuringConfirm || abort.signal.aborted) break
-
-      // The next round continues the same reply rather than starting a new one.
-      content = ''
-      reasoning = ''
+      const result = await answer()
+      entry.summary = result.summary
+      entry.ok = result.ok
+      entry.sources = result.sources
+      entry.content = result.content
+      entry.approxTokens = Math.ceil(result.content.length / 4)
+      apply({ toolCalls: [...toolCalls] })
+      turns.push({ role: 'tool', toolCallId: call.id, content: result.content })
     }
-  } finally {
-    const { [conversationId]: _done, ...remaining } = get().streams
-    set({ streams: remaining })
+    if (signal.aborted) {
+      apply({ stopped: true })
+      break
+    }
+
+    // The next round continues the same reply rather than starting a new one.
+    content = ''
+    reasoning = ''
   }
 
   if (promptTooLong && !afterCompaction) {
@@ -785,9 +895,10 @@ async function runCompletion(
     if (before) {
       put(set, get, { ...before, messages: before.messages.filter((m) => m.id !== reply.id) })
     }
-    await get().compact(conversationId)
+    writingInto(conversationId, null, set, get)
+    await untilStopped(get().compact(conversationId), signal)
     if (get().byId[conversationId]?.compaction) {
-      return runCompletion(conversationId, set, get, true)
+      return runCompletion(conversationId, set, get, signal, true)
     }
     set({ error: contextTooSmall(currentServed()?.contextPerSlot ?? null) })
     return
@@ -805,15 +916,9 @@ async function runCompletion(
     !produced.reasoning?.trim() &&
     !produced.error &&
     !(produced.toolCalls && produced.toolCalls.length > 0)
-  const cleaned = isEmpty
-    ? { ...finished, messages: finished.messages.filter((m) => m.id !== reply.id) }
-    : finished
+  if (isEmpty) put(set, get, { ...finished, messages: finished.messages.filter((m) => m.id !== reply.id) })
 
-  await persist(cleaned, set, get)
-
-  // The reply is on screen and nobody is waiting: this is the moment to make
-  // room for the next one. Deliberately not awaited — the next send joins it.
-  maybeCompactAhead(conversationId, get)
+  await persist(conversationId, set, get)
 }
 
 /**

@@ -524,7 +524,7 @@ async function firstRun(session, check) {
   })
 }
 
-async function chat(session, check) {
+async function chat(session, check, web) {
   const { page } = session
   let id
   await check('streams a reply and saves it', async () => {
@@ -540,6 +540,38 @@ async function chat(session, check) {
         if (saved.messages?.some((m) => String(m.content).includes('Hello from mock'))) return saved.id
       }
     })
+  })
+  const saved = () => page.call('chat.get', id).then((c) => c.messages)
+  await check('sends once when Enter is pressed twice', async () => {
+    const before = (await saved()).length
+    await page.type('Only once')
+    await page.run(() => {
+      const enter = () => new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+      const area = document.querySelector('textarea')
+      area.dispatchEvent(enter())
+      area.dispatchEvent(enter())
+    })
+    await waitFor('the reply', async () => (await saved()).at(-1).role === 'assistant' && (await saved()).length > before)
+    await delay(500)
+    must((await saved()).length === before + 2, await saved())
+  })
+  await check('does not run a tool that is switched off', async () => {
+    web.served = 0
+    await page.type('[search twice]')
+    await page.click('Send')
+    const calls = await waitFor('the reply', async () => (await saved()).at(-1).toolCalls)
+    must(calls.length === 2 && calls.every((call) => call.ok === false) && web.served === 0, { calls, served: web.served })
+  })
+  await check('stops a reply and keeps what it said', async () => {
+    await page.type('[slowly] count')
+    await page.click('Send')
+    await page.shows('word3')
+    await page.click('Stop')
+    const last = await waitFor('the stopped reply', async () => {
+      const message = (await saved()).at(-1)
+      return message.stopped && message
+    }, 3000)
+    must(last.content.includes('word3') && !last.content.includes('word90'), last)
   })
   await check('stops the server when it closes', async () => {
     const { pid } = await page.call('server.status')
@@ -791,7 +823,7 @@ try {
   const shared = { web, display: await startDisplay() }
   const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast` })
   await scenario('first run', shared, { body: firstRun })
-  await scenario('chat', shared, { settings, body: chat })
+  await scenario('chat', shared, { settings, body: (session, check) => chat(session, check, web) })
   await scenario('commands', shared, {
     settings,
     // The app reads its coding runs when it starts.
