@@ -140,10 +140,12 @@ class H(BaseHTTPRequestHandler):
                 text = json.dumps({"name": "../plan.md", "content": "# The plan\n\nStep **one**.\n"})
                 call = lambda f: {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_f", "function": f}]}}]}
                 chunks = [call({"name": "create_file", "arguments": ""}), call({"arguments": text[:20]}), call({"arguments": text[20:]}), {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}]
-            if "[slowly]" in said:
+            if "Call web_search before" in said and "[stubborn]" not in said:
+                chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_s", "function": {"name": "web_search", "arguments": '{"query":"from the model"}'}}]}, "finish_reason": "tool_calls"}]}]
+            elif "[slowly]" in said:
                 chunks = [{"choices": [{"delta": {"content": f"word{i} "}}]} for i in range(100)]
             for chunk in chunks:
-                if "[slowly]" in said:
+                if "[slowly]" in said and len(chunks) > 1:
                     time.sleep(0.1)
                 self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
                 self.wfile.flush()

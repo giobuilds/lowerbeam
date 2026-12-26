@@ -50,6 +50,7 @@ export function Message({
   onEdit,
   onDelete,
   onRegenerate,
+  onSearch,
   canRegenerate
 }: {
   message: ChatMessageView
@@ -57,6 +58,8 @@ export function Message({
   onEdit: (content: string) => void
   onDelete: () => void
   onRegenerate: () => void
+  /** Answer again from a web search. Absent when this reply made one. */
+  onSearch?: () => void
   canRegenerate: boolean
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
@@ -246,6 +249,11 @@ export function Message({
             {!isUser && canRegenerate && (
               <button type="button" onClick={onRegenerate} className="hover:text-accent">
                 Regenerate
+              </button>
+            )}
+            {!isUser && canRegenerate && onSearch && (
+              <button type="button" onClick={onSearch} title="Search the web and answer again" className="hover:text-accent">
+                Search the web
               </button>
             )}
             <button type="button" onClick={onDelete} className="hover:text-rose-300">

@@ -23,7 +23,7 @@ const store = useChatStore.getState
 
 const status: ServerStatus = {
   ...(await bridge.server.status()), phase: 'ready', pid: 1, port: 18080, apiKey: null,
-  config: { ...DEFAULT_LAUNCH_CONFIG, modelPath: '/models/mock.gguf' }, contextPerSlot: 1000
+  config: { ...DEFAULT_LAUNCH_CONFIG, modelPath: '/models/mock.gguf' }, contextPerSlot: 1000, supportsTools: true
 }
 const served: ServedModel = {
   id: 'mock', modelPath: '/models/mock.gguf', state: 'loaded', contextPerSlot: 1000, supportsTools: true, modalities: null
@@ -249,6 +249,40 @@ await check('a model that cannot call tools is not offered it', async () => {
   bridge.server.ensureModel = async () => ({ ...served, supportsTools: false })
   await store().send('hello')
   assert.equal(requests[0]!.tools, undefined)
+})
+
+console.log('\nsearching because the person asked')
+await check('Search stops the reply, searches, and leaves the chat as it was set', async () => {
+  const id = start()
+  model = async (_request, nth, signal) => {
+    if (nth === 1) await new Promise((_, fail) => signal.addEventListener('abort', () => fail(new DOMException('stopped', 'AbortError'))))
+    return nth === 2 ? { calls: [{ id: 's1', name: 'web_search', args: { query: 'UNO Q' } }] } : { text: 'Found.' }
+  }
+  const first = store().send('Arduino UNO Q ideas')
+  await settle()
+  await store().searchAndAnswer()
+  await first
+  assert.deepEqual(said(id), ['Arduino UNO Q ideas', 'Found.'])
+  assert.deepEqual(ran, ['web_search'])
+  assert.match(requests[1]!.messages.at(-1)!.content, /^Arduino UNO Q ideas\n\n\[The user asked for a web search/)
+  assert.deepEqual([requests[0]!.tools, requests[1]!.tools?.length, chat(id).tools], [undefined, 1, []])
+})
+await check('a model that answers without searching has the search made for it, once', async () => {
+  const id = start()
+  model = async () => ({ text: 'From memory.' })
+  await store().send('Arduino  UNO Q ideas', undefined, true)
+  assert.equal(requests.length, 2)
+  assert.deepEqual(calls(id).map((c) => c.argumentsJson), ['{"query":"Arduino UNO Q ideas"}'])
+  assert.equal(said(id).length, 2)
+})
+await check('Search while offline says so and stops nothing', async () => {
+  const id = start({ messages: [say('user', 'q'), say('assistant', 'old')] })
+  const get = bridge.network.get
+  bridge.network.get = async () => ({ ...(await get()), offline: true })
+  await store().searchAndAnswer()
+  bridge.network.get = get
+  assert.match(store().error ?? '', /offline/)
+  assert.deepEqual([said(id), requests.length], [['q', 'old'], 0])
 })
 
 console.log('\nStop')

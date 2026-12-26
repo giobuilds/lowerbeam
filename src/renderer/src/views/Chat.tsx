@@ -11,6 +11,7 @@ import { useAutoSize } from '../components/useAutoSize.js'
 import { SlotMeter } from '../components/SlotMeter.js'
 import { StreamScrollFollow } from '../components/streamScrollFollow.js'
 import { servedModel } from '@shared/served.js'
+import { WEB_SEARCH } from '@shared/searchBudget.js'
 import { transcriptThrough } from '@context/verify.js'
 
 export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): React.JSX.Element {
@@ -26,6 +27,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
   const send = useChatStore((s) => s.send)
   const stop = useChatStore((s) => s.stop)
   const regenerate = useChatStore((s) => s.regenerate)
+  const searchAndAnswer = useChatStore((s) => s.searchAndAnswer)
   const editUserMessage = useChatStore((s) => s.editUserMessage)
   const deleteMessage = useChatStore((s) => s.deleteMessage)
   const clearError = useChatStore((s) => s.clearError)
@@ -88,14 +90,14 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
     setFollowing(follower.current.following)
   }
 
-  const submit = (): void => {
+  const submit = (search = false): void => {
     if ((!input.trim() && images.length === 0) || streaming) return
     const text = input
     const attached = images
     setInput('')
     setImages([])
     jumpToLatest()
-    void send(text, attached.length ? attached : undefined)
+    void send(text, attached.length ? attached : undefined, search)
   }
 
   /**
@@ -134,6 +136,8 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
 
   const messages = active?.messages ?? []
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
+  const searched = (m: typeof lastAssistant): boolean => m?.toolCalls?.some((call) => call.name === WEB_SEARCH) ?? false
+  const alreadySearching = streaming && searched(messages.find((m) => m.id === streamingMessageId))
 
   return (
     <div className="flex h-full min-h-0">
@@ -205,6 +209,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
                     onEdit={(content) => void editUserMessage(m.id, content)}
                     onDelete={() => void deleteMessage(m.id)}
                     onRegenerate={() => { jumpToLatest(); void regenerate() }}
+                    onSearch={searched(m) ? undefined : () => { jumpToLatest(); void searchAndAnswer() }}
                   />
                 </div>
               ))
@@ -301,6 +306,20 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
               className="flex-1 resize-none rounded-md border border-field bg-ink px-3 py-2
                          text-sm outline-none focus:border-accent disabled:opacity-50"
             />
+            <button
+              type="button"
+              title={streaming ? 'Stop this reply, search the web, and answer from what it finds' : 'Send, and search the web before answering'}
+              onClick={() => {
+                if (!streaming) return submit(true)
+                jumpToLatest()
+                void searchAndAnswer()
+              }}
+              disabled={!ready || alreadySearching || (!streaming && !input.trim())}
+              className="rounded-md border border-edge px-3 py-2 text-sm text-muted
+                         hover:border-accent hover:text-accent disabled:opacity-40"
+            >
+              Search
+            </button>
             {streaming ? (
               <button
                 type="button"
@@ -312,7 +331,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
             ) : (
               <button
                 type="button"
-                onClick={submit}
+                onClick={() => submit()}
                 disabled={!ready || (!input.trim() && images.length === 0)}
                 className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-ink
                            hover:brightness-110 disabled:opacity-40"
