@@ -191,9 +191,11 @@ function DataRow(): React.JSX.Element {
   const [usage, setUsage] = useState<DataUsage | null>(null)
   const [confirm, setConfirm] = useState<'runs' | 'conversations' | 'all' | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [erasing, setErasing] = useState(false)
   useEffect(() => {
     void window.llama.data.usage().then(setUsage).catch((e: Error) => setError(e.message))
   }, [])
+  if (erasing) return <span role="status" className="text-muted">Stopping everything and restarting to delete it…</span>
   if (!usage) return <span className="text-muted">{error ?? 'Measuring…'}</span>
 
   const act = async (what: 'runs' | 'conversations' | 'all'): Promise<void> => {
@@ -204,8 +206,12 @@ function DataRow(): React.JSX.Element {
       else if (what === 'conversations') {
         // Replies still streaming would write their chats back; they stop first.
         setUsage(await useChatStore.getState().forgetAll(() => window.llama.data.deleteConversations()))
-      } else await window.llama.data.deleteAll()
+      } else {
+        setErasing(true)
+        await window.llama.data.deleteAll()
+      }
     } catch (e) {
+      setErasing(false)
       setError((e as Error).message)
     }
   }
@@ -241,7 +247,7 @@ function DataRow(): React.JSX.Element {
         <span className="text-right text-muted">{size(usage.slots.bytes)}</span>
         <span>Official llama.cpp build</span>
         <span className="text-right text-muted">{usage.llamaCpp.bytes === 0 ? 'none' : size(usage.llamaCpp.bytes)}</span>
-        <span className="text-muted">All of it, Electron’s storage included</span>
+        <span className="text-muted">All of it, browser storage included</span>
         <span className="text-right text-muted">{size(usage.total)}</span>
       </div>
       <p className="truncate text-muted" title={usage.path}>
@@ -273,7 +279,7 @@ function DataRow(): React.JSX.Element {
       <div className="flex flex-col items-start gap-1">
         {ask('runs', 'Delete all coding runs…', `Delete ${count(usage.runs.count, 'run')} and ${count(usage.workspaces.count, 'workspace copy', 'workspace copies')} (${size(usage.runs.bytes + usage.workspaces.bytes)})? Applied changes stay in your projects; undo goes.`)}
         {ask('conversations', 'Delete all conversations…', `Delete ${count(usage.conversations.count, 'conversation')} (${size(usage.conversations.bytes)})?`)}
-        {ask('all', 'Delete all app data…', 'Stop the server, delete conversations, runs, settings, launch profiles and the official llama.cpp build, clear Electron’s storage, and restart?')}
+        {ask('all', 'Delete all app data…', 'Stop everything and restart, deleting conversations, runs, settings, launch profiles, the official llama.cpp build and browser storage? Models and projects stay. It starts as new, with Offline switched off.')}
       </div>
       {error && <p className="text-rose-300">{error}</p>}
     </div>

@@ -585,7 +585,7 @@ export interface DataUsage {
   slots: { count: number; bytes: number }
   /** Official llama.cpp builds downloaded into the data folder. */
   llamaCpp: { bytes: number }
-  /** Everything in the folder, including the window's own browser storage. */
+  /** Everything the app keeps, the window's browser storage beside the folder included. */
   total: number
   /** Workspace copies and command outputs of runs finished longer ago than this are removed on start; null keeps them. */
   retentionDays: number | null

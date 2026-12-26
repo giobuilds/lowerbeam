@@ -44,6 +44,24 @@ pub fn data_dir_from(
     config_home.join("Lowerbeam")
 }
 
+/// `$XDG_DATA_HOME/<identifier>`, where Tauri has WebKitGTK keep the window's
+/// storage: cookies, caches and local storage.
+pub fn webview_dir() -> PathBuf {
+    xdg_home("XDG_DATA_HOME", ".local/share").unwrap_or_else(|| PathBuf::from("/tmp")).join(IDENTIFIER)
+}
+
+pub fn cache_home() -> Option<PathBuf> {
+    xdg_home("XDG_CACHE_HOME", ".cache")
+}
+
+/// The identifier in tauri.conf.json.
+const IDENTIFIER: &str = "dev.lowerbeam.tauri";
+
+fn xdg_home(variable: &str, default: &str) -> Option<PathBuf> {
+    let set = env::var_os(variable).map(PathBuf::from).filter(|dir| dir.is_absolute());
+    set.or_else(|| env::var_os("HOME").filter(|home| !home.is_empty()).map(|home| PathBuf::from(home).join(default)))
+}
+
 pub fn settings_path(data_dir: &Path) -> PathBuf {
     data_dir.join("settings.json")
 }
@@ -64,6 +82,13 @@ mod tests {
 
     fn os(s: &str) -> Option<OsString> {
         Some(OsString::from(s))
+    }
+
+    #[test]
+    fn the_window_s_storage_is_found_by_the_app_s_identifier() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], IDENTIFIER);
+        assert!(webview_dir().ends_with(IDENTIFIER));
     }
 
     #[test]

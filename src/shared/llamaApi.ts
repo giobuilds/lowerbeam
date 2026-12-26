@@ -207,7 +207,10 @@ export interface LlamaGuiApi {
     usage: () => Promise<DataUsage>
     deleteRuns: () => Promise<DataUsage>
     deleteConversations: () => Promise<DataUsage>
+    /** Restarts the app, which deletes everything before it opens anything. */
     deleteAll: () => Promise<null>
+    /** Set when this start deleted all app data: what is still there, and why. */
+    erased: () => Promise<{ left: string[] } | null>
     setRetention: (days: number | null) => Promise<DataUsage>
   }
   coding: {

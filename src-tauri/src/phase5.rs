@@ -102,29 +102,9 @@ pub fn data_usage(data_dir: &Path, retention_days: Option<u64>) -> Value {
         "workspaces": { "count": list_names(&coding.join("workspaces")).iter().filter(|name| !name.ends_with(".undo")).count(), "bytes": size_of(&coding.join("workspaces")) },
         "slots": { "count": list_names(&data_dir.join("slots")).len(), "bytes": size_of(&data_dir.join("slots")) },
         "llamaCpp": { "bytes": size_of(&data_dir.join("llama.cpp")) },
-        "total": size_of(data_dir),
+        "total": size_of(data_dir) + crate::erase::outside_data_dir().iter().map(|dir| size_of(dir)).sum::<u64>(),
         "retentionDays": retention_days
     })
-}
-
-pub fn delete_own_data(data_dir: &Path) -> Result<(), String> {
-    for name in [
-        "coding",
-        "conversations",
-        "slots",
-        "settings.json",
-        "profiles.json",
-        "shared-profiles",
-        "profile-hashes.json",
-        "server.json",
-        "router-presets.ini",
-        "router-cache",
-        "llama.cpp",
-    ] {
-        let _ = fs::remove_dir_all(data_dir.join(name));
-        let _ = fs::remove_file(data_dir.join(name));
-    }
-    Ok(())
 }
 
 fn list_names(dir: &Path) -> Vec<String> {

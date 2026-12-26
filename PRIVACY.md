@@ -28,7 +28,7 @@ app. Inference happens in the llama.cpp server on your machine.
 
 ## What is stored, and where
 
-Everything is in one folder, `~/.config/Lowerbeam/`. About → Data shows the exact path. The folder is readable by your account
+Everything but the window's browser storage is in one folder, `~/.config/Lowerbeam/`. About → Data shows the exact path. The folder is readable by your account
 only: files are created 0600 and folders 0700, and anything older is
 tightened when the app starts.
 
@@ -49,7 +49,14 @@ tightened when the app starts.
 | `coding/workspaces/<run>/` | A full copy of the project an edit or run-mode run worked in, with its changes and the undo record | *Discard* on the run, the delete button beside its conversation, *Delete all coding runs*, or a retention period |
 | `coding/measure/` | Journals and answers from *Measure this model* (on the app's own small sample project, not yours) | *Delete all coding runs* |
 | `coding/local-capability.json`, `coding/model-hashes.json` | Results of measuring a model, and the SHA-256 of model files so they are hashed once | *Delete all app data* |
-| WebKitGTK storage (`Local Storage`, `Cache`, `Cookies`, …) | Browser storage for the app's window and the reading pane: the pane's width, collapsed Coding project headings, and cookies and cache from pages opened in it | *Delete all app data* clears them |
+| `~/.local/share/dev.lowerbeam.tauri/` (WebKitGTK storage), and `Local Storage`, `Cache`, `Cookies`, … in the data folder from the Electron version | Browser storage for the app's window and the reading pane: the pane's width, collapsed Coding project headings, and cookies and cache from pages opened in it | *Delete all app data* |
+
+***Delete all app data*** stops everything and restarts the app, which deletes
+all of the above before it opens anything, then says so, or names what it could
+not delete. The app starts as new, so the Offline switch is off again. Models,
+projects and files that are not the app's stay. So does the folder of the app's
+old name, `~/.config/llama-gui`, if you still have one: it belongs to that
+version, and is not carried across again.
 
 **Retention.** Nothing is deleted automatically unless you choose to. About →
 Data → *Keep runs' workspace copies and command output* can be set to 7, 14,

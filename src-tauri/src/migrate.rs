@@ -43,6 +43,17 @@ pub fn migrate_legacy_user_data(user_data: &Path) -> Option<PathBuf> {
     None
 }
 
+/// Leave an older app's data where it is from now on.
+pub fn do_not_carry_across(user_data: &Path) {
+    if has_marker(user_data) {
+        return;
+    }
+    let legacy = LEGACY_DIRECTORY_NAMES.iter().filter_map(|name| Some(user_data.parent()?.join(name)));
+    if let Some(legacy) = legacy.into_iter().find(|dir| has_our_data(dir)) {
+        let _ = write_file_atomic(&user_data.join(MIGRATION_MARKER), &legacy.to_string_lossy());
+    }
+}
+
 fn has_marker(path: &Path) -> bool {
     fs::read_dir(path)
         .map(|entries| {

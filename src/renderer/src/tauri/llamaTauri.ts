@@ -200,6 +200,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       deleteConversations: () =>
         cmd('data', 'deleteConversations', {}),
       deleteAll: () => cmd('data', 'deleteAll', {}),
+      erased: () => cmd('data', 'erased', {}),
       setRetention: (days) => cmd('data', 'setRetention', { days })
     },
     coding: {

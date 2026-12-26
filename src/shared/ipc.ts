@@ -95,6 +95,7 @@ export const IPC = {
   dataDeleteRuns: 'data:delete-runs',
   dataDeleteConversations: 'data:delete-conversations',
   dataDeleteAll: 'data:delete-all',
+  dataErased: 'data:erased',
   dataSetRetention: 'data:set-retention',
   codingMeasureCancel: 'coding:measure-cancel',
   codingMeasureState: 'coding:measure-state',

@@ -7,6 +7,7 @@ mod chat_stream;
 mod commands;
 mod conversations;
 mod edit_match;
+mod erase;
 mod evidence;
 mod fit;
 mod gguf;
@@ -84,6 +85,8 @@ pub struct AppState {
     pub quit: QuitHooks,
     pub zoom: Mutex<f64>,
     pub runtime: OnceLock<std::sync::Arc<Runtime>>,
+    /// Set when this start deleted all app data: what it could not delete.
+    pub erased: Option<Vec<String>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -123,6 +126,12 @@ pub fn run() {
         instance::Acquire::Secondary { code } => std::process::exit(code),
     };
 
+    // Before anything is opened, so nothing can write it back.
+    let erased = erase::if_asked(&data_dir, &erase::outside_data_dir());
+    for path in erased.iter().flatten() {
+        eprintln!("could not delete {path}");
+    }
+
     if let Some(from) = migrate::migrate_legacy_user_data(&data_dir) {
         eprintln!("carried settings across from {}", from.display());
     }
@@ -154,6 +163,7 @@ pub fn run() {
         quit: QuitHooks::new(),
         zoom: Mutex::new(1.0),
         runtime: OnceLock::new(),
+        erased,
     };
 
     let app = tauri::Builder::default()
@@ -258,6 +268,7 @@ pub fn run() {
             commands_phase5::data_delete_conversations,
             commands_phase5::data_set_retention,
             commands_phase5::data_delete_all,
+            commands_phase5::data_erased,
             commands_phase5::slots_prepare,
             commands_phase5::slots_leave,
             commands_phase5::slots_report,
@@ -385,7 +396,7 @@ mod threading_tests {
     const QUICK: &[&str] = &[
         "app_about", "bench_cancel", "bench_state", "binary_info", "binary_list", "chat_create", "chat_get", "chat_list",
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
-        "coding_cancel_measure", "coding_get", "coding_list", "coding_measure_state", "context_menu_send", "downloads_cancel",
+        "coding_cancel_measure", "coding_get", "coding_list", "coding_measure_state", "context_menu_send", "data_erased", "downloads_cancel",
         "downloads_clear_finished", "downloads_forget", "downloads_list", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",

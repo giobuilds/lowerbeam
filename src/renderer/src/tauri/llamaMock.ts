@@ -414,6 +414,7 @@ export function createLlamaMock(): LlamaGuiApi {
         conversations.clear()
         return canned(null)
       },
+      erased: async () => canned(null),
       setRetention: async (_days: number | null) => canned(EMPTY_USAGE)
     },
     coding: {
