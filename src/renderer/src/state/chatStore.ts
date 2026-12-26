@@ -36,8 +36,11 @@ import {
 import {
   HELD_THIS_STEP,
   SEARCH_CLOSED,
+  SEARCH_FIRST,
   SEARCH_RATE_LIMITED,
+  WEB_SEARCH,
   partitionSearches,
+  searchFor,
   searchOpen,
   toolsForReplyRound,
   type SearchBudget
@@ -106,7 +109,8 @@ interface ChatState {
   remove: (id: string) => Promise<void>
   /** Let go of every chat, then run `erase`, which deletes them from disk. */
   forgetAll: <T>(erase: () => Promise<T>) => Promise<T>
-  send: (text: string, images?: string[]) => Promise<void>
+  /** `search` has the model search the web before it answers, for this reply only. */
+  send: (text: string, images?: string[], search?: boolean) => Promise<void>
   /** Summarise the oldest turns so the conversation keeps fitting. */
   compact: (conversationId?: string) => Promise<void>
   setAutoCompact: (enabled: boolean) => Promise<void>
@@ -118,6 +122,8 @@ interface ChatState {
   stopAll: () => void
   flushInFlight: () => Promise<void>
   regenerate: () => Promise<void>
+  /** Drop the last reply, stopping it if it is still being written, and answer again from a web search. */
+  searchAndAnswer: () => Promise<void>
   editUserMessage: (id: string, content: string) => Promise<void>
   deleteMessage: (id: string) => Promise<void>
   setSystemPrompt: (text: string) => Promise<void>
@@ -262,7 +268,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  async send(text, images) {
+  async send(text, images, search = false) {
     const trimmed = text.trim()
     // An image on its own is a valid message; the model is being asked to
     // describe it.
@@ -280,6 +286,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (!output.ok) {
       set({ error: `The reply format is not usable: ${output.error}` })
       return
+    }
+    if (search) {
+      const refused = await whyNoSearch(conversation)
+      if (refused) {
+        set({ error: refused })
+        return
+      }
+      if (get().streams[conversation.id]) return
     }
 
     const userMessage: ChatMessageView = {
@@ -313,7 +327,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         await untilStopped(get().compact(withUser.id), signal)
       }
 
-      await runCompletion(withUser.id, set, get, signal)
+      await runCompletion(withUser.id, set, get, signal, { search })
     })
   },
 
@@ -398,6 +412,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
   },
 
+  async searchAndAnswer() {
+    const chatId = get().activeId
+    const asked = activeConversation(get())
+    if (!chatId || !asked) return
+    // Said before anything is stopped or dropped.
+    const refused = await whyNoSearch(asked)
+    if (refused) {
+      set({ error: refused })
+      return
+    }
+    const replying = get().streams[chatId]
+    get().stop(chatId)
+    await replying?.done
+    const conversation = get().byId[chatId]
+    if (!conversation) return
+    const messages = [...conversation.messages]
+    while (messages.at(-1)?.role === 'assistant') messages.pop()
+    if (messages.at(-1)?.role !== 'user') return
+    await oneReply(chatId, set, get, async (signal) => {
+      put(set, get, withMessages(conversation, messages))
+      await untilStopped(persist(chatId, set, get), signal)
+      await runCompletion(chatId, set, get, signal, { search: true })
+    })
+  },
+
   /**
    * Editing a user turn discards everything after it: the replies that followed
    * were answers to the old wording and would be misleading if kept.
@@ -451,6 +490,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({ error: null })
   }
 }))
+
+/** Why a web search cannot be made for this chat now, or null when it can. */
+async function whyNoSearch(conversation: ConversationView): Promise<string | null> {
+  const output = outputConstraint(conversation.output)
+  if (output.ok && output.constraint) return 'This chat has a reply format, and a model cannot search and keep to one. Turn the format off to search.'
+  const model = currentServed()
+  if (model?.state === 'loaded' && !model.supportsTools) return 'This model cannot use tools, so it cannot search the web.'
+  const network = await window.llama.network.get().catch(() => null)
+  return network?.offline ? 'Lowerbeam is offline, so it cannot search the web. Turn Offline off to search.' : null
+}
 
 /** Compactions currently running, keyed by conversation. */
 const inFlight = new Map<string, { run: Promise<void>; abort: AbortController }>()
@@ -679,14 +728,22 @@ async function runCompletion(
   set: Setter,
   get: Getter,
   signal: AbortSignal,
-  /** Set on the retry that follows a compaction, so a failure cannot loop. */
-  afterCompaction = false
+  {
+    afterCompaction = false,
+    search = false
+  }: {
+    /** Set on the retry that follows a compaction, so a failure cannot loop. */
+    afterCompaction?: boolean
+    /** The person asked for a web search before the answer. */
+    search?: boolean
+  } = {}
 ): Promise<void> {
   const asked = get().byId[conversationId]
   if (!asked) return
   // Taken before any await, so a toggle or a newly ready MCP server cannot
   // change what this reply declares after it has started.
   const declaredChosen = [...(asked.tools ?? [])]
+  if (search && !declaredChosen.includes(WEB_SEARCH)) declaredChosen.push(WEB_SEARCH)
   const declaredAvailable = get().availableTools
 
   const before = useServerStore.getState().status
@@ -734,6 +791,9 @@ async function runCompletion(
   const constraint = checked.constraint
 
   const turns = projectConversation(conversation, get().memoryNotes)
+  const question = turns.at(-1)
+  // At the end, so everything before it is still in the server's cache.
+  if (search && question) turns[turns.length - 1] = { ...question, content: `${question.content}\n\n${SEARCH_FIRST}`.trim() }
 
   const reply: ChatMessageView = {
     id: newId(),
@@ -775,6 +835,7 @@ async function runCompletion(
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
     let requested: StreamedToolCall[] = []
     let failed = false
+    let cutOff = false
     const starting: ToolCallView[] = []
     // The round that used to stop with an error is one more generation,
     // with nothing to call, so the person gets an answer from what came back.
@@ -811,6 +872,7 @@ async function runCompletion(
           // "length" with no max_tokens of our own means the window filled:
           // the reply is unfinished, and saying so is the difference between
           // a bug and a limit.
+          cutOff = finishReason === 'length'
           const capped = (conversation.settings ?? DEFAULT_SETTINGS).maxTokens > 0
           apply({
             content,
@@ -834,6 +896,14 @@ async function runCompletion(
       roundSpec.length > 0 ? roundSpec : undefined,
       constraint
     )
+
+    // It answered anyway. The person asked for a search, so one is made for it.
+    const query = searchFor(conversation.messages.at(-1)?.content ?? '')
+    if (search && round === 0 && !failed && !cutOff && !signal.aborted && !requested.length && query) {
+      requested = [{ id: `search-${reply.id}`, name: WEB_SEARCH, argumentsJson: JSON.stringify({ query }) }]
+      content = ''
+      apply({ content })
+    }
 
     if (failed || signal.aborted || requested.length === 0 || forceAnswer) break
 
@@ -907,7 +977,7 @@ async function runCompletion(
     writingInto(conversationId, null, set, get)
     await untilStopped(get().compact(conversationId), signal)
     if (get().byId[conversationId]?.compaction) {
-      return runCompletion(conversationId, set, get, signal, true)
+      return runCompletion(conversationId, set, get, signal, { afterCompaction: true, search })
     }
     set({ error: contextTooSmall(currentServed()?.contextPerSlot ?? null) })
     return

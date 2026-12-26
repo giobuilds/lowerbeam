@@ -33,6 +33,19 @@ export const SEARCH_CLOSED = {
     'Not sent. Web search is no longer available for this reply. Answer from what you have, or read a page a search already found.'
 }
 
+/**
+ * Added to the message, as the model sees it, when the person asked for a
+ * search. A small model does not know what it does not know: asked whether it
+ * needs to search for a board newer than its training, it is sure it does not.
+ */
+export const SEARCH_FIRST =
+  '[The user asked for a web search. What you remember may be out of date. Call web_search before you answer.]'
+
+/** The search made for a model that answered without one: the person's own words. */
+export function searchFor(message: string): string {
+  return [...message.replace(/\s+/g, ' ').trim()].slice(0, 200).join('')
+}
+
 export interface SearchBudget {
   used: number
   limited: boolean

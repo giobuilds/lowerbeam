@@ -635,6 +635,25 @@ async function chat(session, check, web) {
     }, 3000)
     must(last.content.includes('word3') && !last.content.includes('word90'), last)
   })
+  await check('stops a reply to search the web, and answers from that', async () => {
+    const before = (await saved()).length
+    await page.type('[slowly] what is new')
+    await page.click('Send')
+    await page.shows('word3')
+    await page.click('Search')
+    const last = await waitFor('the new reply', async () => {
+      const messages = await saved()
+      return messages.length === before + 2 && messages.at(-1).content.includes('Hello from mock') && messages.at(-1)
+    })
+    must(last.toolCalls?.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].argumentsJson.includes('from the model'), last)
+    must(!(await page.call('chat.get', id)).tools.includes('web_search'), 'web search was left on')
+  })
+  await check('searches for a model that answers without searching', async () => {
+    await page.type('[stubborn] what is new')
+    await page.click('Search')
+    const last = await waitFor('the reply', async () => (await saved()).at(-1).toolCalls && (await saved()).at(-1).content && (await saved()).at(-1))
+    must(last.toolCalls.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].argumentsJson.includes('[stubborn] what is new'), last)
+  })
   await check('stops the server when it closes', async () => {
     const { pid } = await page.call('server.status')
     must(existsSync(`/proc/${pid}`), 'the server was not running')
