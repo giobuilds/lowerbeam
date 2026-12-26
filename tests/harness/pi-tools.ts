@@ -41,7 +41,7 @@ export interface PiOnToolsOptions {
 export async function runPiOnTools(o: PiOnToolsOptions): Promise<EngineRun> {
   process.env.PI_OFFLINE = '1'
   process.env.PI_TELEMETRY = '0'
-  const pi: any = await import(pathToFileURL(join(MODULES, '@mariozechner/pi-coding-agent/dist/index.js')).href)
+  const pi: any = await import(pathToFileURL(join(MODULES, '@earendil-works/pi-coding-agent/dist/index.js')).href)
   const typebox: any = await import(pathToFileURL(join(MODULES, 'typebox/build/index.mjs')).href)
 
   const agentDir = join(o.base, 'engine', 'pi')
@@ -61,9 +61,8 @@ export async function runPiOnTools(o: PiOnToolsOptions): Promise<EngineRun> {
       }
     })
   )
-  const authStorage = pi.AuthStorage.create(join(agentDir, 'auth.json'))
-  const modelRegistry = pi.ModelRegistry.create(authStorage, modelsPath)
-  const model = modelRegistry.find('lowerbeam', o.model)
+  const modelRuntime = await pi.ModelRuntime.create({ authPath: join(agentDir, 'auth.json'), modelsPath })
+  const model = modelRuntime.getModel('lowerbeam', o.model)
   if (!model) throw new Error('pi: the lowerbeam model is not in the registry')
   const settingsManager = pi.SettingsManager.inMemory({ compaction: { enabled: true, reserveTokens: 4096, keepRecentTokens: 6000 } })
   const resourceLoader = new pi.DefaultResourceLoader({
@@ -107,8 +106,7 @@ export async function runPiOnTools(o: PiOnToolsOptions): Promise<EngineRun> {
     cwd: o.cwd,
     agentDir,
     model,
-    authStorage,
-    modelRegistry,
+    modelRuntime,
     resourceLoader,
     settingsManager,
     sessionManager: pi.SessionManager.inMemory(o.cwd),

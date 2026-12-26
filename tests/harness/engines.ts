@@ -74,7 +74,7 @@ export interface EngineOptions {
 
 export async function engineVersion(engine: Exclude<Engine, 'reference'>): Promise<string> {
   if (engine === 'pi' || engine === 'pi-tools') {
-    const pkg = JSON.parse(await readFile(join(HERE, 'node_modules/@mariozechner/pi-coding-agent/package.json'), 'utf8')) as { version: string }
+    const pkg = JSON.parse(await readFile(join(HERE, 'node_modules/@earendil-works/pi-coding-agent/package.json'), 'utf8')) as { version: string }
     return `pi-coding-agent ${pkg.version}${engine === 'pi-tools' ? ' on Lowerbeam\'s tools' : ''}`
   }
   return `opencode ${execFileSync(OPENCODE, ['--version']).toString().trim()}`
