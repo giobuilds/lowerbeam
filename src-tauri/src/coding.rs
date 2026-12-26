@@ -9,6 +9,7 @@ use crate::repeat_guard::RepeatGuard;
 use crate::workspace::Workspace;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -1010,7 +1011,75 @@ fn line_arg(args: &Value, key: &str) -> Option<usize> {
     Some(number.max(1.0) as usize)
 }
 
-fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str, context: Option<i64>) -> ToolOut {
+/// What a run knows about the files it has read or written, so that it
+/// cannot replace a file whose content it never saw.
+#[derive(Default)]
+struct ToolState {
+    context: Option<i64>,
+    files: HashMap<PathBuf, SeenFile>,
+}
+
+struct SeenFile {
+    hash: String,
+    /// One per line: whether the model was shown it, or wrote it.
+    lines: Vec<bool>,
+}
+
+fn text_hash(text: &str) -> String {
+    Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl ToolState {
+    fn showed(&mut self, path: &Path, text: &str, shown: std::ops::Range<usize>) {
+        let hash = text_hash(text);
+        let total = text.lines().count();
+        let file = self.files.entry(path.to_path_buf()).or_insert_with(|| SeenFile { hash: hash.clone(), lines: vec![false; total] });
+        if file.hash != hash {
+            *file = SeenFile { hash, lines: vec![false; total] };
+        }
+        file.lines[shown].fill(true);
+    }
+
+    fn wrote(&mut self, path: &Path, text: &str) {
+        self.files.insert(path.to_path_buf(), SeenFile { hash: text_hash(text), lines: vec![true; text.lines().count()] });
+    }
+
+    /// One passage replaced. The lines around it are as seen as they were.
+    fn edited(&mut self, path: &Path, before: &str, span: std::ops::Range<usize>, replacement: &str, after: &str) {
+        let Some(file) = self.files.get_mut(path).filter(|file| file.hash == text_hash(before)) else { return };
+        let breaks = |text: &str| text.matches('\n').count();
+        let first = breaks(&before[..span.start]).min(file.lines.len());
+        let end = (breaks(&before[..span.end]) + 1).clamp(first, file.lines.len());
+        let seen = file.lines[first..end].iter().all(|seen| *seen);
+        file.lines.splice(first..end, std::iter::repeat_n(seen, breaks(replacement) + 1));
+        file.lines.resize(after.lines().count(), seen);
+        file.hash = text_hash(after);
+    }
+
+    /// Why `path` may not be replaced whole, or None.
+    fn unseen(&self, path: &Path, relative: &str) -> Option<String> {
+        let current = match fs::read(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(err) => return Some(format!("{relative} cannot be replaced: {err}.")),
+            Ok(bytes) if bytes.is_empty() => return None,
+            Ok(bytes) => bytes,
+        };
+        let Ok(text) = String::from_utf8(current) else {
+            return Some(format!("{relative} already exists and is not a text file, so it is not replaced. Write to another path."));
+        };
+        let edit = "To change part of it, use edit_file.";
+        let Some(file) = self.files.get(path) else {
+            return Some(format!("{relative} already exists and you have not read it, so it was not replaced. {edit} To replace it, read all of it first."));
+        };
+        if file.hash != text_hash(&text) {
+            return Some(format!("{relative} has changed since you read it, so it was not replaced. Read it again first."));
+        }
+        let missing = file.lines.iter().position(|seen| !seen)? + 1;
+        Some(format!("{relative} was not replaced: you have not read all of it. {edit} To replace it, read on from line {missing} first."))
+    }
+}
+
+fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str, state: &mut ToolState) -> ToolOut {
     match name {
         "list_files" => list_files(grant, args.get("path").and_then(Value::as_str).unwrap_or(".")),
         "search" => search(
@@ -1023,7 +1092,7 @@ fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str, context: 
             args.get("path").and_then(Value::as_str).unwrap_or(""),
             line_arg(args, "start"),
             line_arg(args, "end"),
-            read_budget(context),
+            state,
         ),
         "edit_file" | "write_file" if mode == "inspect" => ToolOut {
             ok: false,
@@ -1033,13 +1102,15 @@ fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str, context: 
         "write_file" => write_file(
             grant,
             args.get("path").and_then(Value::as_str).unwrap_or(""),
-            args.get("content").and_then(Value::as_str).unwrap_or(""),
+            args.get("content").and_then(Value::as_str),
+            state,
         ),
         "edit_file" => edit_file(
             grant,
             args.get("path").and_then(Value::as_str).unwrap_or(""),
             args.get("find").and_then(Value::as_str).unwrap_or(""),
-            args.get("replace").and_then(Value::as_str).unwrap_or(""),
+            args.get("replace").and_then(Value::as_str),
+            state,
         ),
         other => ToolOut {
             ok: false,
@@ -1139,7 +1210,8 @@ fn search(grant: &Grant, query: &str, dir: &str) -> ToolOut {
     }
 }
 
-fn read_file(grant: &Grant, path: &str, start: Option<usize>, end: Option<usize>, max_bytes: usize) -> ToolOut {
+fn read_file(grant: &Grant, path: &str, start: Option<usize>, end: Option<usize>, state: &mut ToolState) -> ToolOut {
+    let max_bytes = read_budget(state.context);
     let fail = |content: String| ToolOut { ok: false, denied: false, content };
     if path.is_empty() {
         return fail("Give a path to read.".into());
@@ -1167,6 +1239,7 @@ fn read_file(grant: &Grant, path: &str, start: Option<usize>, end: Option<usize>
     let width = last.to_string().len();
     let mut out = String::new();
     let mut shown = first - 1;
+    let mut whole = first - 1;
     for (i, line) in lines[first - 1..last].iter().enumerate() {
         let numbered = format!("\n{:>width$}| {line}", first + i);
         if out.len() + numbered.len() > max_bytes {
@@ -1182,7 +1255,9 @@ fn read_file(grant: &Grant, path: &str, start: Option<usize>, end: Option<usize>
         }
         out.push_str(&numbered);
         shown = first + i;
+        whole = shown;
     }
+    state.showed(&path, &text, first - 1..whole);
     let more = if shown < total {
         let next = shown + 1;
         format!("\n(lines {next}–{total} not shown; read with start {next} for more)")
@@ -1192,34 +1267,38 @@ fn read_file(grant: &Grant, path: &str, start: Option<usize>, end: Option<usize>
     ToolOut { ok: true, denied: false, content: format!("{relative} ({total} line(s))\n{}{more}", &out[1..]) }
 }
 
-fn write_file(grant: &Grant, path: &str, content: &str) -> ToolOut {
-    match grant.resolve_for_write(path) {
-        Resolved::Err { denied, reason } => ToolOut {
-            ok: false,
-            denied,
-            content: reason,
-        },
-        Resolved::Ok { path, relative } => {
-            if let Some(parent) = path.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            match fs::write(&path, content) {
-                Ok(()) => ToolOut {
-                    ok: true,
-                    denied: false,
-                    content: format!("wrote {relative}"),
-                },
-                Err(err) => ToolOut {
-                    ok: false,
-                    denied: false,
-                    content: err.to_string(),
-                },
-            }
+fn write_file(grant: &Grant, path: &str, content: Option<&str>, state: &mut ToolState) -> ToolOut {
+    let fail = |content: String| ToolOut { ok: false, denied: false, content };
+    if path.is_empty() {
+        return fail("Give a path to write.".into());
+    }
+    // Missing is not empty: a call without it would blank the file.
+    let Some(content) = content else {
+        return fail("Give the content to write.".into());
+    };
+    let (path, relative) = match grant.resolve_for_write(path) {
+        Resolved::Err { denied, reason } => return ToolOut { ok: false, denied, content: reason },
+        Resolved::Ok { path, relative } => (path, relative),
+    };
+    if path.is_dir() {
+        return fail(format!("{relative} is a folder. Give the path of a file."));
+    }
+    if let Some(reason) = state.unseen(&path, &relative) {
+        return fail(reason);
+    }
+    if let Some(parent) = path.parent() {
+        if let Err(err) = fs::create_dir_all(parent) {
+            return fail(format!("The folder for {relative} could not be made: {err}"));
         }
     }
+    if let Err(err) = fs::write(&path, content) {
+        return fail(err.to_string());
+    }
+    state.wrote(&path, content);
+    ToolOut { ok: true, denied: false, content: format!("Wrote {relative} ({} line(s)).", content.lines().count()) }
 }
 
-fn edit_file(grant: &Grant, path: &str, find: &str, replace: &str) -> ToolOut {
+fn edit_file(grant: &Grant, path: &str, find: &str, replace: Option<&str>, state: &mut ToolState) -> ToolOut {
     let fail = |content: String| ToolOut { ok: false, denied: false, content };
     if path.is_empty() {
         return fail("Give a path to edit.".into());
@@ -1227,6 +1306,10 @@ fn edit_file(grant: &Grant, path: &str, find: &str, replace: &str) -> ToolOut {
     if find.is_empty() {
         return fail("Give the exact text to find.".into());
     }
+    // Missing is not empty: a call without it would delete the passage.
+    let Some(replace) = replace else {
+        return fail("Give the text to replace it with. To delete the passage, give an empty one.".into());
+    };
     let (path, relative) = match grant.resolve_for_write(path) {
         Resolved::Err { denied, reason } => return ToolOut { ok: false, denied, content: reason },
         Resolved::Ok { path, relative } => (path, relative),
@@ -1264,9 +1347,10 @@ fn edit_file(grant: &Grant, path: &str, find: &str, replace: &str) -> ToolOut {
         None => replace.to_string(),
     };
     let next = format!("{}{replacement}{}", &text[..hit.start], &text[hit.end..]);
-    if let Err(err) = fs::write(&path, next) {
+    if let Err(err) = fs::write(&path, &next) {
         return fail(err.to_string());
     }
+    state.edited(&path, &text, hit.start..hit.end, &replacement, &next);
     let note = match (&indent, level_note(hit.level)) {
         (Some(_), _) => " (indentation taken from the file)".to_string(),
         (None, "") => String::new(),
@@ -1288,10 +1372,12 @@ fn system_prompt(mode: &str) -> String {
     let base = "You work inside one project. Use tools to list, search and read files. Stay inside the project.";
     match mode {
         "run" => format!(
-            "{base} You can change files in a copy, and run commands in it with run_command: there is no network, and each command has a time limit. Use it to run the tests on your change; read the output, fix what it shows, and answer only once they pass or you know why they cannot."
+            "{base} You can change files in a copy with edit_file and write_file, and run commands in it with run_command: there is no network, and each command has a time limit. Use it to run the tests on your change; read the output, fix what it shows, and answer only once they pass or you know why they cannot."
         ),
-        "edit" => format!("{base} You can change files in a copy with edit_file and write_file. A person reviews the changes before they are applied."),
-        _ => base.to_string(),
+        "edit" => format!("{base} You can change files in a copy with edit_file and write_file. When the task asks for a file, make it with write_file instead of printing it in your answer. A person reviews the changes before they are applied."),
+        _ => format!(
+            "{base} This run is read-only: no tool here creates or changes a file. If the task asks for that, say that nothing was written and that the run needs the mode \"Edit in a copy\", and give the content in your answer."
+        ),
     }
 }
 
@@ -1449,6 +1535,9 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         let mut appended_chars = 0usize;
         let mut budget = MAX_ROUNDS;
         let mut round = 0u32;
+        let reply_tokens = reply_tokens(context);
+        let ask = |messages: &[Value]| chat_complete(input.base_url, input.api_key, input.abort, messages, offered, grammar.as_deref(), reply_tokens);
+        let mut state = ToolState { context, ..Default::default() };
         while round < budget {
             round += 1;
             if input.abort.load(Ordering::SeqCst) {
@@ -1460,7 +1549,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 let projected = occupied as f64 + appended_chars as f64 / 3.0;
                 if projected > context as f64 * shares.trigger {
                     emit(json!({"type":"snapshot.started","trigger":"occupancy"}));
-                    let result = compact(input.base_url, input.api_key, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
+                    let result = compact(input.base_url, input.api_key, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
                     budget = (budget + 2).min(MAX_ROUNDS + 4);
                     occupancy = None;
@@ -1469,17 +1558,17 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             }
             emit(json!({"type":"model.request","round":round,"turns":messages.len(),"tools": tools.iter().map(|t| t["function"]["name"].clone()).collect::<Vec<_>>()}));
             let started = now_ms();
-            let mut response = chat_complete(input.base_url, input.api_key, &messages, offered, grammar.as_deref());
+            let mut response = ask(&messages);
             if let (Some(shares), Err(err)) = (input.map.snapshot, &response) {
                 if is_overflow(err) {
                     emit(json!({"type":"snapshot.started","trigger":"overflow"}));
-                    let result = compact(input.base_url, input.api_key, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
+                    let result = compact(input.base_url, input.api_key, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     let accepted = result.is_ok();
                     emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
                     if accepted && !input.abort.load(Ordering::SeqCst) {
                         budget = (budget + 2).min(MAX_ROUNDS + 4);
                         appended_chars = 0;
-                        response = chat_complete(input.base_url, input.api_key, &messages, offered, grammar.as_deref());
+                        response = ask(&messages);
                     }
                 }
             }
@@ -1506,6 +1595,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 appended_chars = 0;
             }
             emit(model_response_event(round, &content, tool_calls.len(), usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
+            let cut_off = response.pointer("/choices/0/finish_reason").and_then(Value::as_str) == Some("length");
             // Pressed while the model was answering: what it asks for is not done.
             if input.abort.load(Ordering::SeqCst) {
                 outcome = "cancelled";
@@ -1522,6 +1612,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                             answer = reason;
                             break;
                         }
+                        let reason = if cut_off { cut_off_note(reply_tokens) } else { reason };
                         let correction = format!("That reply was not a tool call or a final answer ({reason}). Reply with one ```tool block, or with the final answer and no tool block.");
                         appended_chars += correction.chars().count();
                         messages.push(json!({"role":"user","content": correction}));
@@ -1542,6 +1633,9 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             }
             if tool_calls.is_empty() {
                 answer = content;
+                if cut_off {
+                    answer.push_str(&format!("\n\n(Cut off here: the reply reached its limit of {reply_tokens} tokens.)"));
+                }
                 break;
             }
             let prose = if input.map.text_tools { crate::text_tools::prose_of(&content) } else { content.clone() };
@@ -1551,9 +1645,23 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 answer = stop.stop_answer().to_string();
                 break;
             }
+            // Arguments that are not JSON are never guessed at, and are not
+            // sent back either: the server would refuse the whole conversation.
+            let mut choice = choice;
+            let mut unreadable = Vec::new();
+            if let Some(calls) = choice.get_mut("tool_calls").and_then(Value::as_array_mut).filter(|_| !input.map.text_tools) {
+                for call in calls {
+                    let arguments = call.pointer("/function/arguments").and_then(Value::as_str).unwrap_or("");
+                    let readable = arguments.trim().is_empty() || serde_json::from_str::<Value>(arguments).is_ok_and(|value| value.is_object());
+                    unreadable.push(!readable);
+                    if !readable || arguments.trim().is_empty() {
+                        call["function"]["arguments"] = json!("{}");
+                    }
+                }
+            }
             messages.push(if input.map.text_tools { json!({"role":"assistant","content": content}) } else { choice });
             let mut stopped = false;
-            for call in tool_calls {
+            for (index, call) in tool_calls.into_iter().enumerate() {
                 if input.abort.load(Ordering::SeqCst) {
                     outcome = "cancelled";
                     stopped = true;
@@ -1567,7 +1675,10 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     .and_then(|text| serde_json::from_str(text).ok())
                     .unwrap_or(json!({}));
                 emit(json!({"type":"tool.call","callId": call_id, "name": name, "args": args}));
-                let result = if name == "run_command" && input.mode == "run" {
+                let result = if unreadable.get(index) == Some(&true) {
+                    let why = if cut_off { cut_off_note(reply_tokens) } else { "its arguments were not valid JSON".into() };
+                    ToolOut { ok: false, denied: false, content: format!("This call was not run: {why}.") }
+                } else if name == "run_command" && input.mode == "run" {
                     commands += 1;
                     let command = args.get("command").and_then(Value::as_str).unwrap_or("").trim().to_string();
                     let (result, finished) = run_command(
@@ -1589,7 +1700,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     let (ok, content) = crate::repo_map::tool(input.grant, &args, &touched);
                     ToolOut { ok, denied: false, content }
                 } else {
-                    run_agent_tool(input.grant, &name, &args, input.mode, context)
+                    run_agent_tool(input.grant, &name, &args, input.mode, &mut state)
                 };
                 if result.ok {
                     if let Some(path) = args.get("path").and_then(Value::as_str) {
@@ -1669,6 +1780,7 @@ fn is_overflow(error: &str) -> bool {
 fn compact(
     base_url: &str,
     api_key: Option<&str>,
+    abort: &AtomicBool,
     messages: &mut Vec<Value>,
     previous: &mut Option<crate::snapshot::RunSnapshot>,
     events: &[Value],
@@ -1686,7 +1798,7 @@ fn compact(
         "response_format": { "type": "json_schema", "json_schema": { "name": "run_snapshot", "schema": crate::snapshot::schema() } },
         "chat_template_kwargs": { "enable_thinking": false }
     });
-    let response = post_chat(base_url, api_key, &body)?;
+    let response = post_chat(base_url, api_key, abort, &body)?;
     let content = response.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
     let proposed = serde_json::from_str::<Value>(content).ok().and_then(|value| crate::snapshot::parse(&value));
     let snapshot = crate::snapshot::accept(proposed, previous.as_ref(), events, &replaced)?;
@@ -1786,7 +1898,12 @@ fn agent_tools(mode: &str) -> Vec<Value> {
             json!({"path":{"type":"string"},"find":{"type":"string"},"replace":{"type":"string"}}),
             &["path", "find", "replace"],
         ));
-        tools.push(tool("write_file", "Write a file", json!({"path":{"type":"string"},"content":{"type":"string"}}), &["path", "content"]));
+        tools.push(tool(
+            "write_file",
+            "Create a file, with the whole of its content. A file that already exists is replaced only if you have read all of it; to change part of one, use edit_file.",
+            json!({"path":{"type":"string"},"content":{"type":"string"}}),
+            &["path", "content"],
+        ));
     }
     if mode == "run" {
         tools.push(tool(
@@ -1810,11 +1927,29 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     })
 }
 
-fn chat_complete(base_url: &str, api_key: Option<&str>, messages: &[Value], tools: &[Value], grammar: Option<&str>) -> Result<Value, String> {
+/// How long one reply may be: half the window, so a file fits in a call and a
+/// model that never stops still does.
+fn reply_tokens(context: Option<i64>) -> i64 {
+    context.filter(|n| *n > 0).map_or(4096, |n| (n / 2).clamp(1024, 8192))
+}
+
+fn cut_off_note(tokens: i64) -> String {
+    format!("the reply was cut off at its limit of {tokens} tokens. Write a long file in parts: a shorter write_file first, then edit_file to add to it")
+}
+
+fn chat_complete(
+    base_url: &str,
+    api_key: Option<&str>,
+    abort: &AtomicBool,
+    messages: &[Value],
+    tools: &[Value],
+    grammar: Option<&str>,
+    max_tokens: i64,
+) -> Result<Value, String> {
     let mut body = json!({
         "messages": messages,
         "temperature": 0.2,
-        "max_tokens": 1024
+        "max_tokens": max_tokens
     });
     if !tools.is_empty() {
         body["tools"] = json!(tools);
@@ -1822,22 +1957,41 @@ fn chat_complete(base_url: &str, api_key: Option<&str>, messages: &[Value], tool
     if let Some(grammar) = grammar {
         body["grammar"] = json!(grammar);
     }
-    post_chat(base_url, api_key, &body)
+    post_chat(base_url, api_key, abort, &body)
 }
 
 /// A chat completion, with the server's own error message when it refuses.
-fn post_chat(base_url: &str, api_key: Option<&str>, body: &Value) -> Result<Value, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .build()
-        .map_err(|e| e.to_string())?;
+/// Long enough for a full reply from a slow card. Stop does not wait for it.
+const REPLY_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+
+/// One request to the model. Stop drops it, which closes the connection, and
+/// the server then stops generating.
+fn post_chat(base_url: &str, api_key: Option<&str>, abort: &AtomicBool, body: &Value) -> Result<Value, String> {
+    let client = reqwest::Client::builder().timeout(REPLY_TIMEOUT).build().map_err(|e| e.to_string())?;
     let mut req = client.post(format!("{base_url}/v1/chat/completions")).json(body);
     if let Some(key) = api_key {
         req = req.bearer_auth(key);
     }
-    let response = req.send().map_err(|e| e.to_string())?;
-    let status = response.status();
-    let value: Value = response.json().map_err(|e| e.to_string())?;
+    let (reply, replies) = std::sync::mpsc::channel();
+    let request = tauri::async_runtime::spawn(async move {
+        let answered = async {
+            let response = req.send().await?;
+            let status = response.status();
+            Ok::<_, reqwest::Error>((status, response.json::<Value>().await?))
+        };
+        let _ = reply.send(answered.await.map_err(|e| e.to_string()));
+    });
+    let (status, value) = loop {
+        match replies.recv_timeout(Duration::from_millis(50)) {
+            Ok(answered) => break answered?,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) if abort.load(Ordering::SeqCst) => {
+                request.abort();
+                return Err("Stopped.".into());
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Err("The request to the model ended without an answer.".into()),
+        }
+    };
     if let Some(error) = value.get("error") {
         let message = error.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| error.to_string());
         return Err(message);
@@ -2473,10 +2627,10 @@ mod tests {
         fs::write(base.join("project/note.txt"), "hello workspace\n").unwrap();
         fs::write(base.join("secret.txt"), "no\n").unwrap();
         let grant = Grant::open(&base.join("project"), "inspect", &[]).unwrap();
-        let ok = run_agent_tool(&grant, "read", &json!({"path":"note.txt"}), "inspect", None);
+        let ok = run_agent_tool(&grant, "read", &json!({"path":"note.txt"}), "inspect", &mut ToolState::default());
         assert!(ok.ok, "{}", ok.content);
         assert!(ok.content.contains("hello workspace"));
-        let denied = run_agent_tool(&grant, "read", &json!({"path":"../secret.txt"}), "inspect", None);
+        let denied = run_agent_tool(&grant, "read", &json!({"path":"../secret.txt"}), "inspect", &mut ToolState::default());
         assert!(denied.denied);
         let _ = fs::remove_dir_all(&base);
     }
@@ -2497,7 +2651,7 @@ mod tests {
         fs::write(base.join("empty.txt"), "").unwrap();
         fs::write(base.join("nul.bin"), "a\0b").unwrap();
         let grant = Grant::open(&base, "inspect", &[]).unwrap();
-        let read = |args: Value| run_agent_tool(&grant, "read", &args, "inspect", None);
+        let read = |args: Value| run_agent_tool(&grant, "read", &args, "inspect", &mut ToolState::default());
 
         let one = read(json!({"path":"long.txt"})).content;
         assert!(one.starts_with("long.txt (450 line(s))\n  1| line 1\n"), "{one}");
@@ -2527,7 +2681,7 @@ mod tests {
             let total = fs::read_to_string(base.join(file)).unwrap().lines().count();
             let (mut start, mut reads) = (1, 0);
             loop {
-                let out = run_agent_tool(&grant, "read", &json!({"path":file,"start":start}), "inspect", Some(4096));
+                let out = run_agent_tool(&grant, "read", &json!({"path":file,"start":start}), "inspect", &mut ToolState { context: Some(4096), ..Default::default() });
                 assert!(out.ok && out.content.len() < 4096 + 250, "{}", out.content.len());
                 reads += 1;
                 let Some(next) = out.content.rsplit_once("read with start ") else { break };
@@ -2583,14 +2737,122 @@ mod tests {
         symlink(&project, project.join("src/loop")).unwrap();
         let grant = Grant::open(&project, "inspect", &[]).unwrap();
 
-        let found = run_agent_tool(&grant, "search", &json!({"query":"needle","path":"."}), "inspect", None);
+        let found = run_agent_tool(&grant, "search", &json!({"query":"needle","path":"."}), "inspect", &mut ToolState::default());
         assert_eq!(found.content, "src/a.ts:1: // needle here");
 
-        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"."}), "inspect", None);
+        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"."}), "inspect", &mut ToolState::default());
         assert_eq!(listed.content, ".:\nconfig/\nsrc/");
-        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"config"}), "inspect", None);
+        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"config"}), "inspect", &mut ToolState::default());
         assert_eq!(listed.content, "config:\n");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_file_is_replaced_only_when_all_of_it_was_seen() {
+        let base = scratch("overwrite");
+        let long: String = (1..=450).map(|n| format!("line {n}\n")).collect();
+        let reset = || fs::write(base.join("long.txt"), &long).unwrap();
+        reset();
+        fs::write(base.join("empty.txt"), "").unwrap();
+        fs::write(base.join("image.bin"), [0xff, 0xfe, 0]).unwrap();
+        fs::create_dir(base.join("folder")).unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let mut state = ToolState::default();
+        let mut call = |name: &str, args: Value| run_agent_tool(&grant, name, &args, "edit", &mut state);
+        let write = json!({"path":"long.txt","content":"short\n"});
+        let on_disk = |file: &str| fs::read_to_string(base.join(file)).unwrap();
+
+        let out = call("write_file", write.clone());
+        assert!(!out.ok && !out.denied && out.content.contains("you have not read it"), "{}", out.content);
+        call("read", json!({"path":"long.txt"}));
+        let out = call("write_file", write.clone());
+        assert!(!out.ok && out.content.contains("read on from line 201"), "{}", out.content);
+        // An edit in the part that was read does not make the rest seen.
+        assert!(call("edit_file", json!({"path":"long.txt","find":"line 5\n","replace":"five\nand a half\n"})).ok);
+        let out = call("write_file", write.clone());
+        assert!(!out.ok && out.content.contains("read on from line 202"), "{}", out.content);
+        call("read", json!({"path":"long.txt","start":402}));
+        call("read", json!({"path":"long.txt","start":202}));
+        assert_eq!(on_disk("long.txt").lines().count(), 451, "nothing was written yet");
+        assert!(call("write_file", write.clone()).ok);
+        assert_eq!(on_disk("long.txt"), "short\n");
+        // Its own file it knows, until something else changes it.
+        assert!(call("write_file", write.clone()).ok);
+        reset();
+        let out = call("write_file", write);
+        assert!(!out.ok && out.content.contains("has changed since you read it"), "{}", out.content);
+        assert_eq!(on_disk("long.txt"), long);
+
+        assert!(call("write_file", json!({"path":"empty.txt","content":"now\n"})).ok);
+        assert!(!call("write_file", json!({"path":"image.bin","content":"x"})).ok);
+        assert!(!call("write_file", json!({"path":"folder","content":"x"})).ok);
+        let made = call("write_file", json!({"path":"docs/new/notes.md","content":"# Notes\n\nText\n"}));
+        assert_eq!((made.ok, made.content.as_str()), (true, "Wrote docs/new/notes.md (3 line(s))."));
+        // A call without its text must not blank the file or delete the passage.
+        assert!(!call("write_file", json!({"path":"docs/new/notes.md"})).ok);
+        assert!(!call("edit_file", json!({"path":"docs/new/notes.md","find":"Text"})).ok);
+        assert_eq!(on_disk("docs/new/notes.md"), "# Notes\n\nText\n");
+        assert!(call("edit_file", json!({"path":"docs/new/notes.md","find":"Text","replace":""})).ok);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_cut_off_call_is_not_run_and_the_model_is_told() {
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let log = seen.clone();
+        let model = scripted_model(Arc::new(move |_: &str, body: &Value| {
+            let mut log = log.lock().unwrap();
+            log.push(body.clone());
+            let reply = |message: Value| (200, json!({ "choices": [{ "message": message, "finish_reason": "length" }] }));
+            if log.len() == 1 {
+                let call = json!({ "id": "c1", "type": "function", "function": { "name": "write_file", "arguments": "{\"path\":\"a.md\",\"content\":\"# Long" } });
+                reply(json!({ "role": "assistant", "content": "", "tool_calls": [call] }))
+            } else {
+                reply(json!({ "role": "assistant", "content": "It goes on" }))
+            }
+        }));
+        let (run, events) = drive_full("cut-off", "edit", model, false, false, |_, _, _| {});
+        assert_eq!(run.answer, "It goes on\n\n(Cut off here: the reply reached its limit of 4096 tokens.)");
+        assert!(!events.iter().any(|e| e["type"] == "tool.result" && e["ok"] == true));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[0]["max_tokens"], 4096);
+        assert_eq!(seen[1]["messages"][2]["tool_calls"][0]["function"]["arguments"], "{}");
+        let told = seen[1]["messages"][3]["content"].as_str().unwrap();
+        assert!(told.contains("not run") && told.contains("cut off") && told.contains("in parts"), "{told}");
+    }
+
+    #[test]
+    fn a_reply_gets_half_the_window_within_bounds() {
+        assert_eq!([None, Some(1500), Some(8192), Some(51200)].map(reply_tokens), [4096, 1024, 4096, 8192]);
+    }
+
+    #[test]
+    fn stop_does_not_wait_for_the_models_reply() {
+        // Accepts, and never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let abort = Arc::new(AtomicBool::new(false));
+        let pressed = abort.clone();
+        let server = thread::spawn(move || {
+            use std::io::Read;
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut buffer = [0u8; 4096];
+            assert!(stream.read(&mut buffer).unwrap() > 0);
+            pressed.store(true, Ordering::SeqCst);
+            // The connection closing is what makes the server stop generating.
+            loop {
+                match stream.read(&mut buffer) {
+                    Ok(0) => return true,
+                    Ok(_) => {}
+                    Err(err) => return err.kind() == std::io::ErrorKind::ConnectionReset,
+                }
+            }
+        });
+        let started = std::time::Instant::now();
+        assert!(post_chat(&url, None, &abort, &json!({})).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(server.join().unwrap(), "the connection was closed");
     }
 
     #[test]
@@ -2603,7 +2865,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("new.txt"), project.join("link.txt")).unwrap();
         let grant = Grant::open(&project, "edit", &[also.clone()]).unwrap();
         for path in ["link.txt".to_string(), also.join("new.txt").display().to_string(), "../outside/new.txt".into()] {
-            let out = run_agent_tool(&grant, "write_file", &json!({"path":path,"content":"x"}), "edit", None);
+            let out = run_agent_tool(&grant, "write_file", &json!({"path":path,"content":"x"}), "edit", &mut ToolState::default());
             assert!(out.denied, "{path}: {}", out.content);
         }
         assert_eq!(fs::read_dir(&also).unwrap().count() + fs::read_dir(&outside).unwrap().count(), 0);
@@ -2611,7 +2873,7 @@ mod tests {
     }
 
     fn edit(grant: &Grant, find: &str, replace: &str) -> ToolOut {
-        edit_file(grant, "a.txt", find, replace)
+        edit_file(grant, "a.txt", find, Some(replace), &mut ToolState::default())
     }
 
     #[test]
@@ -2684,7 +2946,7 @@ mod tests {
         assert!(missing.content.contains("closest line is 2"), "{}", missing.content);
         let empty = edit(&grant, "", "x");
         assert!(empty.content.contains("exact text"), "{}", empty.content);
-        let gone = edit_file(&grant, "nope.txt", "a", "b");
+        let gone = edit_file(&grant, "nope.txt", "a", Some("b"), &mut ToolState::default());
         assert!(gone.content.contains("write_file"), "{}", gone.content);
         let _ = fs::remove_dir_all(&base);
     }
@@ -3101,5 +3363,6 @@ mod tests {
         assert!(!names("inspect").contains(&"run_command".to_string()));
         assert!(system_prompt("run").contains("run_command"));
         assert!(!system_prompt("edit").contains("run_command"));
+        assert!(system_prompt("inspect").contains("read-only") && !system_prompt("edit").contains("read-only"));
     }
 }

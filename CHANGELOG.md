@@ -65,6 +65,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Completed downloads with missing files now display a muted status instead of a sucess green. (#288)
 - Chat keeps the same tool list on every round of a reply, including after two web searches. Dropping `web_search` mid-reply changed the prompt llama.cpp had cached, so the next round re-read the whole conversation. A third search is refused with a result the model can read, and the two-search limit still holds.
 - A coding run can read past line 200 of a file. It got the first 200 lines and wasn’t told there were more; now lines are numbered, a long file says where to continue, and the model can ask for a range.
+- Coding runs can write longer files. Each reply was limited to 1,024 tokens, so a longer file or answer was cut off without a word; the limit now follows the context window, up to 8,192, and a reply that still reaches it says so. A call that was cut off is not run.
+- A read-only coding run now tells the model it cannot write files, so it says so instead of claiming it did.
+- A coding run can no longer replace a file it has not read in full, or blank one by leaving out the new text.
+- Stop ends a coding run while the model is still replying. It could take up to two minutes.
 
 ### Security
 
