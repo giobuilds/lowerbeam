@@ -32,6 +32,9 @@ tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 similar = "3"
+# The versions wry uses, for printing a page to a PDF.
+gtk = "0.19"
+webkit2gtk = "3.1"
 
 [profile.release]
 codegen-units = 1

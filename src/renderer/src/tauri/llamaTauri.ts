@@ -299,7 +299,8 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       remove: (id) => cmd('chat', 'remove', { id }),
       search: (query) => cmd('chat', 'search', { query }),
       export: (id, format) => cmd('chat', 'export', { id, format }),
-      saveFile: (name, content) => cmd('chat', 'saveFile', { name, content })
+      saveFile: (name, content) => cmd('chat', 'saveFile', { name, content }),
+      savePdf: (name, html) => cmd('chat', 'savePdf', { name, html })
     },
     localApi: {
       get: () => cmd('localApi', 'get', {}),

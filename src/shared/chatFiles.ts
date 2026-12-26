@@ -58,8 +58,18 @@ export function replyFileName(content: string): string {
   return words.length ? safeFileName(`${words.join(' ')}.md`) : 'reply.md'
 }
 
+/** Whether the text is Markdown. A PDF's is, until it is downloaded. */
 export function isMarkdown(name: string): boolean {
-  return /\.(md|markdown)$/i.test(name)
+  return /\.(md|markdown|pdf)$/i.test(name)
+}
+
+export function isPdf(name: string): boolean {
+  return /\.pdf$/i.test(name)
+}
+
+/** The name of a Markdown file's PDF. */
+export function pdfName(name: string): string {
+  return name.replace(/\.[^.]+$/, '') + '.pdf'
 }
 
 export function fileSize(content: string): string {

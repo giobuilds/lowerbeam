@@ -639,13 +639,38 @@ pub async fn chat_export(app: AppHandle, id: String, format: String) -> Value {
     .await
 }
 
+/// The save window, for a file named `name`. None when the person cancels.
+fn ask_where_to_save(name: &str) -> Option<std::path::PathBuf> {
+    // The page cleans the name; a folder in it must not reach the dialog either way.
+    let name = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.md".into());
+    rfd::FileDialog::new().set_title("Save file").set_file_name(&name).save_file()
+}
+
+/// Save a document as a PDF. `html` is what the window made of its Markdown.
+#[tauri::command(async)]
+pub async fn chat_save_pdf(app: AppHandle, name: String, html: String) -> Value {
+    blocking(app, move |app, state| {
+        from_result((|| {
+            let Some(path) = ask_where_to_save(&name) else { return Ok(Value::Null) };
+            let title = std::path::Path::new(&name).file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            // Made in the app's own folder first, so a failure half way leaves
+            // whatever was at the chosen place as it was. Named so that Delete
+            // all app data knows it, should the app be killed meanwhile.
+            let draft = runtime(state)?.data_dir.join(format!(".conversations.{}.tmp", crate::conversations::uuid_v4()));
+            let made = crate::pdf::write(&app, &title, &html, &draft)
+                .map_err(|e| format!("The PDF could not be made: {e}"))
+                .and_then(|()| std::fs::copy(&draft, &path).map_err(|e| e.to_string()));
+            let _ = std::fs::remove_file(&draft);
+            made.map(|_| json!(path.to_string_lossy()))
+        })())
+    })
+    .await
+}
+
 #[tauri::command(async)]
 pub async fn chat_save_file(app: AppHandle, name: String, content: String) -> Value {
     blocking(app, move |_, _| {
-        // The page cleans the name; a folder in it must not reach the dialog either way.
-        let name = std::path::Path::new(&name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.md".into());
-        let picked = rfd::FileDialog::new().set_title("Save file").set_file_name(&name).save_file();
-        from_result(match picked {
+        from_result(match ask_where_to_save(&name) {
             Some(path) => crate::phase5::save_text(&path, &content).map(|path| json!(path)),
             None => Ok(Value::Null),
         })

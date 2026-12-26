@@ -30,6 +30,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Speculative decoding defaults to Auto. Coding edits turn on n-gram lookup, which needs no extra model; prose chat leaves speculation off unless a measurement showed it did not slow the story, or you pick a kind yourself. Auto stays off when enabling it would shrink the context `--fit` chooses below 16,384 tokens.
 - Chat can turn a whole MCP server on or off for a conversation in one switch, and still lets you pick individual tools after expanding that server. The "~N tokens per message" readout follows the tools that are actually on.
 - Chat can write files. Ask for a Markdown, CSV, HTML or other text file and it appears in the reply with a preview and a Download button; nothing is saved until you choose where. It is on in new chats, for models that can use tools, and can be turned off under Tools. Any reply can also be saved with *Save as file*.
+- Ask Chat for a PDF and you get one to download. Any reply or Markdown file can also be saved with *Save as PDF*. It is made on your computer, with your own fonts, and loads nothing from the internet.
 
 ### Changed
 

@@ -33,6 +33,7 @@ mod moe_fit;
 mod nav;
 mod network;
 mod paths;
+mod pdf;
 mod probe;
 mod profiles;
 mod project_git;
@@ -225,6 +226,7 @@ pub fn run() {
             commands::chat_search,
             commands::chat_export,
             commands::chat_save_file,
+            commands::chat_save_pdf,
             commands::chat_stream_start,
             commands::chat_stream_abort,
             commands_phase5::mcp_list,
