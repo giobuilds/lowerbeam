@@ -152,7 +152,9 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
             return
-        body = json.dumps({"choices":[{"message":{"content":"ok"}}],"usage":{"completion_tokens":8},"timings":{"predicted_per_second":30}}).encode()
+        said = str(messages[-1].get("content") or "") if messages else ""
+        word = ("yes" if "[needs search]" in said else "no") if "yes" in str(req.get("grammar")) else "ok"
+        body = json.dumps({"choices":[{"message":{"content":word}}],"usage":{"completion_tokens":8},"timings":{"predicted_per_second":30}}).encode()
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))

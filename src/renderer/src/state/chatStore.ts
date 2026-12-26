@@ -45,6 +45,16 @@ import {
   toolsForReplyRound,
   type SearchBudget
 } from '@shared/searchBudget.js'
+import {
+  AUTO_SEARCH,
+  AUTO_SEARCH_NOTE,
+  AUTO_SEARCH_NOT_NEEDED,
+  WEB_TOOLS,
+  chosenTools,
+  whySearch,
+  withSearchMode,
+  type SearchMode
+} from '@shared/autoSearch.js'
 import { inOrder } from '@shared/inOrder.js'
 import { Stopped, untilStopped } from '@shared/stopped.js'
 import { EMPTY_MEMORY_NOTES, type MemoryNotes } from '@shared/memoryNote.js'
@@ -102,6 +112,7 @@ interface ChatState {
   loadMemoryNotes: () => Promise<void>
   setMemoryNotes: (notes: MemoryNotes) => void
   toggleTool: (name: string) => Promise<void>
+  setSearchMode: (mode: SearchMode) => Promise<void>
   /** Turn every tool of one MCP server on or off for the active conversation. */
   toggleServer: (serverId: string) => Promise<void>
   open: (id: string) => Promise<void>
@@ -169,6 +180,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ...conversation,
       tools: toggleToolName(conversation.tools ?? [], name)
     }
+    put(set, get, next)
+    await persist(next.id, set, get)
+  },
+
+  async setSearchMode(mode) {
+    const conversation = activeConversation(get())
+    if (!conversation || get().streams[conversation.id]) return
+    const next = { ...conversation, tools: withSearchMode(conversation.tools ?? [], mode) }
     put(set, get, next)
     await persist(next.id, set, get)
   },
@@ -491,6 +510,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
   }
 }))
 
+const isWebTool = (name: string): boolean => (WEB_TOOLS as readonly string[]).includes(name)
+
+/**
+ * What Auto decided for the last message: why to search, or `why: null` for
+ * not to. Null when it could not decide, which leaves it to the model.
+ */
+async function autoSearch(
+  conversation: ConversationView,
+  server: { url: string; apiKey: string | null; model: string | null },
+  model: ServedModel
+): Promise<{ why: string | null } | null> {
+  const last = conversation.messages.at(-1)
+  const output = outputConstraint(conversation.output)
+  if (last?.role !== 'user' || !model.supportsTools || (output.ok && output.constraint)) return null
+  try {
+    if ((await window.llama.network.get()).offline) return null
+    return { why: await whySearch(last.content, (question, message) => window.llama.chat.ask({ ...server, question, message })) }
+  } catch {
+    return null
+  }
+}
+
 /** Why a web search cannot be made for this chat now, or null when it can. */
 async function whyNoSearch(conversation: ConversationView): Promise<string | null> {
   const output = outputConstraint(conversation.output)
@@ -742,7 +783,8 @@ async function runCompletion(
   if (!asked) return
   // Taken before any await, so a toggle or a newly ready MCP server cannot
   // change what this reply declares after it has started.
-  const declaredChosen = [...(asked.tools ?? [])]
+  const declaredChosen = chosenTools(asked.tools ?? [])
+  const onAuto = !search && (asked.tools ?? []).includes(AUTO_SEARCH)
   if (search && !declaredChosen.includes(WEB_SEARCH)) declaredChosen.push(WEB_SEARCH)
   const declaredAvailable = get().availableTools
 
@@ -769,12 +811,17 @@ async function runCompletion(
     set({ error: (err as Error).message })
     return
   }
+  // Before the chat takes its place in the server, since a question takes one too.
+  const auto = onAuto ? await untilStopped(autoSearch(asked, { url: `http://127.0.0.1:${port}`, apiKey: status.apiKey, model: served.id }, served), signal) : null
   // Its place in the server: the slot that still holds it, or one its saved
   // state was put back into (src/main/slots.ts). One-model servers only.
   const placed = status.router
     ? null
     : await untilStopped(slotWork(() => window.llama.slots.prepare(conversationId)).catch(() => null), signal)
-  const baseUrl = { url: `http://127.0.0.1:${port}`, apiKey: status.apiKey, model: served.id, slot: placed?.slot ?? null }
+  // With one slot, Auto's question has just taken it, and the server put the
+  // chat aside in memory. It looks there only for a request that names no slot.
+  const pushedOut = auto !== null && status.config?.parallel === 1
+  const baseUrl = { url: `http://127.0.0.1:${port}`, apiKey: status.apiKey, model: served.id, slot: pushedOut ? null : (placed?.slot ?? null) }
   await untilStopped(get().loadMemoryNotes(), signal)
   // Loading the model can take a while, and the chat may have changed since:
   // a message deleted, the system prompt rewritten, the question itself gone.
@@ -793,7 +840,8 @@ async function runCompletion(
   const turns = projectConversation(conversation, get().memoryNotes)
   const question = turns.at(-1)
   // At the end, so everything before it is still in the server's cache.
-  if (search && question) turns[turns.length - 1] = { ...question, content: `${question.content}\n\n${SEARCH_FIRST}`.trim() }
+  const note = search ? SEARCH_FIRST : auto?.why ? AUTO_SEARCH_NOTE : null
+  if (note && question) turns[turns.length - 1] = { ...question, content: `${question.content}\n\n${note}`.trim() }
 
   const reply: ChatMessageView = {
     id: newId(),
@@ -910,7 +958,12 @@ async function runCompletion(
     // Show the calls before running them, so a slow search is visible. A model
     // may use an id again in a later round, so a call is matched to its entry
     // by place.
-    const entries = requested.map((call): ToolCallView => ({ id: call.id, name: call.name, argumentsJson: call.argumentsJson }))
+    const entries = requested.map((call): ToolCallView => ({
+      id: call.id,
+      name: call.name,
+      argumentsJson: call.argumentsJson,
+      ...(round === 0 && auto?.why && isWebTool(call.name) ? { reason: auto.why } : {})
+    }))
     toolCalls.push(...entries)
     apply({ toolCalls: [...toolCalls] })
 
@@ -927,6 +980,7 @@ async function runCompletion(
       const answer = async (): Promise<Awaited<ReturnType<typeof runToolCall>>> => {
         if (signal.aborted) return STOPPED_BEFORE
         if (!offered.has(call.name)) return refusedToolCall(call.name)
+        if (auto && !auto.why && isWebTool(call.name)) return AUTO_SEARCH_NOT_NEEDED
         if (held.includes(call)) return heldNote
         let confirmed = false
         if (isMcpTool(call.name, get().availableTools)) {

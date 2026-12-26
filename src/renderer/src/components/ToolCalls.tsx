@@ -53,6 +53,8 @@ export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Eleme
               )}
             </div>
 
+            {call.reason && <p className="mt-0.5 text-[11px] text-muted">Searched by Auto: {call.reason}</p>}
+
             {call.awaiting && (
               <div className="mt-1.5">
                 <p className="text-[11px] leading-snug text-slate-300">

@@ -268,6 +268,8 @@ export interface LlamaGuiApi {
     remove: (id: string) => Promise<null>
     search: (query: string) => Promise<ConversationSearchHitView[]>
     export: (id: string, format: 'md' | 'json') => Promise<string | null>
+    /** Put a yes/no question about a message to the loaded model: how likely yes is, 0 to 1. */
+    ask: (request: { url: string; apiKey: string | null; model: string | null; question: string; message: string }) => Promise<number>
     /** Ask where to put a text file, and write it there. Null when the person cancels. */
     saveFile: (name: string, content: string) => Promise<string | null>
     /** The same for a PDF, printed from sanitised HTML. */

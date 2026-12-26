@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { PromptPreset, ToolDefinition } from '@shared/types.js'
 import { DEFAULT_OUTPUT, outputConstraint, type OutputMode } from '@shared/structuredOutput.js'
+import { chosenTools, searchMode, type SearchMode } from '@shared/autoSearch.js'
 import { enabledToolCost, groupChatTools, serverToggleState } from '@shared/chatTools.js'
 import { activeConversation, isStreaming, useChatStore } from '../state/chatStore.js'
 import { useServerStore } from '../state/serverStore.js'
@@ -63,7 +64,7 @@ function ToolToggles({ onConfigure }: { onConfigure: () => void }): React.JSX.El
   if (tools.length === 0) return null
 
   const grouped = groupChatTools(tools)
-  const cost = enabledToolCost(tools, enabled)
+  const cost = enabledToolCost(tools, chosenTools(enabled))
 
   return (
     <section className="rounded border border-edge bg-ink/50 p-2.5">
@@ -96,16 +97,20 @@ function ToolToggles({ onConfigure }: { onConfigure: () => void }): React.JSX.El
       )}
 
       <div className="mt-1.5 space-y-1">
-        {grouped.builtin.map((t) => (
-          <ToolToggle
-            key={t.name}
-            tool={t}
-            enabled={enabled}
-            disabled={streaming}
-            onToggle={toggle}
-            onConfigure={onConfigure}
-          />
-        ))}
+        {grouped.builtin.map((t) =>
+          t.name === 'web_search' ? (
+            <SearchChoice key={t.name} mode={searchMode(enabled)} disabled={streaming} onConfigure={onConfigure} />
+          ) : (
+            <ToolToggle
+              key={t.name}
+              tool={t}
+              enabled={chosenTools(enabled)}
+              disabled={streaming || (t.name === 'fetch_page' && searchMode(enabled) === 'auto')}
+              onToggle={toggle}
+              onConfigure={onConfigure}
+            />
+          )
+        )}
 
         {grouped.servers.map((server) => {
           const names = server.tools.map((t) => t.name)
@@ -198,9 +203,37 @@ function ToolToggle({
         {tool.source === 'mcp' && (
           <span className="block text-[11px] text-muted">Asks before it runs.</span>
         )}
-        {tool.name === 'web_search' && enabled.includes(tool.name) && <SearchProvider onConfigure={onConfigure} />}
       </span>
     </label>
+  )
+}
+
+const SEARCH_MODES: Array<{ mode: SearchMode; label: string; says: string }> = [
+  { mode: 'off', label: 'Off', says: 'The model searches only when you press Search.' },
+  {
+    mode: 'auto',
+    label: 'Auto',
+    says: 'Lowerbeam checks each message, on this computer, and has the model search when the answer may be new, live or local. It can read pages too.'
+  },
+  { mode: 'on', label: 'On', says: 'The model decides for itself when to search.' }
+]
+
+function SearchChoice({ mode, disabled, onConfigure }: { mode: SearchMode; disabled: boolean; onConfigure: () => void }): React.JSX.Element {
+  const choose = useChatStore((s) => s.setSearchMode)
+  return (
+    <fieldset disabled={disabled} className="pb-1">
+      <legend className="text-xs text-slate-200">Web search</legend>
+      <div className="mt-0.5 flex gap-3">
+        {SEARCH_MODES.map((option) => (
+          <label key={option.mode} className="flex items-center gap-1.5 text-xs text-slate-200">
+            <input type="radio" name="search-mode" checked={mode === option.mode} onChange={() => void choose(option.mode)} />
+            {option.label}
+          </label>
+        ))}
+      </div>
+      <span className="block text-[11px] leading-snug text-muted">{SEARCH_MODES.find((option) => option.mode === mode)!.says}</span>
+      {mode !== 'off' && <SearchProvider onConfigure={onConfigure} />}
+    </fieldset>
   )
 }
 

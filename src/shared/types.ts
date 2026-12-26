@@ -662,6 +662,8 @@ export interface ToolCallView {
   content?: string
   /** Roughly how many tokens the full result occupied. */
   approxTokens?: number
+  /** Why Lowerbeam had the model make this call, when it was not the model's idea. */
+  reason?: string
   /** Set while chat is waiting for the person to allow an MCP call. Not stored. */
   awaiting?: boolean
 }

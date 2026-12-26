@@ -646,6 +646,12 @@ fn ask_where_to_save(name: &str) -> Option<std::path::PathBuf> {
     rfd::FileDialog::new().set_title("Save file").set_file_name(&name).save_file()
 }
 
+/// Ask the loaded model a yes/no question about a message: how likely yes is.
+#[tauri::command(async)]
+pub async fn chat_ask(app: AppHandle, request: Value) -> Value {
+    blocking(app, move |_, _| from_result(crate::decide::yes_probability(&request).map(|p| json!(p)))).await
+}
+
 /// Save a document as a PDF. `html` is what the window made of its Markdown.
 #[tauri::command(async)]
 pub async fn chat_save_pdf(app: AppHandle, name: String, html: String) -> Value {
