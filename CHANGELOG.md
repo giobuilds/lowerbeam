@@ -41,6 +41,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Asked to change a file it had made, a model in Chat could write the new one into its reply and say it was ready, with nothing to download. And once web search was off again, as it is after using *Search*, it could write out search results it had made up. What tools returned is now sent back to the model in a form it does not copy.
 - *Delete all app data* deletes all of it. The app stops everything and restarts, deletes before opening anything, and then says it is done or names what it could not delete. It used to report success whatever happened, kept running with the old data in memory and could write it back, and left the browser storage, the Electron version's files and a backup of a damaged settings file that can hold the Local API key.
 - A resumed model download is continued only when Hugging Face sends exactly the missing part, and every download is checked for its size and SHA-256 before it joins your models. A server that sent the whole file again could leave a broken model marked as done, and the check was skipped without a word when the file list could not be read.
 - Models with the same file name from different repositories, such as `mmproj-F16.gguf`, no longer overwrite or continue each other. Each repository now has its own folder in the download folder. Models you already have stay where they are, and a different file that is in the way is never replaced.
