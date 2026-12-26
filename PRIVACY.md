@@ -56,9 +56,10 @@ Data → *Keep runs' workspace copies and command output* can be set to 7, 14,
 30 or 90 days; after that a run keeps its journal and loses its workspace copy
 and command outputs.
 
-**Outside that folder.** Models you download go to the Hugging Face cache
-(`~/.cache/huggingface/hub`, or `$HF_HOME/hub`) and are your files: the app
-never deletes them. When you apply a coding run's changes, they are written
+**Outside that folder.** Models you download go to the first model
+folder in Settings, or `~/models` if there is none, in a folder named after
+their repository. They are your files: the app deletes one only when you
+delete it from the model list. When you apply a coding run's changes, they are written
 into your project, and committed to its git repository if you ask for that, with
 your own git identity; the undo record and the originals it restores are kept beside the run's
 workspace copy and go when it does.

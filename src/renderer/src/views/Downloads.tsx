@@ -16,9 +16,8 @@ const compact = (n: number): string =>
 /**
  * Model downloads.
  *
- * Search and quant choice come from the Hugging Face API; the transfer itself is
- * handed to `llama download`, which already knows how to resolve a repo, fetch a
- * matching mmproj and write the HF cache layout correctly.
+ * Search and quant choice come from the Hugging Face API. The transfer, and the
+ * matching mmproj, are fetched and checked natively (src-tauri/src/hf.rs).
  */
 export function Downloads(): React.JSX.Element {
   const {
@@ -351,6 +350,11 @@ function FileRow({
           <span className="mr-1.5 rounded bg-edge px-1 text-[10px] text-slate-200">{quant}</span>
         )}
         {file.path}
+        {file.shard && (
+          <span className="ml-1.5 rounded bg-edge px-1 text-[10px] text-slate-200" title="A split model. Its parts are downloaded together, and the size is all of them.">
+            all parts
+          </span>
+        )}
         {recommended && (
           <span
             className="ml-1.5 rounded bg-emerald-800/70 px-1 text-[10px] text-emerald-100"

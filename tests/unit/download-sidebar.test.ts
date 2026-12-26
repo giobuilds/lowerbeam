@@ -52,4 +52,9 @@ Object.assign(globalThis, {
 await useDownloadStore.getState().clearFinished()
 assert.equal(clearCalls, 1)
 assert.deepEqual(useDownloadStore.getState().jobs.map((job) => job.id), ['running', 'queued'])
-console.log('7 assertions passed')
+
+// A download that was still waiting ends without an event, so the list is read again.
+Object.assign(window.llama.downloads, { cancel: async () => {}, list: async () => [{ ...queued, state: 'cancelled' }] })
+await useDownloadStore.getState().cancel('queued')
+assert.deepEqual(useDownloadStore.getState().jobs.map((job) => job.state), ['cancelled'])
+console.log('8 assertions passed')
