@@ -1,0 +1,791 @@
+#!/usr/bin/env node
+/**
+ * Runs the built app and checks that it works: `npm run test:app`.
+ *
+ * The unit suites check the window and the Rust side apart. This starts the
+ * real binary, clicks in the real window and calls commands through
+ * `window.llama`, so a command that hangs, an argument the two sides name
+ * differently or a tab that does not paint fails here.
+ *
+ *   node scripts/smoke.mjs [--artifacts dir] [path to the binary]
+ *
+ * Needs Linux with Xvfb, dbus-daemon, bubblewrap, git and python3. It opens no window on
+ * your desktop, uses a temporary data folder, and talks only to the stand-ins
+ * it starts on this machine: a fake llama.cpp, an MCP server and a web server.
+ * On a failure, `--artifacts` keeps a screenshot and the app's stderr.
+ */
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createServer as createSocket } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const fixtures = join(repo, 'src-tauri/tests/fixtures')
+const args = process.argv.slice(2)
+const flag = args.indexOf('--artifacts')
+const artifacts = flag >= 0 ? resolve(args.splice(flag, 2)[1] ?? 'smoke-artifacts') : null
+const binary = resolve(args[0] ?? join(repo, 'src-tauri/target/release/lowerbeam'))
+
+// Files made here stand for the app's own, which only their owner can read.
+process.umask(0o077)
+
+/** Stderr that says something about a headless session, not about the app. */
+const EXPECTED_STDERR = [/^\s*$/, /a11y bus/, /atspi registered event listeners/]
+
+/** A bus that starts no services, so no desktop portal or keyring joins in. */
+const BUS = (folder) => `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir=${folder}</listen>
+  <policy context="default"><allow user="*"/><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
+</busconfig>`
+
+/** Ask every Lowerbeam window on the display to close, as its title bar's button does. */
+const CLOSE_WINDOW = `
+import ctypes as c
+x = c.CDLL('libX11.so.6')
+x.XOpenDisplay.restype = c.c_void_p
+x.XDefaultRootWindow.restype = x.XInternAtom.restype = c.c_ulong
+class Message(c.Structure):
+    _fields_ = [('type', c.c_int), ('serial', c.c_ulong), ('sent', c.c_int), ('display', c.c_void_p),
+                ('window', c.c_ulong), ('kind', c.c_ulong), ('format', c.c_int), ('data', c.c_long * 5)]
+class Event(c.Union):
+    _fields_ = [('message', Message), ('pad', c.c_long * 24)]
+d = c.c_void_p(x.XOpenDisplay(None))
+atom = lambda name: x.XInternAtom(d, name, 0)
+a, b, n, windows = c.c_ulong(), c.c_ulong(), c.c_uint(), c.POINTER(c.c_ulong)()
+x.XQueryTree(d, c.c_ulong(x.XDefaultRootWindow(d)), c.byref(a), c.byref(b), c.byref(windows), c.byref(n))
+for window in windows[:n.value]:
+    name = c.c_char_p()
+    x.XFetchName(d, c.c_ulong(window), c.byref(name))
+    if (name.value or b'').startswith(b'Lowerbeam'):
+        event = Event()
+        event.message = Message(33, 0, 1, d, window, atom(b'WM_PROTOCOLS'), 32, (c.c_long * 5)(atom(b'WM_DELETE_WINDOW')))
+        x.XSendEvent(d, c.c_ulong(window), 0, c.c_long(0), c.byref(event))
+x.XSync(d, 0)
+`
+
+const LAUNCH = {
+  modelPath: '/fake/model.gguf',
+  autoFit: false,
+  gpuLayers: 0,
+  contextSize: 256,
+  flashAttn: false,
+  noWarmup: true,
+  cacheTypeK: 'f16',
+  cacheTypeV: 'f16',
+  parallel: 1,
+  threads: -1,
+  cpuMoeLayers: 0,
+  mmprojPath: null,
+  extraArgs: '',
+  embed: false
+}
+
+// ---------------------------------------------------------------- helpers
+
+function must(ok, why) {
+  if (!ok) throw new Error(typeof why === 'string' ? why : JSON.stringify(why))
+}
+
+async function waitFor(what, fn, timeoutMs = 20000) {
+  const start = Date.now()
+  let last
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const value = await fn()
+      if (value) return value
+    } catch (err) {
+      if (err.fatal) throw err
+      last = err
+    }
+    await delay(50)
+  }
+  throw new Error(`${what}: nothing after ${timeoutMs / 1000} s${last ? ` (${last.message})` : ''}`)
+}
+
+const cleanups = []
+/** Start a helper program that ends with this script. */
+function helper(command, argv, options) {
+  const child = spawn(command, argv, options)
+  child.once('error', (err) => {
+    console.error(`could not start ${command}: ${err.message}`)
+    process.exit(1)
+  })
+  cleanups.push(() => child.kill('SIGTERM'))
+  return child
+}
+
+function firstLine(child, stream, what) {
+  return new Promise((done, fail) => {
+    let out = ''
+    stream.on('data', (chunk) => {
+      out += chunk
+      if (out.includes('\n')) done(out.split('\n')[0].trim())
+    })
+    child.once('exit', (code) => fail(new Error(`${what} exited with ${code}`)))
+  })
+}
+
+function freePort() {
+  return new Promise((done) => {
+    const socket = createSocket().listen(0, '127.0.0.1', () => {
+      const { port } = socket.address()
+      socket.close(() => done(port))
+    })
+  })
+}
+
+/** Xvfb on a display number it picks itself. */
+async function startDisplay() {
+  const xvfb = helper('Xvfb', ['-displayfd', '3', '-screen', '0', '1280x900x24', '-nolisten', 'tcp'], {
+    stdio: ['ignore', 'ignore', 'ignore', 'pipe']
+  })
+  return `:${await firstLine(xvfb, xvfb.stdio[3], 'Xvfb')}`
+}
+
+/** Stands in for the update feed, a SearXNG instance and an HTTP MCP server. */
+async function startWeb() {
+  const web = { served: 0 }
+  const answer = (request) => {
+    if (request.method === 'tools/list') return { tools: [{ name: 'say', inputSchema: { type: 'object' } }] }
+    if (request.method === 'tools/call') return { content: [{ type: 'text', text: 'hello over http' }] }
+    return { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'web', version: '0' } }
+  }
+  const server = createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    let body = {}
+    if (req.url.startsWith('/feed')) body = { tag_name: 'v999.0.0' }
+    if (req.url.includes('/search')) body = { results: [{ url: 'https://example.com/a', title: 'A', content: 'found it' }] }
+    if (req.url.startsWith('/mcp')) {
+      const request = JSON.parse(raw || '{}')
+      if (request.method === 'tools/call') await delay(1000)
+      body = { jsonrpc: '2.0', id: request.id ?? 1, result: answer(request) }
+    }
+    if (req.url.startsWith('/slow')) await delay(1000)
+    web.served++
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(body))
+  })
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  cleanups.push(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  web.url = `http://127.0.0.1:${server.address().port}`
+  return web
+}
+
+// ---------------------------------------------------------------- the window
+
+/** The page, through WebKit's remote inspector. */
+class Page {
+  static async open(port, app) {
+    const path = await waitFor('the window', async () => {
+      if (app.exitCode !== null || app.signalCode !== null) {
+        throw Object.assign(new Error(`the app ended with ${app.signalCode ?? app.exitCode}`), { fatal: true })
+      }
+      const html = await fetch(`http://127.0.0.1:${port}/`).then((res) => res.text())
+      return html.match(/\/socket\/\d+\/\d+\/WebPage/)?.[0]
+    }, 30000)
+    const page = new Page()
+    page.nextId = 1
+    page.pending = new Map()
+    page.socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
+    page.socket.addEventListener('message', (event) => page.receive(JSON.parse(String(event.data))))
+    page.socket.addEventListener('close', () => page.fail('the inspector closed'))
+    await waitFor('the inspector', async () => page.target)
+    return page
+  }
+
+  receive({ method, params }) {
+    if (method === 'Target.targetCreated' && params.targetInfo.type === 'page') this.target = params.targetInfo.targetId
+    if (method !== 'Target.dispatchMessageFromTarget') return
+    const message = JSON.parse(params.message)
+    const waiting = this.pending.get(message.id)
+    if (!waiting) return
+    this.pending.delete(message.id)
+    if (message.error) waiting.fail(new Error(JSON.stringify(message.error)))
+    else waiting.done(message.result)
+  }
+
+  fail(why) {
+    for (const waiting of this.pending.values()) waiting.fail(new Error(why))
+    this.pending.clear()
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++
+    return new Promise((done, fail) => {
+      if (this.socket.readyState !== WebSocket.OPEN) return fail(new Error('the inspector is closed'))
+      this.pending.set(id, { done, fail })
+      const message = JSON.stringify({ id, method, params })
+      const envelope = { id: 1e6 + id, method: 'Target.sendMessageToTarget', params: { targetId: this.target, message } }
+      this.socket.send(JSON.stringify(envelope))
+    })
+  }
+
+  async evaluate(expression) {
+    const { result, wasThrown } = await this.send('Runtime.evaluate', { expression, returnByValue: true })
+    if (wasThrown) throw new Error(result.description ?? 'the page threw')
+    return result.value
+  }
+
+  /**
+   * Run a function in the page and wait for what it returns. It is sent as
+   * text, so it sees only its arguments. The inspector does not wait for a
+   * promise, so the page keeps the answer until it is collected.
+   */
+  async run(fn, ...params) {
+    const slot = `smoke${this.nextId}`
+    await this.evaluate(`(() => {
+      const slot = window.${slot} = {};
+      Promise.resolve().then(() => (${fn})(...${JSON.stringify(params)}))
+        .then((value) => { slot.value = value }, (err) => { slot.error = String(err?.message ?? err) })
+        .finally(() => { slot.done = true });
+      return true
+    })()`)
+    const { value, error } = await waitFor('an answer from the page', async () => {
+      const state = await this.evaluate(`window.${slot}`)
+      return state.done && state
+    })
+    await this.evaluate(`delete window.${slot}`)
+    if (error !== undefined) throw new Error(error)
+    return value
+  }
+
+  /** `window.llama.<method>(...params)`. */
+  call(method, ...params) {
+    return this.run((name, list) => {
+      const [group, fn] = name.split('.')
+      return window.llama[group][fn](...list)
+    }, method, params)
+  }
+
+  /** The message a call is refused with. It must arrive as an Error, which is what the page reads. */
+  async refusal(method, ...params) {
+    const got = await this.run((name, list) => {
+      const [group, fn] = name.split('.')
+      return window.llama[group][fn](...list).then(
+        (answer) => ({ answer: answer ?? null }),
+        (err) => ({ isError: err instanceof Error, message: err?.message })
+      )
+    }, method, params)
+    must(got.isError && got.message, `${method} was not refused: ${JSON.stringify(got)}`)
+    return got.message
+  }
+
+  text() {
+    return this.evaluate('document.body?.innerText ?? ""')
+  }
+
+  shows(...texts) {
+    return waitFor(`the window to show “${texts.join('” and “')}”`, async () => {
+      const shown = await this.text()
+      return texts.every((text) => shown.includes(text))
+    })
+  }
+
+  /** Click the button whose text is, or else starts with, or else contains `label`. */
+  click(label) {
+    return waitFor(`a “${label}” button`, () => this.run((wanted) => {
+      const buttons = [...document.querySelectorAll('button')].filter((b) => !b.disabled)
+      const text = (b) => b.textContent.trim()
+      const button =
+        buttons.find((b) => text(b) === wanted) ??
+        buttons.find((b) => text(b).startsWith(wanted)) ??
+        buttons.find((b) => text(b).includes(wanted))
+      button?.click()
+      return Boolean(button)
+    }, label))
+  }
+
+  type(text) {
+    return this.run((value) => {
+      const area = document.querySelector('textarea')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, value)
+      area.dispatchEvent(new Event('input', { bubbles: true }))
+    }, text)
+  }
+
+  async screenshot() {
+    const { dataURL } = await this.send('Page.snapshotRect', { x: 0, y: 0, width: 1280, height: 860, coordinateSystem: 'Viewport' })
+    return Buffer.from(dataURL.split(',')[1], 'base64')
+  }
+}
+
+// ---------------------------------------------------------------- the app
+
+/** One home folder with its own data, which the app can be started in more than once. */
+class Session {
+  static async create(name, shared, settings) {
+    const session = new Session()
+    session.name = name
+    session.stderr = ''
+    session.root = await mkdtemp(join(tmpdir(), 'lowerbeam-smoke-'))
+    cleanups.push(() => rm(session.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
+    const folder = async (path) => {
+      await mkdir(join(session.root, path), { recursive: true })
+      return join(session.root, path)
+    }
+    session.data = await folder('Lowerbeam')
+    session.project = await folder('project')
+    const home = await folder('home')
+    const runtime = await folder('runtime')
+    session.llama = join(session.root, 'llama')
+    session.mcp = join(session.root, 'mock-mcp.sh')
+    await copyFile(join(fixtures, 'fake-llama.sh'), session.llama)
+    await copyFile(join(fixtures, 'mock-mcp.sh'), session.mcp)
+    await chmod(session.llama, 0o755)
+    await chmod(session.mcp, 0o755)
+    if (settings) await writeFile(join(session.data, 'settings.json'), JSON.stringify(settings(session)))
+
+    const base = { ...process.env, HOME: home, XDG_RUNTIME_DIR: runtime }
+    // A Wayland session would put the window on the desktop.
+    delete base.WAYLAND_DISPLAY
+    await writeFile(join(session.root, 'bus.conf'), BUS(runtime))
+    const dbus = helper('dbus-daemon', [`--config-file=${join(session.root, 'bus.conf')}`, '--nofork', '--print-address=1'], {
+      env: base,
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    session.bus = dbus.pid
+    session.port = await freePort()
+    session.env = {
+      ...base,
+      DISPLAY: shared.display,
+      DBUS_SESSION_BUS_ADDRESS: await firstLine(dbus, dbus.stdout, 'dbus-daemon'),
+      LOWERBEAM_DATA_DIR: session.data,
+      LOWERBEAM_UPDATE_URL: `${shared.web.url}/feed`,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      XDG_DATA_HOME: join(home, '.local/share'),
+      XDG_CACHE_HOME: join(home, '.cache'),
+      WEBKIT_INSPECTOR_HTTP_SERVER: `127.0.0.1:${session.port}`,
+      WEBKIT_DISABLE_DMABUF_RENDERER: '1',
+      WEBKIT_DISABLE_COMPOSITING_MODE: '1',
+      LIBGL_ALWAYS_SOFTWARE: '1',
+      GDK_BACKEND: 'x11',
+      NO_AT_BRIDGE: '1',
+      GTK_A11Y: 'none',
+      FAKE_LOAD_MS: '200'
+    }
+    return session
+  }
+
+  async start() {
+    const child = spawn(binary, [], { env: this.env, stdio: ['ignore', 'ignore', 'pipe'] })
+    child.stderr.on('data', (chunk) => (this.stderr += chunk))
+    cleanups.push(async () => {
+      child.kill('SIGKILL')
+      for (const { pid } of await this.processes()) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // It ended by itself.
+        }
+      }
+    })
+    this.app = child
+    this.page = await Page.open(this.port, child)
+    await this.page.shows('Chat')
+    return this.page
+  }
+
+  /** Close the window, as a person would. A signal would skip what the app does on the way out. */
+  async close() {
+    const { app } = this
+    if (app.exitCode === null && app.signalCode === null) {
+      const ended = new Promise((done) => app.once('exit', () => done(true)))
+      execFileSync('python3', ['-c', CLOSE_WINDOW], { env: this.env, stdio: ['ignore', 'ignore', 'inherit'] })
+      if (!(await Promise.race([ended, delay(10000, false)]))) throw new Error('the app did not close within 10 s')
+    }
+    must(app.exitCode === 0, `the app ended with ${app.signalCode ?? app.exitCode}`)
+    this.page?.socket.close()
+  }
+
+  /** Programs started from this session's folder: the app's llama-server and MCP servers. */
+  async processes() {
+    const found = []
+    for (const pid of (await readdir('/proc')).filter((name) => /^\d+$/.test(name))) {
+      try {
+        const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
+        if (command.includes(this.root) && Number(pid) !== this.bus) found.push({ pid: Number(pid), command })
+      } catch {
+        // It ended while we looked.
+      }
+    }
+    return found
+  }
+
+  unexpectedStderr() {
+    return this.stderr.split('\n').filter((line) => !EXPECTED_STDERR.some((known) => known.test(line)))
+  }
+
+  async keepEvidence() {
+    if (!artifacts) return
+    await mkdir(artifacts, { recursive: true })
+    const file = join(artifacts, this.name.replaceAll(' ', '-'))
+    await writeFile(`${file}.stderr.txt`, this.stderr)
+    if (!this.page) return
+    await Promise.race([
+      this.page.screenshot().then((png) => writeFile(`${file}.png`, png)),
+      delay(5000).then(() => { throw new Error('timed out') })
+    ]).catch((err) => console.log(`     no screenshot: ${err.message}`))
+  }
+
+  async serverReady() {
+    await waitFor('the server to be ready', async () => {
+      const status = await this.page.call('server.status')
+      if (status.phase === 'crashed') throw Object.assign(new Error(status.error ?? 'the server crashed'), { fatal: true })
+      return status.phase === 'ready'
+    })
+  }
+}
+
+// ---------------------------------------------------------------- scenarios
+
+let failures = 0
+
+async function scenario(name, shared, { settings, prepare, body }) {
+  console.log(`\n${name}`)
+  const session = await Session.create(name, shared, settings)
+  const prepared = await prepare?.(session)
+  let kept = false
+  const check = async (what, fn) => {
+    const start = Date.now()
+    try {
+      await fn()
+      console.log(`  ok   ${what} (${Date.now() - start} ms)`)
+      return true
+    } catch (err) {
+      failures++
+      console.log(`  FAIL ${what}: ${err.message}`)
+      // The first failure is the one worth a picture: later ones may follow from it.
+      if (!kept) await session.keepEvidence()
+      kept = true
+      return false
+    }
+  }
+  if (!(await check('starts', () => session.start()))) {
+    console.log(`       ${session.stderr.trim().replaceAll('\n', '\n       ') || 'It wrote nothing to stderr.'}`)
+    throw new Error('The app does not start, so nothing else was checked.')
+  }
+  await body(session, check, prepared)
+  await check('closes', () => session.close())
+  await check('leaves nothing running', async () => {
+    await waitFor('its programs to end', async () => (await session.processes()).length === 0, 5000).catch(async (err) => {
+      throw new Error([err.message, ...(await session.processes()).map((p) => p.command)].join('\n       '))
+    })
+  })
+  await check('wrote nothing unexpected to stderr', () => {
+    const lines = session.unexpectedStderr()
+    must(lines.length === 0, lines.join('\n       '))
+  })
+}
+
+async function firstRun(session, check) {
+  const { page } = session
+  const tabs = {
+    Chat: 'Ask something below',
+    Coding: 'Choose a folder',
+    Server: 'official llama.cpp build',
+    Models: 'Chat-runnable only',
+    Tuning: 'Measures how launch settings affect speed'
+  }
+  for (const [tab, text] of Object.entries(tabs)) {
+    await check(`paints the ${tab} tab`, async () => {
+      await page.click(tab)
+      await page.shows(text)
+    })
+  }
+  const settings = join(session.data, 'settings.json')
+  const mode = async (path) => ((await stat(path)).mode & 0o777).toString(8)
+  await check('keeps its data private', async () => {
+    await page.call('network.setOffline', true)
+    await waitFor('settings.json', () => JSON.parse(readFileSync(settings, 'utf8')).offline === true)
+    must((await mode(session.data)) === '700', `the data folder is ${await mode(session.data)}`)
+    must((await mode(settings)) === '600', `settings.json is ${await mode(settings)}`)
+  })
+  await check('refuses the network while offline', async () => {
+    const found = await page.call('tools.run', 'web_search', { query: 'q' })
+    must(found.ok === false, found)
+    must((await page.call('update.check')).phase !== 'checking', 'the update check is still going')
+  })
+  await check('remembers Offline after a restart', async () => {
+    await session.close()
+    await (await session.start()).shows('Offline')
+  })
+}
+
+async function chat(session, check) {
+  const { page } = session
+  let id
+  await check('streams a reply and saves it', async () => {
+    await page.call('server.start', LAUNCH)
+    await session.serverReady()
+    await page.type('Say hello from the smoke test')
+    await page.click('Send')
+    await page.shows('Say hello from the smoke test', 'Hello from mock')
+    const folder = join(session.data, 'conversations')
+    id = await waitFor('the saved chat', async () => {
+      for (const name of (await readdir(folder)).filter((n) => n.endsWith('.json'))) {
+        const saved = JSON.parse(readFileSync(join(folder, name), 'utf8'))
+        if (saved.messages?.some((m) => String(m.content).includes('Hello from mock'))) return saved.id
+      }
+    })
+  })
+  await check('stops the server when it closes', async () => {
+    const { pid } = await page.call('server.status')
+    must(existsSync(`/proc/${pid}`), 'the server was not running')
+    await session.close()
+    await waitFor('llama-server to end', () => !existsSync(`/proc/${pid}`), 5000)
+  })
+  await check('opens the chat after a restart', async () => {
+    const again = await session.start()
+    const opened = await again.call('chat.get', id)
+    must(opened?.messages.some((m) => String(m.content).includes('Hello from mock')), opened)
+    await again.shows('Say hello from the smoke test')
+  })
+}
+
+/** A finished edit run, as the app leaves one: its journal, its copy and what the copy started from. */
+async function seedCodingRun(session) {
+  const { data, project } = session
+  const git = (...argv) => execFileSync('git', ['-C', project, ...argv], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim()
+  const original = 'hello workspace\n'
+  await writeFile(join(project, 'note.txt'), original)
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 'Smoke Test')
+  git('config', 'user.email', 'smoke@example.invalid')
+  git('config', 'commit.gpgsign', 'false')
+  git('add', '.')
+  git('commit', '-qm', 'start')
+
+  const run = '11111111-2222-4333-8444-000000000001'
+  const copy = join(data, 'coding/workspaces', run)
+  await mkdir(copy, { recursive: true })
+  await mkdir(`${copy}.undo`)
+  await writeFile(join(copy, 'note.txt'), 'changed by the run\n')
+  const files = { 'note.txt': createHash('sha256').update(original).digest('hex') }
+  await writeFile(join(copy, '.lowerbeam-baseline.json'), JSON.stringify({ projectRoot: project, files, createdAt: 1 }))
+  const now = Date.now()
+  const events = [
+    { type: 'run.started', task: 'Change the note', model: 'fake', projectRoot: project, grantRoot: copy, mode: 'edit' },
+    { type: 'run.finished', outcome: 'answered', answer: 'Done.', rounds: 1, ms: 1, denials: 0, tokens: { promptTokens: 1, predictedTokens: 1 } }
+  ]
+  await writeFile(
+    join(data, 'coding', `${run}.jsonl`),
+    events.map((event, i) => `${JSON.stringify({ v: 1, run, seq: i + 1, ts: now - 1000 + i, ...event })}\n`).join('')
+  )
+  return { run, git, original, note: () => readFileSync(join(project, 'note.txt'), 'utf8') }
+}
+
+async function commands(session, check, web, { run, git, original, note }) {
+  const { page } = session
+
+  await check('searches the web', async () => {
+    const found = await page.call('tools.run', 'web_search', { query: 'q' })
+    must(found.ok && JSON.stringify(found).includes('example.com'), found)
+  })
+  await check('will not read a page on this machine', async () => {
+    must((await page.call('tools.run', 'fetch_page', { url: `${web.url}/feed` })).ok === false, 'it was read')
+  })
+  await check('finds an app update', async () => {
+    await page.call('update.setEnabled', false)
+    await page.call('update.setEnabled', true)
+    const update = await page.call('update.check')
+    must(update.phase === 'available' && update.version === '999.0.0', update)
+  })
+  await check('runs MCP tools over stdio and HTTP, once approved', async () => {
+    await page.call('mcp.save', [
+      { id: 'web', name: 'Web', command: `${web.url}/mcp`, args: [], enabled: true },
+      { id: 'mock', name: 'Mock', command: session.mcp, args: [], enabled: true }
+    ])
+    const refused = await page.call('tools.run', 'web__say', {}, false)
+    must(!refused.ok, 'it ran without approval')
+    const http = await page.call('tools.run', 'web__say', {}, true)
+    must(http.ok && http.content.includes('hello over http'), http)
+    const stdio = await page.call('tools.run', 'mock__echo', { text: 'over stdio' }, true)
+    must(stdio.ok && stdio.content.includes('over stdio'), stdio)
+  })
+
+  await check('switches an MCP server off and on, and removes one', async () => {
+    const http = { id: 'web', name: 'Web', command: `${web.url}/mcp`, args: [], enabled: true }
+    const mock = { id: 'mock', name: 'Mock', command: session.mcp, args: [], enabled: false }
+    await page.call('mcp.save', [http, mock])
+    must((await session.processes()).every((p) => !p.command.includes('mock-mcp')), 'it is still running')
+    await page.call('mcp.save', [http, { ...mock, enabled: true }])
+    must((await page.call('tools.run', 'mock__echo', { text: 'again' }, true)).ok, 'it did not come back')
+    await page.call('mcp.save', [{ ...mock, enabled: true }])
+    must((await page.call('mcp.list')).states.length === 1, 'it was not removed')
+    await page.call('mcp.save', [http, { ...mock, enabled: true }])
+  })
+
+  // Calls that wait must not hold up calls that do not.
+  const during = (slow, count, slowParams, quick) =>
+    page.run(async (slowParams, count, quick) => {
+      window.smokeAnswers = 0
+      const all = Array.from({ length: count }, () =>
+        window.llama.tools.run(...slowParams).then((r) => {
+          window.smokeAnswers++
+          return r.ok
+        })
+      )
+      await new Promise((done) => setTimeout(done, 100))
+      const before = window.smokeAnswers
+      const start = performance.now()
+      const [group, fn] = quick.split('.')
+      await window.llama[group][fn]()
+      const ms = Math.round(performance.now() - start)
+      return { ms, before, ok: (await Promise.all(all)).every(Boolean) }
+    }, slowParams, count, quick).catch(async (err) => {
+      throw new Error(`${slow}: ${err.message}; the page has ${await page.evaluate('window.smokeAnswers')} of ${count} answers, the web server gave ${web.served}`)
+    })
+  await check('shows MCP settings while a tool runs', async () => {
+    const got = await during('a slow tool', 1, ['web__say', {}, true], 'mcp.list')
+    must(got.ok && got.before === 0 && got.ms < 500, got)
+  })
+  await check('answers during 60 slow searches', async () => {
+    await page.call('search.setBackend', `${web.url}/slow`)
+    web.served = 0
+    const got = await during('60 searches', 60, ['web_search', { query: 'q' }], 'server.status')
+    must(got.ok && got.before === 0 && got.ms < 500, got)
+  })
+
+  await check('reads the machine, models and settings', async () => {
+    must((await page.call('machine.profile')).ramBytes > 0, 'no memory')
+    must((await page.call('binary.select', session.llama)).path === session.llama, 'another llama.cpp was selected')
+    must((await page.call('binary.devices')).length > 0, 'no devices')
+    const quiet = [
+      ['gpu.sensors'], ['binary.list'], ['models.list'], ['models.rescan'], ['models.fit', LAUNCH.modelPath],
+      ['coding.sandbox'], ['coding.capability', null], ['coding.capabilityOf', LAUNCH.modelPath],
+      ['localApi.lanAddresses'], ['official.managed'], ['official.update'], ['data.usage'], ['data.setRetention', 30]
+    ]
+    for (const [method, ...params] of quiet) {
+      await page.call(method, ...params).catch((err) => { throw new Error(`${method}: ${err.message}`) })
+    }
+  })
+  await check('says why it refuses', async () => {
+    const refused = [
+      [/not in the model library/, 'models.remove', '/nope'],
+      [/Choose the Vulkan/, 'official.install', { backend: 'nope', channel: 'pinned' }],
+      [/No official build/, 'official.remove'],
+      [/no longer exists/, 'chat.export', 'nope', 'md'],
+      [/Start a model/, 'coding.measure', null],
+      [/Hugging Face/, 'downloads.start', '../x', 'y', 1]
+    ]
+    for (const [reason, method, ...params] of refused) {
+      const said = await page.refusal(method, ...params)
+      must(reason.test(said), `${method} said “${said}”`)
+    }
+  })
+
+  await check('checks, starts and stops llama.cpp', async () => {
+    must((await page.call('binary.healthCheck', LAUNCH.modelPath, 0)).ok, 'the health check failed')
+    const { pid } = await page.call('server.start', LAUNCH)
+    await session.serverReady()
+    must((await page.call('profiles.confirm')) > 0, 'no speed was measured')
+    must((await page.call('server.stop')).phase === 'stopped', 'it did not stop')
+    must(!existsSync(`/proc/${pid}`), `process ${pid} is still running`)
+  })
+  await check('starts and stops a router', async () => {
+    const models = [LAUNCH, { ...LAUNCH, modelPath: '/fake/other.gguf' }]
+    await page.call('server.startRouter', { models, modelsMax: 1 })
+    await session.serverReady()
+    const { router } = await page.call('server.status')
+    must(router?.models.length === 2, router)
+    must((await page.call('server.stop')).phase === 'stopped', 'it did not stop')
+  })
+
+  await check('applies a coding run as a commit and undoes it', async () => {
+    // The app answers for a run only once its list has named it.
+    must((await page.call('coding.list')).runs.length === 1, 'the run is not listed')
+    const changes = await page.call('coding.changes', run)
+    must(changes.files[0].diff.includes('+changed by the run') && !changes.canUndo, changes)
+    const applied = await page.call('coding.apply', run, { commit: { message: 'from the app', branch: 'smoke/one' } })
+    must(applied.commit?.branch === 'smoke/one' && git('log', '-1', '--format=%s') === 'from the app', applied)
+    must(note() === 'changed by the run\n', 'the project was not changed')
+    const undone = await page.call('coding.undo', run)
+    must(undone.reverted.length === 1 && undone.conflicts.length === 0 && note() === original, undone)
+  })
+  await check('undoes a run from the Coding tab', async () => {
+    await page.call('coding.apply', run, {})
+    await page.click('Coding')
+    await page.click('Change the note')
+    await page.shows('applied to the project', '+changed by the run')
+    await page.click('Undo')
+    await page.shows('Apply to project')
+    must(note() === original, 'the project was not restored')
+  })
+  await check('reads a project in a coding run, and nothing outside it', async () => {
+    await writeFile(join(session.root, 'secret.txt'), 'kept-from-the-model\n')
+    await symlink(join(session.root, 'secret.txt'), join(session.project, 'leak.txt'))
+    await page.call('server.start', LAUNCH)
+    await session.serverReady()
+    const finish = async (task) => {
+      const { id } = await page.call('coding.start', { projectRoot: session.project, task, mode: 'inspect' })
+      return waitFor(`“${task}” to finish`, async () => {
+        const events = await page.call('coding.get', id)
+        return events.find((event) => event.type === 'run.finished')
+      })
+    }
+    const read = await finish('Read note.txt')
+    must(read.answer.includes('hello workspace'), read)
+    for (const task of ['Read ../secret.txt', 'Read leak.txt']) {
+      const end = await finish(task)
+      must(end.denials > 0 && !end.answer.includes('kept-from-the-model'), end)
+    }
+    await page.call('server.stop')
+  })
+  await check('deletes coding runs and chats', async () => {
+    await page.call('coding.discard', run)
+    await page.call('coding.remove', run)
+    await page.call('data.deleteRuns')
+    await page.call('data.deleteConversations')
+    must((await page.call('coding.list')).runs.length === 0, 'runs are left')
+  })
+}
+
+// ---------------------------------------------------------------- main
+
+let cleaning
+/** Undo everything once, newest first, however many ways the script is ending. */
+function cleanUp() {
+  cleaning ??= (async () => {
+    for (const clean of cleanups.reverse()) {
+      await Promise.resolve().then(clean).catch((err) => console.error(`cleaning up: ${err.message}`))
+    }
+  })()
+  return cleaning
+}
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => cleanUp().finally(() => process.exit(130)))
+
+if (!existsSync(binary)) {
+  console.error(`There is no app at ${binary}. Build it with \`npx tauri build --no-bundle\`.`)
+  process.exit(1)
+}
+
+try {
+  const web = await startWeb()
+  const shared = { web, display: await startDisplay() }
+  const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast` })
+  await scenario('first run', shared, { body: firstRun })
+  await scenario('chat', shared, { settings, body: chat })
+  await scenario('commands', shared, {
+    settings,
+    // The app reads its coding runs when it starts.
+    prepare: seedCodingRun,
+    body: (session, check, seeded) => commands(session, check, web, seeded)
+  })
+} finally {
+  await cleanUp()
+}
+console.log(failures ? `\n${failures} failed` : '\nAll passed')
+process.exit(failures ? 1 : 0)

@@ -80,7 +80,7 @@ and Rust 1.92 or newer.
 | `src/renderer/` | The React interface |
 | `src/shared/` | Types, the `window.llama` contract and schemas used by the window |
 | `tests/unit/`, `tests/integration/` | Test suites |
-| `scripts/` | Release, checksum and audit scripts |
+| `scripts/` | Release, checksum and audit scripts, and the app smoke test |
 
 ## Before you open a pull request
 
@@ -99,6 +99,13 @@ npm run build       # type check, then a production renderer build
 binary, a model on disk or network access. Run those if your change touches
 the server, downloads or the web tools. There is no separate lint step; the
 type check is the gate.
+
+`npm run test:app` starts the built app on a virtual display and uses it: it
+clicks through the tabs, chats with a fake llama.cpp, and runs tools and coding
+changes. It takes about 15 seconds, opens no window and uses none of your data.
+Build first with `npx tauri build --no-bundle`; it also needs Xvfb
+(`xorg-x11-server-Xvfb` on Fedora, `xvfb` on Ubuntu). CI runs it on the packaged
+build. Run it if your change touches the Rust side or `window.llama`.
 
 The tests use no framework. Each suite in `tests/unit/` is a `.test.ts` file
 that imports the app's own modules and uses `node:assert`, so the existing
