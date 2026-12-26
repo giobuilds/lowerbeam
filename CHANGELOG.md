@@ -37,6 +37,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Sending twice in quick succession, or changing a chat while its model loads or a save is still running, no longer starts two replies or loses messages. A chat deleted mid-reply stays deleted.
+- A tool that is switched off for a chat is not run, even when the model asks for it anyway.
+- Stop works from the moment you send, including while the model loads or a summary is written, and no longer waits for a running search or starts the next tool. In Coding, files the model asks to change after Stop are left alone.
+- Deleting or editing a message that a chat's summary covers drops the summary, so the model is no longer sent what you removed. Chats already saved that way are repaired when opened.
 - Ending Lowerbeam with `kill`, Ctrl+C or by closing the terminal it runs in now stops llama-server too, as File > Quit does. It used to stay behind and hold its VRAM until Lowerbeam was opened again.
 - Quitting with an MCP server set up no longer hangs, which also left llama-server running and holding its VRAM. Switching an MCP server off, editing it or removing it in Settings hung the same way.
 - Web search, reading a page, MCP tools over HTTP, installing or updating the official llama.cpp and checking for an app update no longer run where they can stall the rest of the app, or panic in a development build. Loading a model, health checks, file dialogs and coding actions moved off the same threads.

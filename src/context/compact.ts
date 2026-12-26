@@ -165,6 +165,36 @@ export function compactableMessages(
   return candidates.slice(0, candidates.length - kept)
 }
 
+/** Whether the first `count` messages say the same in both lists. */
+export function sameOpening(before: ChatMessageView[], after: ChatMessageView[], count: number): boolean {
+  if (after.length < count) return false
+  return before.slice(0, count).every((m, i) => m.id === after[i]!.id && m.content === after[i]!.content)
+}
+
+/**
+ * The conversation with its messages replaced, and its summary only if that
+ * still describes them. A summary of a message that was since deleted or
+ * edited would go on telling the model what it said.
+ */
+export function withMessages(conversation: ConversationView, messages: ChatMessageView[]): ConversationView {
+  const { compaction } = conversation
+  const covered = compaction ? conversation.messages.findIndex((m) => m.id === compaction.throughMessageId) + 1 : 0
+  const kept = covered > 0 && sameOpening(conversation.messages, messages, covered)
+  return { ...conversation, messages, compaction: kept ? compaction : null }
+}
+
+/**
+ * A stored conversation without a summary that covers a message no longer in
+ * it. Deleting one used to leave the summary in place, and the number of
+ * messages it was made from is what still shows that.
+ */
+export function withoutStaleSummary(conversation: ConversationView): ConversationView {
+  const { compaction } = conversation
+  if (!compaction) return conversation
+  const covered = conversation.messages.findIndex((m) => m.id === compaction.throughMessageId) + 1
+  return covered === compaction.messageCount ? conversation : { ...conversation, compaction: null }
+}
+
 function instruction(words: number, userKept: boolean): string {
   return (
     'Summarise the conversation so far for your own use as notes. Keep decisions, ' +

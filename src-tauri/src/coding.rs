@@ -1427,7 +1427,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     let result = compact(input.base_url, input.api_key, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     let accepted = result.is_ok();
                     emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
-                    if accepted {
+                    if accepted && !input.abort.load(Ordering::SeqCst) {
                         budget = (budget + 2).min(MAX_ROUNDS + 4);
                         appended_chars = 0;
                         response = chat_complete(input.base_url, input.api_key, &messages, offered, grammar.as_deref());
@@ -1436,6 +1436,10 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             }
             let response = match response {
                 Ok(value) => value,
+                Err(_) if input.abort.load(Ordering::SeqCst) => {
+                    outcome = "cancelled";
+                    break;
+                }
                 Err(err) => {
                     outcome = "error";
                     answer = err;
@@ -1453,6 +1457,12 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 appended_chars = 0;
             }
             emit(model_response_event(round, &content, tool_calls.len(), usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
+            // Pressed while the model was answering: what it asks for is not done.
+            if input.abort.load(Ordering::SeqCst) {
+                outcome = "cancelled";
+                answer = content;
+                break;
+            }
             if input.map.text_tools {
                 match crate::text_tools::parse(&content, &tools) {
                     crate::text_tools::Parsed::Invalid(reason) => {
@@ -1495,6 +1505,11 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             messages.push(if input.map.text_tools { json!({"role":"assistant","content": content}) } else { choice });
             let mut stopped = false;
             for call in tool_calls {
+                if input.abort.load(Ordering::SeqCst) {
+                    outcome = "cancelled";
+                    stopped = true;
+                    break;
+                }
                 let call_id = call.get("id").and_then(Value::as_str).unwrap_or("call").to_string();
                 let name = call.pointer("/function/name").and_then(Value::as_str).unwrap_or("").to_string();
                 let args: Value = call
@@ -2682,6 +2697,62 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(&data);
         (finished, events)
+    }
+
+    /// Stop was looked at only between rounds, so a file the model asked for
+    /// just before it was pressed was still written.
+    #[test]
+    fn nothing_is_written_after_stop() {
+        let base = scratch("stop");
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let write = |file: &str| json!({ "id": file, "type": "function", "function": { "name": "write_file", "arguments": json!({ "path": file, "content": "x" }).to_string() } });
+        let calls = json!([write("one.txt"), write("two.txt")]);
+        let terms = GrantTerms::default();
+        // Stop arrives while the model answers, then while the first of its two calls runs.
+        for (during_model, written) in [(true, vec![]), (false, vec!["one.txt"])] {
+            let abort = Arc::new(AtomicBool::new(false));
+            let (pressed, reply) = (abort.clone(), calls.clone());
+            let (url, done) = scripted_model(Arc::new(move |path, _| {
+                if path == "/v1/chat/completions" && during_model {
+                    pressed.store(true, Ordering::SeqCst);
+                }
+                (200, json!({ "choices": [{ "message": { "role": "assistant", "content": "", "tool_calls": reply }, "finish_reason": "tool_calls" }] }))
+            }));
+            let mut events = Vec::new();
+            let result = run_loop(
+                &LoopInput {
+                    grant: &grant,
+                    grant_root: &base.to_string_lossy(),
+                    project_root: &base,
+                    task: "write",
+                    mode: "edit",
+                    terms: &terms,
+                    map: &Harness { map_with_task: false, map_tool: false, snapshot: None, text_tools: false },
+                    base_url: &url,
+                    api_key: None,
+                    abort: &abort,
+                    model: "mock",
+                    artifact: &|k| base.join(format!("cmd-{k}")),
+                    observe: Some(&|_| abort.store(true, Ordering::SeqCst)),
+                    memory: "",
+                    history: &[],
+                    context_window: None,
+                },
+                &mut |event| {
+                    events.push(event.clone());
+                    event
+                },
+            );
+            done.store(true, Ordering::SeqCst);
+            let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
+            assert_eq!((result.outcome, result.rounds), ("cancelled", 1));
+            let found: Vec<&str> = ["one.txt", "two.txt"].into_iter().filter(|file| base.join(file).exists()).collect();
+            assert_eq!(found, written);
+            let asked = events.iter().filter(|event| event["type"] == "tool.call").count();
+            assert_eq!(asked, written.len(), "a call that is not run is not recorded as one");
+            let _ = fs::remove_file(base.join("one.txt"));
+        }
+        let _ = fs::remove_dir_all(&base);
     }
 
     /// Before the guard a model stuck on one call burned every round, twelve of them.

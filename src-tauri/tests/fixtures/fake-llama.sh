@@ -131,7 +131,16 @@ class H(BaseHTTPRequestHandler):
                 {"choices": [{"delta": {"content": "Hello from mock"}}]},
                 {"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": {"predicted_per_second": 30, "prompt_n": 4, "predicted_n": 3, "cache_n": 0}},
             ]
+            said = str(messages[-1].get("content") or "") if messages and messages[-1].get("role") == "user" else ""
+            if "[search twice]" in said:
+                # A model may ask for tools it was never offered.
+                call = lambda i: {"index": i, "id": f"call_{i}", "function": {"name": "web_search", "arguments": '{"query":"q"}'}}
+                chunks = [{"choices": [{"delta": {"tool_calls": [call(0), call(1)]}, "finish_reason": "tool_calls"}]}]
+            if "[slowly]" in said:
+                chunks = [{"choices": [{"delta": {"content": f"word{i} "}}]} for i in range(100)]
             for chunk in chunks:
+                if "[slowly]" in said:
+                    time.sleep(0.1)
                 self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
                 self.wfile.flush()
             self.wfile.write(b"data: [DONE]\n\n")
