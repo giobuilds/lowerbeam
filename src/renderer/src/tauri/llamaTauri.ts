@@ -4,144 +4,21 @@ import {
   SHELL_INFO_COMMAND,
   bridgeCommand,
   bridgeEvent,
-  isUnimplementedCommand,
   unwrapBridge,
   type LlamaGuiApi,
   type ShellInfo,
   type Unsubscribe
 } from '@shared/llamaApi.js'
 import type { IpcResponse } from '@shared/types.js'
-import { createLlamaMock } from './llamaMock.js'
 
 /**
  * `window.llama` when the page is running inside Tauri.
  *
  * Every method has a command name and every `on…` subscription has an event
- * name, both from `llamaApi.ts`. Rust registers `shell_info`, the Phase 2
- * settings commands, the Phase 3 server, hardware, planner, and official
- * llama.cpp commands, and the Phase 4 model-library, Hugging Face, and
- * conversation commands, and the Phase 5 MCP, coding, tools, updater, and
- * remaining shell commands. Every `LlamaGuiApi` method invokes its Tauri
- * command. `app.about` also calls `shell_info`.
+ * name, both from `llamaApi.ts`, and every call goes to Rust. Nothing here
+ * answers in Rust's place: an error, or a command the shell does not have,
+ * reaches the page as an error. The mock is for a browser tab only.
  */
-
-/** Commands the running shell has registered. */
-export const LIVE_TAURI_COMMANDS: ReadonlySet<string> = new Set([
-  SHELL_INFO_COMMAND,
-  'server_status',
-  'server_start',
-  'server_start_router',
-  'server_ensure_model',
-  'server_stop',
-  'logs_since',
-  'binary_info',
-  'binary_list',
-  'binary_select',
-  'binary_health_check',
-  'binary_devices',
-  'gpu_sensors',
-  'official_managed',
-  'official_install',
-  'official_cancel',
-  'official_open',
-  'official_remove',
-  'official_pick',
-  'official_update',
-  'official_set_update',
-  'official_install_update',
-  'official_restore_update',
-  'models_list',
-  'models_rescan',
-  'models_remove',
-  'models_fit',
-  'models_plan',
-  'models_plan_router',
-  'models_measure_speculation',
-  'downloads_search',
-  'downloads_files',
-  'downloads_fit',
-  'downloads_start',
-  'downloads_cancel',
-  'downloads_forget',
-  'downloads_clear_finished',
-  'downloads_list',
-  'context_menu_send',
-  'machine_profile',
-  'bench_start',
-  'bench_cancel',
-  'bench_state',
-  'profiles_get',
-  'profiles_list',
-  'profiles_forget',
-  'profiles_shared',
-  'profiles_share',
-  'profiles_confirm',
-  'app_about',
-  'update_state',
-  'update_check',
-  'update_restart',
-  'update_set_enabled',
-  'slots_prepare',
-  'slots_leave',
-  'slots_report',
-  'data_usage',
-  'data_delete_runs',
-  'data_delete_conversations',
-  'data_delete_all',
-  'data_set_retention',
-  'coding_pick_project',
-  'coding_pick_read_root',
-  'coding_start',
-  'coding_cancel',
-  'coding_list',
-  'coding_get',
-  'coding_changes',
-  'coding_apply',
-  'coding_git',
-  'coding_undo',
-  'coding_discard',
-  'coding_remove',
-  'coding_sandbox',
-  'coding_capability',
-  'coding_capability_of',
-  'coding_evidence',
-  'coding_check_baseline',
-  'coding_measure',
-  'coding_cancel_measure',
-  'coding_measure_state',
-  'reader_open',
-  'reader_close',
-  'reader_back',
-  'reader_set_bounds',
-  'reader_open_external',
-  'reader_decide_held',
-  'mcp_list',
-  'mcp_save',
-  'search_get_backend',
-  'search_set_backend',
-  'tools_list',
-  'tools_run',
-  'chat_list',
-  'chat_get',
-  'chat_create',
-  'chat_save',
-  'chat_remove',
-  'chat_search',
-  'chat_export',
-  'local_api_get',
-  'local_api_set',
-  'local_api_lan_addresses',
-  'presets_list',
-  'presets_save',
-  'settings_theme',
-  'settings_set_theme',
-  'settings_memory',
-  'settings_set_memory',
-  'network_get',
-  'network_set_offline',
-  'dialog_pick_model_file',
-  'dialog_pick_model_dir'
-])
 
 const runIdentities = new Map<string, string>()
 
@@ -152,9 +29,6 @@ export interface BridgeTransport {
 
 export interface TauriLlamaOptions {
   transport?: BridgeTransport
-  /** When omitted, the commands in `LIVE_TAURI_COMMANDS` are invoked; every other call uses the mock. */
-  live?: ReadonlySet<string>
-  fallback?: LlamaGuiApi
 }
 
 export function tauriTransport(): BridgeTransport {
@@ -170,25 +44,21 @@ export function tauriTransport(): BridgeTransport {
 }
 
 export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
-  const fallback = options.fallback ?? createLlamaMock()
-  const live = options.live ?? LIVE_TAURI_COMMANDS
   const transport = options.transport ?? tauriTransport()
 
-  async function cmd<T>(
-    group: string,
-    method: string,
-    args: Record<string, unknown>,
-    mock: () => Promise<T>
-  ): Promise<T> {
-    const command = bridgeCommand(group, method)
-    if (!live.has(command)) return mock()
+  async function cmd<T>(group: string, method: string, args: Record<string, unknown>): Promise<T> {
+    return invokeBridge<T>(bridgeCommand(group, method), args)
+  }
+
+  async function invokeBridge<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    let res: unknown
     try {
-      const res = await transport.invoke<unknown>(command, args)
-      return unwrapBridge(asEnvelope<T>(res))
+      res = await transport.invoke<unknown>(command, args)
     } catch (err) {
-      if (isUnimplementedCommand(err)) return mock()
-      throw err
+      // Tauri rejects with a plain string, and the page reads `.message`.
+      throw err instanceof Error ? err : new Error(typeof err === 'string' && err ? err : `The app could not run ${command}.`)
     }
+    return unwrapBridge(asEnvelope<T>(res))
   }
 
   function on<T>(group: string, method: string, cb: (payload: T) => void): Unsubscribe {
@@ -196,7 +66,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     let unlisten: Unsubscribe | null = null
     let dead = false
     // `listen` rejects when the shell cannot register the listener. The page
-    // still gets a function back, the same shape as the mock's no-op.
+    // still gets a function back, and the console says what it will miss.
     void Promise.resolve()
       .then(() => transport.listen<T>(event, cb))
       .then(
@@ -204,7 +74,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
           if (dead) off()
           else unlisten = off
         },
-        () => {}
+        (err) => console.error(`Could not listen for ${event}:`, err)
       )
     return () => {
       dead = true
@@ -215,145 +85,131 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
 
   return {
     server: {
-      status: () => cmd('server', 'status', {}, () => fallback.server.status()),
-      start: (config) => cmd('server', 'start', { config }, () => fallback.server.start(config)),
-      startRouter: (launch) => cmd('server', 'startRouter', { launch }, () => fallback.server.startRouter(launch)),
-      ensureModel: (id) => cmd('server', 'ensureModel', { id }, () => fallback.server.ensureModel(id)),
-      stop: () => cmd('server', 'stop', {}, () => fallback.server.stop()),
+      status: () => cmd('server', 'status', {}),
+      start: (config) => cmd('server', 'start', { config }),
+      startRouter: (launch) => cmd('server', 'startRouter', { launch }),
+      ensureModel: (id) => cmd('server', 'ensureModel', { id }),
+      stop: () => cmd('server', 'stop', {}),
       onStatus: (cb) => on('server', 'onStatus', cb)
     },
     logs: {
-      since: (afterSeq) => cmd('logs', 'since', { afterSeq }, () => fallback.logs.since(afterSeq)),
+      since: (afterSeq) => cmd('logs', 'since', { afterSeq }),
       onChanged: (cb) => on('logs', 'onChanged', cb)
     },
     binary: {
-      info: () => cmd('binary', 'info', {}, () => fallback.binary.info()),
-      list: () => cmd('binary', 'list', {}, () => fallback.binary.list()),
-      select: (path) => cmd('binary', 'select', { path }, () => fallback.binary.select(path)),
+      info: () => cmd('binary', 'info', {}),
+      list: () => cmd('binary', 'list', {}),
+      select: (path) => cmd('binary', 'select', { path }),
       healthCheck: (modelPath, gpuLayers) =>
-        cmd('binary', 'healthCheck', { modelPath, gpuLayers }, () => fallback.binary.healthCheck(modelPath, gpuLayers)),
-      devices: () => cmd('binary', 'devices', {}, () => fallback.binary.devices())
+        cmd('binary', 'healthCheck', { modelPath, gpuLayers }),
+      devices: () => cmd('binary', 'devices', {})
     },
     gpu: {
-      sensors: () => cmd('gpu', 'sensors', {}, () => fallback.gpu.sensors())
+      sensors: () => cmd('gpu', 'sensors', {})
     },
     official: {
-      managed: () => cmd('official', 'managed', {}, () => fallback.official.managed()),
-      install: (choice) => cmd('official', 'install', { choice }, () => fallback.official.install(choice)),
-      cancel: () => cmd('official', 'cancel', {}, () => fallback.official.cancel()),
-      open: () => cmd('official', 'open', {}, () => fallback.official.open()),
-      remove: () => cmd('official', 'remove', {}, () => fallback.official.remove()),
-      pick: () => cmd('official', 'pick', {}, () => fallback.official.pick()),
+      managed: () => cmd('official', 'managed', {}),
+      install: (choice) => cmd('official', 'install', { choice }),
+      cancel: () => cmd('official', 'cancel', {}),
+      open: () => cmd('official', 'open', {}),
+      remove: () => cmd('official', 'remove', {}),
+      pick: () => cmd('official', 'pick', {}),
       onProgress: (cb) => on('official', 'onProgress', cb),
-      update: () => cmd('official', 'update', {}, () => fallback.official.update()),
-      setUpdate: (choice) => cmd('official', 'setUpdate', { choice }, () => fallback.official.setUpdate(choice)),
-      installUpdate: () => cmd('official', 'installUpdate', {}, () => fallback.official.installUpdate()),
-      restoreUpdate: () => cmd('official', 'restoreUpdate', {}, () => fallback.official.restoreUpdate()),
+      update: () => cmd('official', 'update', {}),
+      setUpdate: (choice) => cmd('official', 'setUpdate', { choice }),
+      installUpdate: () => cmd('official', 'installUpdate', {}),
+      restoreUpdate: () => cmd('official', 'restoreUpdate', {}),
       onUpdate: (cb) => on('official', 'onUpdate', cb)
     },
     models: {
-      list: () => cmd('models', 'list', {}, () => fallback.models.list()),
-      rescan: () => cmd('models', 'rescan', {}, () => fallback.models.rescan()),
-      remove: (path) => cmd('models', 'remove', { path }, () => fallback.models.remove(path)),
-      fit: (modelPath) => cmd('models', 'fit', { modelPath }, () => fallback.models.fit(modelPath)),
-      plan: (req) => cmd('models', 'plan', { req }, () => fallback.models.plan(req)),
-      planRouter: (launch) => cmd('models', 'planRouter', { launch }, () => fallback.models.planRouter(launch)),
+      list: () => cmd('models', 'list', {}),
+      rescan: () => cmd('models', 'rescan', {}),
+      remove: (path) => cmd('models', 'remove', { path }),
+      fit: (modelPath) => cmd('models', 'fit', { modelPath }),
+      plan: (req) => cmd('models', 'plan', { req }),
+      planRouter: (launch) => cmd('models', 'planRouter', { launch }),
       measureSpeculation: (config) =>
-        cmd('models', 'measureSpeculation', { config }, () => fallback.models.measureSpeculation(config)),
+        cmd('models', 'measureSpeculation', { config }),
       onMeasureSpeculationProgress: (cb) => on('models', 'onMeasureSpeculationProgress', cb)
     },
     downloads: {
       search: (query, chatOnly) =>
-        cmd('downloads', 'search', { query, chatOnly: chatOnly ?? true }, () => fallback.downloads.search(query, chatOnly)),
-      files: (repo) => cmd('downloads', 'files', { repo }, () => fallback.downloads.files(repo)),
-      fit: (repo) => cmd('downloads', 'fit', { repo }, () => fallback.downloads.fit(repo)),
+        cmd('downloads', 'search', { query, chatOnly: chatOnly ?? true }),
+      files: (repo) => cmd('downloads', 'files', { repo }),
+      fit: (repo) => cmd('downloads', 'fit', { repo }),
       start: (repo, file, expectedBytes) =>
-        cmd('downloads', 'start', { repo, file, expectedBytes }, () => fallback.downloads.start(repo, file, expectedBytes)),
-      cancel: (id) => cmd('downloads', 'cancel', { id }, () => fallback.downloads.cancel(id)),
-      forget: (id) => cmd('downloads', 'forget', { id }, () => fallback.downloads.forget(id)),
-      clearFinished: () => cmd('downloads', 'clearFinished', {}, () => fallback.downloads.clearFinished()),
-      list: () => cmd('downloads', 'list', {}, () => fallback.downloads.list()),
+        cmd('downloads', 'start', { repo, file, expectedBytes }),
+      cancel: (id) => cmd('downloads', 'cancel', { id }),
+      forget: (id) => cmd('downloads', 'forget', { id }),
+      clearFinished: () => cmd('downloads', 'clearFinished', {}),
+      list: () => cmd('downloads', 'list', {}),
       onChanged: (cb) => on('downloads', 'onChanged', cb)
     },
     contextMenu: {
       onShow: (cb) => on('contextMenu', 'onShow', cb),
       send: (command) => {
-        void cmd('contextMenu', 'send', { command }, async () => {
-          fallback.contextMenu.send(command)
-        }).catch(() => {})
+        void cmd('contextMenu', 'send', { command }).catch(() => {})
       }
     },
     menu: {
       onAction: (cb) => on('menu', 'onAction', cb)
     },
     machine: {
-      profile: () => cmd('machine', 'profile', {}, () => fallback.machine.profile())
+      profile: () => cmd('machine', 'profile', {})
     },
     bench: {
-      start: (request) => cmd('bench', 'start', { request }, () => fallback.bench.start(request)),
-      cancel: () => cmd('bench', 'cancel', {}, () => fallback.bench.cancel()),
-      state: () => cmd('bench', 'state', {}, () => fallback.bench.state()),
+      start: (request) => cmd('bench', 'start', { request }),
+      cancel: () => cmd('bench', 'cancel', {}),
+      state: () => cmd('bench', 'state', {}),
       onChanged: (cb) => on('bench', 'onChanged', cb)
     },
     profiles: {
-      get: (modelPath) => cmd('profiles', 'get', { modelPath }, () => fallback.profiles.get(modelPath)),
-      list: () => cmd('profiles', 'list', {}, () => fallback.profiles.list()),
-      forget: (modelPath) => cmd('profiles', 'forget', { modelPath }, () => fallback.profiles.forget(modelPath)),
-      shared: (modelPath) => cmd('profiles', 'shared', { modelPath }, () => fallback.profiles.shared(modelPath)),
+      get: (modelPath) => cmd('profiles', 'get', { modelPath }),
+      list: () => cmd('profiles', 'list', {}),
+      forget: (modelPath) => cmd('profiles', 'forget', { modelPath }),
+      shared: (modelPath) => cmd('profiles', 'shared', { modelPath }),
       share: (modelPath, tokPerSec) =>
-        cmd('profiles', 'share', { modelPath, tokPerSec }, () => fallback.profiles.share(modelPath, tokPerSec)),
-      confirm: () => cmd('profiles', 'confirm', {}, () => fallback.profiles.confirm())
+        cmd('profiles', 'share', { modelPath, tokPerSec }),
+      confirm: () => cmd('profiles', 'confirm', {})
     },
     app: {
       about: async () => {
-        const base = await cmd('app', 'about', {}, () => fallback.app.about())
-        if (!live.has(SHELL_INFO_COMMAND)) return base
-        try {
-          const shell = unwrapBridge(asEnvelope<ShellInfo>(await transport.invoke<unknown>(SHELL_INFO_COMMAND, {})))
-          if (shell.shell !== 'tauri' || shell.ping !== 'pong') return base
-          return {
-            ...base,
-            version: shell.version,
-            electron: `Tauri ${shell.tauri}`,
-            chrome: shell.webview
-          }
-        } catch (err) {
-          if (isUnimplementedCommand(err)) return base
-          throw err
-        }
+        const base = await cmd<Awaited<ReturnType<LlamaGuiApi['app']['about']>>>('app', 'about', {})
+        const shell = await invokeBridge<ShellInfo>(SHELL_INFO_COMMAND, {})
+        return { ...base, version: shell.version, electron: `Tauri ${shell.tauri}`, chrome: shell.webview }
       }
     },
     update: {
-      state: () => cmd('update', 'state', {}, () => fallback.update.state()),
-      check: () => cmd('update', 'check', {}, () => fallback.update.check()),
-      restart: () => cmd('update', 'restart', {}, () => fallback.update.restart()),
-      setEnabled: (on) => cmd('update', 'setEnabled', { on }, () => fallback.update.setEnabled(on)),
+      state: () => cmd('update', 'state', {}),
+      check: () => cmd('update', 'check', {}),
+      restart: () => cmd('update', 'restart', {}),
+      setEnabled: (on) => cmd('update', 'setEnabled', { on }),
       onChanged: (cb) => on('update', 'onChanged', cb)
     },
     slots: {
       prepare: (conversationId) =>
-        cmd('slots', 'prepare', { conversationId }, () => fallback.slots.prepare(conversationId)),
+        cmd('slots', 'prepare', { conversationId }),
       leave: (conversationId, tokens) =>
-        cmd('slots', 'leave', { conversationId, tokens }, () => fallback.slots.leave(conversationId, tokens)),
+        cmd('slots', 'leave', { conversationId, tokens }),
       report: (conversationId, cacheTokens) =>
-        cmd('slots', 'report', { conversationId, cacheTokens }, () => fallback.slots.report(conversationId, cacheTokens))
+        cmd('slots', 'report', { conversationId, cacheTokens })
     },
     data: {
-      usage: () => cmd('data', 'usage', {}, () => fallback.data.usage()),
-      deleteRuns: () => cmd('data', 'deleteRuns', {}, () => fallback.data.deleteRuns()),
+      usage: () => cmd('data', 'usage', {}),
+      deleteRuns: () => cmd('data', 'deleteRuns', {}),
       deleteConversations: () =>
-        cmd('data', 'deleteConversations', {}, () => fallback.data.deleteConversations()),
-      deleteAll: () => cmd('data', 'deleteAll', {}, () => fallback.data.deleteAll()),
-      setRetention: (days) => cmd('data', 'setRetention', { days }, () => fallback.data.setRetention(days))
+        cmd('data', 'deleteConversations', {}),
+      deleteAll: () => cmd('data', 'deleteAll', {}),
+      setRetention: (days) => cmd('data', 'setRetention', { days })
     },
     coding: {
-      pickProject: () => cmd('coding', 'pickProject', {}, () => fallback.coding.pickProject()),
-      pickReadRoot: () => cmd('coding', 'pickReadRoot', {}, () => fallback.coding.pickReadRoot()),
+      pickProject: () => cmd('coding', 'pickProject', {}),
+      pickReadRoot: () => cmd('coding', 'pickReadRoot', {}),
       start: async (req) => {
         const ticket = await cmd<
           | { run: Awaited<ReturnType<LlamaGuiApi['coding']['start']>>; identity: string }
           | Awaited<ReturnType<LlamaGuiApi['coding']['start']>>
-        >('coding', 'start', { req }, async () => ({ run: await fallback.coding.start(req), identity: '' }))
+        >('coding', 'start', { req })
         if (ticket && typeof ticket === 'object' && ticket !== null && 'run' in ticket) {
           if (ticket.identity) runIdentities.set(ticket.run.id, ticket.identity)
           return ticket.run
@@ -361,119 +217,111 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
         return ticket
       },
       cancel: (runId) =>
-        cmd('coding', 'cancel', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.cancel(runId)),
+        cmd('coding', 'cancel', { runId, identity: runIdentities.get(runId) ?? null }),
       list: async () => {
         const listed = await cmd<{
           runs: Awaited<ReturnType<LlamaGuiApi['coding']['list']>>['runs']
           lastProject: string | null
           identities?: Record<string, string>
-        }>('coding', 'list', {}, async () => ({ ...(await fallback.coding.list()), identities: {} }))
+        }>('coding', 'list', {})
         for (const [id, identity] of Object.entries(listed?.identities ?? {})) runIdentities.set(id, identity)
         return { runs: listed?.runs ?? [], lastProject: listed?.lastProject ?? null }
       },
       get: (runId) =>
-        cmd('coding', 'get', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.get(runId)),
+        cmd('coding', 'get', { runId, identity: runIdentities.get(runId) ?? null }),
       changes: (runId) =>
-        cmd('coding', 'changes', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.changes(runId)),
+        cmd('coding', 'changes', { runId, identity: runIdentities.get(runId) ?? null }),
       apply: (runId, options) =>
         cmd(
           'coding',
           'apply',
-          { runId, identity: runIdentities.get(runId) ?? null, options: options ?? {} },
-          () => fallback.coding.apply(runId, options)
-        ),
+          { runId, identity: runIdentities.get(runId) ?? null, options: options ?? {} }),
       git: (runId) =>
-        cmd('coding', 'git', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.git(runId)),
+        cmd('coding', 'git', { runId, identity: runIdentities.get(runId) ?? null }),
       undo: (runId) =>
-        cmd('coding', 'undo', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.undo(runId)),
+        cmd('coding', 'undo', { runId, identity: runIdentities.get(runId) ?? null }),
       discard: (runId) =>
-        cmd('coding', 'discard', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.discard(runId)),
+        cmd('coding', 'discard', { runId, identity: runIdentities.get(runId) ?? null }),
       remove: async (runId) => {
         const result = await cmd<null>(
           'coding',
           'remove',
-          { runId, identity: runIdentities.get(runId) ?? null },
-          () => fallback.coding.remove(runId)
-        )
+          { runId, identity: runIdentities.get(runId) ?? null })
         runIdentities.delete(runId)
         return result
       },
-      sandbox: () => cmd('coding', 'sandbox', {}, () => fallback.coding.sandbox()),
+      sandbox: () => cmd('coding', 'sandbox', {}),
       capability: (model) =>
-        cmd('coding', 'capability', { model: model ?? null }, () => fallback.coding.capability(model)),
+        cmd('coding', 'capability', { model: model ?? null }),
       capabilityOf: (modelPath) =>
-        cmd('coding', 'capabilityOf', { modelPath }, () => fallback.coding.capabilityOf(modelPath)),
+        cmd('coding', 'capabilityOf', { modelPath }),
       evidence: (runId) =>
-        cmd('coding', 'evidence', { runId, identity: runIdentities.get(runId) ?? null }, () => fallback.coding.evidence(runId)),
+        cmd('coding', 'evidence', { runId, identity: runIdentities.get(runId) ?? null }),
       checkBaseline: (runId) =>
-        cmd('coding', 'checkBaseline', { runId, identity: runIdentities.get(runId) ?? null }, () =>
-          fallback.coding.checkBaseline(runId)
-        ),
-      measure: (model) => cmd('coding', 'measure', { model: model ?? null }, () => fallback.coding.measure(model)),
-      cancelMeasure: () => cmd('coding', 'cancelMeasure', {}, () => fallback.coding.cancelMeasure()),
-      measureState: () => cmd('coding', 'measureState', {}, () => fallback.coding.measureState()),
+        cmd('coding', 'checkBaseline', { runId, identity: runIdentities.get(runId) ?? null }),
+      measure: (model) => cmd('coding', 'measure', { model: model ?? null }),
+      cancelMeasure: () => cmd('coding', 'cancelMeasure', {}),
+      measureState: () => cmd('coding', 'measureState', {}),
       onMeasure: (cb) => on('coding', 'onMeasure', cb),
       onEvent: (cb) => on('coding', 'onEvent', cb),
       onRunsChanged: (cb) => on('coding', 'onRunsChanged', cb)
     },
     reader: {
-      open: (url) => cmd('reader', 'open', { url }, () => fallback.reader.open(url)),
-      close: () => cmd('reader', 'close', {}, () => fallback.reader.close()),
-      back: () => cmd('reader', 'back', {}, () => fallback.reader.back()),
-      setBounds: (bounds) => cmd('reader', 'setBounds', { bounds }, () => fallback.reader.setBounds(bounds)),
-      openExternal: (url) => cmd('reader', 'openExternal', { url }, () => fallback.reader.openExternal(url)),
-      decideHeld: (open) => cmd('reader', 'decideHeld', { open }, () => fallback.reader.decideHeld(open)),
+      open: (url) => cmd('reader', 'open', { url }),
+      close: () => cmd('reader', 'close', {}),
+      back: () => cmd('reader', 'back', {}),
+      setBounds: (bounds) => cmd('reader', 'setBounds', { bounds }),
+      openExternal: (url) => cmd('reader', 'openExternal', { url }),
+      decideHeld: (open) => cmd('reader', 'decideHeld', { open }),
       onChanged: (cb) => on('reader', 'onChanged', cb)
     },
     mcp: {
-      list: () => cmd('mcp', 'list', {}, () => fallback.mcp.list()),
-      save: (servers) => cmd('mcp', 'save', { servers }, () => fallback.mcp.save(servers)),
+      list: () => cmd('mcp', 'list', {}),
+      save: (servers) => cmd('mcp', 'save', { servers }),
       onChanged: (cb) => on('mcp', 'onChanged', cb)
     },
     search: {
-      getBackend: () => cmd('search', 'getBackend', {}, () => fallback.search.getBackend()),
-      setBackend: (url) => cmd('search', 'setBackend', { url }, () => fallback.search.setBackend(url))
+      getBackend: () => cmd('search', 'getBackend', {}),
+      setBackend: (url) => cmd('search', 'setBackend', { url })
     },
     tools: {
-      list: () => cmd('tools', 'list', {}, () => fallback.tools.list()),
+      list: () => cmd('tools', 'list', {}),
       run: (name, args, confirmed) =>
-        cmd('tools', 'run', { name, args, confirmed: confirmed ?? false }, () => fallback.tools.run(name, args, confirmed))
+        cmd('tools', 'run', { name, args, confirmed: confirmed ?? false })
     },
     chat: {
-      list: () => cmd('chat', 'list', {}, () => fallback.chat.list()),
-      get: (id) => cmd('chat', 'get', { id }, () => fallback.chat.get(id)),
+      list: () => cmd('chat', 'list', {}),
+      get: (id) => cmd('chat', 'get', { id }),
       create: (systemPrompt, tools) =>
-        cmd('chat', 'create', { systemPrompt: systemPrompt ?? '', tools: tools ?? [] }, () =>
-          fallback.chat.create(systemPrompt, tools)
-        ),
-      save: (conversation) => cmd('chat', 'save', { conversation }, () => fallback.chat.save(conversation)),
-      remove: (id) => cmd('chat', 'remove', { id }, () => fallback.chat.remove(id)),
-      search: (query) => cmd('chat', 'search', { query }, () => fallback.chat.search(query)),
-      export: (id, format) => cmd('chat', 'export', { id, format }, () => fallback.chat.export(id, format))
+        cmd('chat', 'create', { systemPrompt: systemPrompt ?? '', tools: tools ?? [] }),
+      save: (conversation) => cmd('chat', 'save', { conversation }),
+      remove: (id) => cmd('chat', 'remove', { id }),
+      search: (query) => cmd('chat', 'search', { query }),
+      export: (id, format) => cmd('chat', 'export', { id, format })
     },
     localApi: {
-      get: () => cmd('localApi', 'get', {}, () => fallback.localApi.get()),
-      set: (api) => cmd('localApi', 'set', { api }, () => fallback.localApi.set(api)),
-      lanAddresses: () => cmd('localApi', 'lanAddresses', {}, () => fallback.localApi.lanAddresses())
+      get: () => cmd('localApi', 'get', {}),
+      set: (api) => cmd('localApi', 'set', { api }),
+      lanAddresses: () => cmd('localApi', 'lanAddresses', {})
     },
     presets: {
-      list: () => cmd('presets', 'list', {}, () => fallback.presets.list()),
-      save: (presets) => cmd('presets', 'save', { presets }, () => fallback.presets.save(presets))
+      list: () => cmd('presets', 'list', {}),
+      save: (presets) => cmd('presets', 'save', { presets })
     },
     settings: {
-      theme: () => cmd('settings', 'theme', {}, () => fallback.settings.theme()),
-      setTheme: (theme) => cmd('settings', 'setTheme', { theme }, () => fallback.settings.setTheme(theme)),
-      memory: () => cmd('settings', 'memory', {}, () => fallback.settings.memory()),
-      setMemory: (notes) => cmd('settings', 'setMemory', { notes }, () => fallback.settings.setMemory(notes))
+      theme: () => cmd('settings', 'theme', {}),
+      setTheme: (theme) => cmd('settings', 'setTheme', { theme }),
+      memory: () => cmd('settings', 'memory', {}),
+      setMemory: (notes) => cmd('settings', 'setMemory', { notes })
     },
     network: {
-      get: () => cmd('network', 'get', {}, () => fallback.network.get()),
-      setOffline: (offline) => cmd('network', 'setOffline', { offline }, () => fallback.network.setOffline(offline)),
+      get: () => cmd('network', 'get', {}),
+      setOffline: (offline) => cmd('network', 'setOffline', { offline }),
       onChanged: (cb) => on('network', 'onChanged', cb)
     },
     dialog: {
-      pickModelFile: () => cmd('dialog', 'pickModelFile', {}, () => fallback.dialog.pickModelFile()),
-      pickModelDir: () => cmd('dialog', 'pickModelDir', {}, () => fallback.dialog.pickModelDir())
+      pickModelFile: () => cmd('dialog', 'pickModelFile', {}),
+      pickModelDir: () => cmd('dialog', 'pickModelDir', {})
     }
   }
 }

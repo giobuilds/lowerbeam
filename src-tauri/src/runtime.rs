@@ -41,6 +41,23 @@ pub fn persist_mcp_servers(settings: &SettingsStore, configs: &[crate::mcp::McpS
     let _ = settings.patch(&json!({ "mcpServers": configs }));
 }
 
+/// Holds a "one at a time" flag, and lets go of it however the work ends:
+/// returned, failed or unwound. A flag left set would refuse every later try
+/// until the app was restarted.
+struct Running<'a>(&'a AtomicBool);
+
+impl<'a> Running<'a> {
+    fn claim(flag: &'a AtomicBool) -> Option<Self> {
+        (!flag.swap(true, Ordering::SeqCst)).then_some(Self(flag))
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 pub struct Runtime {
     pub supervisor: Supervisor,
     pub discovered: Mutex<Vec<BinaryInfo>>,
@@ -620,13 +637,11 @@ impl Runtime {
             return Err(crate::network::OFFLINE_MESSAGE.into());
         }
         self.assert_stopped()?;
-        if self.download_running.swap(true, Ordering::SeqCst) {
-            return Err("A download is already running.".into());
-        }
+        let _running = Running::claim(&self.download_running).ok_or("A download is already running.")?;
         self.download_cancel.store(false, Ordering::SeqCst);
         self.offline.store(network.is_offline(), Ordering::SeqCst);
         let hold = network.hold(crate::network::NetReason::Llama);
-        let result = (|| {
+        {
             let _hold = hold?;
             let client = ReleaseClient::github(self.offline.clone(), self.download_cancel.clone());
             let last = std::sync::Mutex::new(0u64);
@@ -651,9 +666,7 @@ impl Runtime {
                 &installed.digest,
             )?;
             self.place_binary(installed.binary)
-        })();
-        self.download_running.store(false, Ordering::SeqCst);
-        result
+        }
     }
 
     fn place_binary(&self, binary: BinaryInfo) -> Result<BinarySelection, String> {
@@ -698,11 +711,9 @@ impl Runtime {
         if self.llama_update_view(settings)["offerTag"].is_null() {
             return Err("No newer official build is available.".into());
         }
-        if self.download_running.swap(true, Ordering::SeqCst) {
-            return Err("A download is already running.".into());
-        }
+        let _running = Running::claim(&self.download_running).ok_or("A download is already running.")?;
         self.download_cancel.store(false, Ordering::SeqCst);
-        let result = (|| {
+        {
             let _hold = network.hold(crate::network::NetReason::Llama)?;
             let client = ReleaseClient::github(self.offline.clone(), self.download_cancel.clone());
             let asset = client.resolve(&managed.backend, "pinned")?;
@@ -726,9 +737,7 @@ impl Runtime {
             settings.patch(&crate::llama_update::after_install(&managed))?;
             remember_managed_build(settings, &installed.tag, &installed.backend, &installed.llama_path.to_string_lossy(), &installed.digest)?;
             self.place_binary(installed.binary)
-        })();
-        self.download_running.store(false, Ordering::SeqCst);
-        result
+        }
     }
 
     /// Select the build an update replaced. It is already on disk, so this
@@ -852,6 +861,20 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lb-rt-{label}-{}-{}", std::process::id(), crate::logs::now_ms()));
         std::fs::create_dir_all(&dir).unwrap();
         (Arc::new(SettingsStore::open(dir.join("settings.json"))), dir)
+    }
+
+    #[test]
+    fn a_download_that_unwinds_does_not_block_the_next_one() {
+        let flag = AtomicBool::new(false);
+        let held = Running::claim(&flag).unwrap();
+        assert!(Running::claim(&flag).is_none(), "one at a time");
+        drop(held);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _running = Running::claim(&flag).unwrap();
+            panic!("mid-download");
+        }));
+        assert!(unwound.is_err());
+        assert!(Running::claim(&flag).is_some());
     }
 
     /// The MCP list was written to the file beside the settings store, so the

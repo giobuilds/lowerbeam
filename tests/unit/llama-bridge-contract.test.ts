@@ -6,7 +6,6 @@ import {
   SHELL_INFO_COMMAND,
   bridgeCommand,
   bridgeEvent,
-  isUnimplementedCommand,
   unwrapBridge,
   type LlamaGuiApi,
   type ShellInfo
@@ -217,8 +216,7 @@ function transport(invoke: BridgeTransport['invoke'], listen?: BridgeTransport['
 const declared = interfaceMethods(readFileSync(join(root, 'src/shared/llamaApi.ts'), 'utf8'))
 const mock = createLlamaMock()
 const tauri = createTauriLlama({
-  transport: transport(async () => ({ ok: true, value: null })),
-  live: new Set()
+  transport: transport(async () => ({ ok: true, value: null }))
 })
 assert.ok(declared.size > 100, `interface only declared ${declared.size} methods`)
 ok(`LlamaGuiApi declares ${declared.size} methods`)
@@ -269,29 +267,22 @@ ok('command and event names follow one rule')
 
 assert.equal(unwrapBridge({ ok: true, value: 7 }), 7)
 assert.throws(() => unwrapBridge({ ok: false, error: 'nope' }), /nope/)
-assert.equal(isUnimplementedCommand('command server_status not found'), true)
-assert.equal(isUnimplementedCommand('server_status not allowed on window main'), true)
-assert.equal(isUnimplementedCommand(new Error('model not found')), false)
-ok('the ok envelope unwraps, and a missing command is not a page error')
+ok('the ok envelope unwraps, and an error in it is thrown')
 
 const seen: { command: string; args: Record<string, unknown> }[] = []
 const heard: string[] = []
 const closed: string[] = []
-const allLive = new Set<string>([SHELL_INFO_COMMAND])
 const expectedCommands = new Set<string>([SHELL_INFO_COMMAND])
 const expectedEvents = new Set<string>()
 for (const path of declared) {
   const [group, method] = path.split('.') as [string, string]
   if (/^on[A-Z]/.test(method)) expectedEvents.add(bridgeEvent(group, method))
   else {
-    const command = bridgeCommand(group, method)
-    expectedCommands.add(command)
-    allLive.add(command)
+    expectedCommands.add(bridgeCommand(group, method))
   }
 }
 const about = await createLlamaMock().app.about()
 const wired = createTauriLlama({
-  live: allLive,
   transport: transport(
     async (command, args) => {
       seen.push({ command, args })
@@ -334,6 +325,27 @@ const start = seen.find((call) => call.command === 'server_start')
 assert.deepEqual(start?.args, { config: undefined })
 ok('every method invokes its command name and every subscription listens to its event')
 
+// The other half of the contract is what Rust registers and what each command takes.
+const rust = ['commands.rs', 'commands_phase5.rs', 'bridge.rs']
+  .map((file) => readFileSync(join(root, 'src-tauri/src', file), 'utf8'))
+  .join('\n')
+const handler = /generate_handler!\[([\s\S]*?)\]/.exec(readFileSync(join(root, 'src-tauri/src/lib.rs'), 'utf8'))?.[1] ?? ''
+const registered = new Set([...handler.matchAll(/(\w+)\s*,/g)].map((m) => m[1] ?? ''))
+for (const { command, args } of seen) {
+  assert.ok(registered.has(command), `${command} is not registered in lib.rs`)
+  const params = new RegExp(`fn ${command}\\(([\\s\\S]*?)\\) ->`).exec(rust)?.[1]
+  assert.notEqual(params, undefined, `${command} has no Rust function`)
+  const takes = [...(params ?? '').matchAll(/(\w+):\s*([^,]*(?:<[^>]*>)?)/g)]
+    .filter(([, , type]) => !/^(State|AppHandle|WebviewWindow)\b/.test(type ?? ''))
+    .map(([, name, type]) => ({
+      name: (name ?? '').replace(/_(\w)/g, (_, c: string) => c.toUpperCase()),
+      optional: (type ?? '').startsWith('Option')
+    }))
+  for (const key of Object.keys(args)) assert.ok(takes.some((t) => t.name === key), `${command} is sent ${key}, which it does not take`)
+  for (const t of takes) assert.ok(t.optional || t.name in args, `${command} needs ${t.name}, which is not sent`)
+}
+ok('every command is registered in Rust, and is sent the arguments it takes')
+
 let stray = 0
 const quiet = createTauriLlama({
   transport: transport(async (command) => {
@@ -356,18 +368,21 @@ assert.equal(probed.name, 'Lowerbeam')
 assert.equal(stray, 4)
 ok('live Phase 3, Phase 4, and Phase 5 commands invoke, and about() performs the live shell_info invoke')
 
-const missing = createTauriLlama({
-  live: new Set(['server_status', SHELL_INFO_COMMAND]),
-  transport: transport(async (command) => {
-    throw `command ${command} not found`
+// Tauri's own rejections, and a refusal from Rust that happens to read like one.
+for (const said of ['command downloads_start not found', 'That path is not allowed', 'server_status not allowed on window main']) {
+  const refusing = createTauriLlama({
+    transport: transport(async () => {
+      throw said
+    })
   })
-})
-assert.equal((await missing.server.status()).phase, 'stopped')
-assert.equal((await missing.app.about()).version.includes('phase0'), true)
-ok('a command the binary does not have falls back to the mock')
+  const is = (err: unknown): boolean => err instanceof Error && err.message === said
+  await assert.rejects(refusing.downloads.start('r', 'f', 1), is)
+  await assert.rejects(refusing.server.status(), is)
+  await assert.rejects(refusing.app.about(), is)
+}
+ok('a native rejection reaches the page as an Error with its words, never as a mock answer')
 
 const failing = createTauriLlama({
-  live: new Set(['server_status', SHELL_INFO_COMMAND]),
   transport: transport(async (command) => {
     if (command === 'server_status') return { ok: false, error: 'down' }
     return { ok: true, value: SHELL }
@@ -378,7 +393,6 @@ ok('an ok:false envelope rejects with the error string')
 
 const stopped = await createLlamaMock().server.status()
 const ready = createTauriLlama({
-  live: new Set(['server_status']),
   transport: transport(async (command, args) => {
     assert.equal(command, 'server_status')
     assert.deepEqual(args, {})

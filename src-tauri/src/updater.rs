@@ -141,16 +141,15 @@ impl Updater {
             return self.state();
         }
         {
-            let current = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if current.phase == "downloading" || current.phase == "ready" {
+            // One lock for the look and the change, so two checks cannot both start.
+            let mut current = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(current.phase.as_str(), "checking" | "downloading" | "ready") {
                 return current.clone();
             }
+            current.phase = "checking".into();
+            current.error = None;
         }
-        self.set(UpdateState {
-            phase: "checking".into(),
-            error: None,
-            ..self.state()
-        });
+        let _checking = Checking(self);
         let endpoint = test_feed().unwrap_or_else(|| LATEST_API.to_string());
         match (self.fetch)(&endpoint) {
             Ok(body) => {
@@ -214,7 +213,20 @@ impl Updater {
     }
 }
 
-fn fetch_latest(url: &str) -> Result<Value, String> {
+/// A check that ends without an answer says so, rather than "checking" for good.
+struct Checking<'a>(&'a Updater);
+
+impl Drop for Checking<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.phase == "checking" {
+            state.phase = "error".into();
+            state.error = Some("The update check stopped before it finished.".into());
+        }
+    }
+}
+
+pub(crate) fn fetch_latest(url: &str) -> Result<Value, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))
         .user_agent(format!("Lowerbeam/{}", env!("CARGO_PKG_VERSION")))
@@ -250,6 +262,20 @@ mod tests {
         let state = updater.check();
         assert!(!hits.load(Ordering::SeqCst), "offline check reached the network");
         assert_eq!(state.phase, "idle");
+    }
+
+    #[test]
+    fn a_check_that_unwinds_is_an_error_and_can_be_tried_again() {
+        let first = AtomicBool::new(true);
+        let updater = Updater::with_fetch(true, Arc::new(AtomicBool::new(false)), true, move |_| {
+            if first.swap(false, Ordering::SeqCst) {
+                panic!("mid-check");
+            }
+            Ok(json!({ "tag_name": "v9.9.9" }))
+        });
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| updater.check())).is_err());
+        assert_eq!(updater.state().phase, "error");
+        assert_eq!(updater.check().phase, "available");
     }
 
     #[test]

@@ -37,6 +37,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Web search, reading a page, MCP tools over HTTP, installing or updating the official llama.cpp and checking for an app update no longer run where they can stall the rest of the app, or panic in a development build. Loading a model, health checks, file dialogs and coding actions moved off the same threads.
+- An update check or a llama.cpp install that stops unexpectedly no longer leaves the app saying it is still checking, or refusing the next download until a restart.
+- A slow MCP tool no longer holds up the MCP settings while it runs.
+- When the app refuses something, the window shows the reason. Some refusals were answered with made-up results meant for interface development, so a download could look cancelled when it had been refused.
 - Undo in Coding restores the right file. Two changed files whose paths differed only by `/` and `__` shared one backup, so Undo put the wrong contents in one of them.
 - Applying a coding run again after some files were left alone, or undoing one after editing a file, no longer loses the saved originals. Undo stays available until every file is back, including when only part of a run was applied.
 - Applying a coding run backs up and checks each original before touching the project, and replaces files whole, so a full disk or a crash partway cannot leave a half-written file or one that cannot be undone. File permissions are kept.
