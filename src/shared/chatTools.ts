@@ -10,6 +10,8 @@
  */
 
 import type { ToolDefinition } from './types.js'
+import type { StreamedToolCall } from './chatClient.js'
+import { CREATE_FILE } from './chatFiles.js'
 
 export type ServerToggleState = 'on' | 'off' | 'mixed'
 
@@ -90,15 +92,42 @@ export function setServerTools(
 
 /**
  * The tools a reply will declare. A constrained reply gets none: llama.cpp
- * does not decode under a grammar and offer tools in one request.
+ * does not decode under a grammar and offer tools in one request. Writing files
+ * is on without anyone asking, so a model whose template has no tools is not
+ * offered it: llama.cpp would force its replies into a format of its own.
  */
 export function declaredToolsForReply(
   available: readonly ToolDefinition[],
   chosen: readonly string[],
-  constrained: boolean
+  constrained: boolean,
+  modelCallsTools = true
 ): ToolDefinition[] {
   if (constrained) return []
-  return available.filter((tool) => chosen.includes(tool.name))
+  return available.filter((tool) => chosen.includes(tool.name) && (modelCallsTools || tool.name !== CREATE_FILE))
+}
+
+/**
+ * The tools a new chat starts with: those of the chat it was opened from, and
+ * writing files, which reaches neither the network nor the disk.
+ */
+export function toolsForNewChat(from: readonly string[]): string[] {
+  return from.includes(CREATE_FILE) ? [...from] : [...from, CREATE_FILE]
+}
+
+/** Whether a call's arguments are the object they should be. A reply cut off mid-call leaves half of one. */
+export function readableArguments(argumentsJson: string): boolean {
+  if (!argumentsJson.trim()) return true
+  try {
+    const value: unknown = JSON.parse(argumentsJson)
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+  } catch {
+    return false
+  }
+}
+
+/** Calls as the server can take them back: it refuses a whole conversation over one broken call. */
+export function sendableCalls(calls: readonly StreamedToolCall[]): StreamedToolCall[] {
+  return calls.map((call) => (call.argumentsJson.trim() && readableArguments(call.argumentsJson) ? call : { ...call, argumentsJson: '{}' }))
 }
 
 /**

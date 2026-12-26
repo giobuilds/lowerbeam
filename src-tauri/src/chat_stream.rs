@@ -301,6 +301,9 @@ fn handle_payload(
                 existing.id = id.to_string();
             }
             if let Some(name) = fragment.pointer("/function/name").and_then(Value::as_str) {
+                if existing.name.is_empty() && !name.is_empty() {
+                    emit("chat:stream-tool", json!({ "streamId": stream_id, "name": name }));
+                }
                 existing.name = name.to_string();
             }
             if let Some(args) = fragment.pointer("/function/arguments").and_then(Value::as_str) {
@@ -604,6 +607,17 @@ mod tests {
     }
 
     /// Fragments of several calls arrive interleaved, each naming its index.
+    #[test]
+    fn a_tool_call_is_announced_once_when_it_begins() {
+        let mut state = StreamState::default();
+        let mut said = Vec::new();
+        for function in [r#"{"name":"create_file","arguments":""}"#, r##"{"arguments":"{\"name\""}"##, r#"{"name":"create_file","arguments":":1}"}"#] {
+            let payload = format!(r#"{{"choices":[{{"delta":{{"tool_calls":[{{"index":0,"function":{function}}}]}}}}]}}"#);
+            handle_payload("s", &payload, &mut state, &mut |event, value| said.push((event.to_string(), value))).unwrap();
+        }
+        assert_eq!(said, vec![("chat:stream-tool".to_string(), json!({ "streamId": "s", "name": "create_file" }))]);
+    }
+
     #[test]
     fn tool_calls_are_handed_over_in_the_order_asked() {
         let mut state = StreamState::default();

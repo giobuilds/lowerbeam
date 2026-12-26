@@ -62,6 +62,7 @@
     "allow-chat-remove",
     "allow-chat-search",
     "allow-chat-export",
+    "allow-chat-save-file",
     "allow-chat-stream-start",
     "allow-chat-stream-abort",
     "allow-mcp-list",

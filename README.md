@@ -45,7 +45,7 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 | **Server** | Launch llama.cpp, live log, GPU temperature, power, clock and VRAM, crash hints, binary check that actually generates tokens |
 | **Local API** | OpenAI-compatible endpoint for editors and agents. `lowerbeam serve` starts the last launched model with no window |
 | **Models** | Scan GGUF on disk, VRAM estimate (or `--fit`), remembered launch settings. A shared profile is only a starting point |
-| **Chat** | Streaming markdown, search/export, images, JSON/GBNF constraints, compaction |
+| **Chat** | Streaming markdown, files the model writes for you to download, search/export, images, JSON/GBNF constraints, compaction |
 | **Downloads** | Hugging Face search with fit and rough speed before you pull |
 | **Coding** | Inspect a project, or edit in a copy you review and apply; optional sandboxed *Edit and run*. `lowerbeam run --task "..."` does a run from the terminal |
 | **MCP** | Extra tools from stdin/stdout MCP servers |

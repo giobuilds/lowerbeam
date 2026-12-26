@@ -1,0 +1,55 @@
+import { useMemo, useState } from 'react'
+import { fileSize, isMarkdown, type ChatFile } from '@shared/chatFiles.js'
+import { renderMarkdown } from '../api/markdown.js'
+
+/** Ask where to save a file, and say how it went. */
+export function useSaveFile(): { note: { text: string; failed: boolean } | null; save: (file: ChatFile) => Promise<void> } {
+  const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null)
+  const save = async (file: ChatFile): Promise<void> => {
+    try {
+      const path = await window.llama.chat.saveFile(file.name, file.content)
+      if (path) setNote({ text: `Saved to ${path}`, failed: false })
+    } catch (err) {
+      setNote({ text: `Could not save it: ${(err as Error).message}`, failed: true })
+    }
+  }
+  return { note, save }
+}
+
+/** A file the model wrote. It is in the chat only, until it is downloaded. */
+export function FileCard({ file }: { file: ChatFile }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const { note, save } = useSaveFile()
+  const html = useMemo(() => (open && isMarkdown(file.name) ? renderMarkdown(file.content) : null), [open, file])
+
+  return (
+    <div className="mt-2 rounded border border-edge bg-ink/50 px-3 py-2">
+      <div className="flex items-center gap-3 text-xs">
+        <span className="min-w-0 flex-1 truncate font-medium text-slate-200" title={file.name}>{file.name}</span>
+        <span className="shrink-0 text-[11px] text-muted">{fileSize(file.content)}</span>
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="shrink-0 text-muted hover:text-accent">
+          {open ? 'Hide' : 'Preview'}
+        </button>
+        <button
+          type="button"
+          onClick={() => void save(file)}
+          className="shrink-0 rounded border border-edge px-2 py-1 text-slate-200 hover:border-accent"
+        >
+          Download
+        </button>
+      </div>
+      {note && (
+        <p role="status" className={`mt-1 truncate text-[11px] ${note.failed ? 'text-rose-300' : 'text-muted'}`} title={note.text}>
+          {note.text}
+        </p>
+      )}
+      {open &&
+        (html !== null ? (
+          // Sanitised in renderMarkdown, like a reply.
+          <div className="markdown mt-2 max-h-96 overflow-auto rounded bg-ink p-3 text-sm text-slate-100" dangerouslySetInnerHTML={{ __html: html }} />
+        ) : (
+          <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-ink p-3 text-[11px] text-slate-200">{file.content}</pre>
+        ))}
+    </div>
+  )
+}

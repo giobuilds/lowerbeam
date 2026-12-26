@@ -25,10 +25,13 @@ import { declinedMcpCall, isMcpTool, mcpDecisions } from '@shared/mcpConfirm.js'
 import {
   declaredToolsForReply,
   mcpServerId,
+  readableArguments,
   refusedToolCall,
+  sendableCalls,
   serverToggleState,
   setServerTools,
-  toggleToolName
+  toggleToolName,
+  toolsForNewChat
 } from '@shared/chatTools.js'
 import {
   HELD_THIS_STEP,
@@ -218,7 +221,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   create() {
     creating ??= (async () => {
-      const created = await window.llama.chat.create('', activeConversation(get())?.tools ?? [])
+      const created = await window.llama.chat.create('', toolsForNewChat(activeConversation(get())?.tools ?? []))
       set({ byId: { ...get().byId, [created.id]: created }, activeId: created.id, error: null })
       await refreshList(set)
     })().finally(() => {
@@ -594,16 +597,14 @@ async function runToolCall(
   call: StreamedToolCall,
   confirmed = false
 ): Promise<{ ok: boolean; summary: string; content: string; sources?: ToolCallView['sources'] }> {
-  let args: Record<string, unknown> = {}
-  try {
-    args = call.argumentsJson ? (JSON.parse(call.argumentsJson) as Record<string, unknown>) : {}
-  } catch {
+  if (!readableArguments(call.argumentsJson)) {
     return {
       ok: false,
       summary: `${call.name}: arguments could not be read`,
-      content: 'The arguments were not valid JSON. Try the call again with simpler arguments.'
+      content: 'The arguments were not valid JSON, or the reply was cut off before they ended. Try the call again with shorter arguments.'
     }
   }
+  const args = JSON.parse(call.argumentsJson.trim() || '{}') as Record<string, unknown>
   try {
     return await window.llama.tools.run(call.name, args, confirmed)
   } catch (err) {
@@ -764,7 +765,7 @@ async function runCompletion(
   // is sent with every request whether or not it is used. The list is taken
   // from this conversation, not whichever chat is on screen, and kept for
   // every round of the reply so the prompt prefix stays cacheable.
-  const enabled = declaredToolsForReply(declaredAvailable, declaredChosen, Boolean(constraint))
+  const enabled = declaredToolsForReply(declaredAvailable, declaredChosen, Boolean(constraint), served.supportsTools)
   const toolSpec = enabled.map((t) => ({
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.parameters }
@@ -774,6 +775,7 @@ async function runCompletion(
   for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
     let requested: StreamedToolCall[] = []
     let failed = false
+    const starting: ToolCallView[] = []
     // The round that used to stop with an error is one more generation,
     // with nothing to call, so the person gets an answer from what came back.
     // Search budget is enforced when a call arrives, not by dropping
@@ -796,8 +798,14 @@ async function runCompletion(
           reasoning += text
           apply({ reasoning })
         },
+        // Shown from its first word: a long file is a while in the writing.
+        onToolStart: (name) => {
+          starting.push({ id: `starting-${round}-${starting.length}`, name, argumentsJson: '' })
+          apply({ toolCalls: [...toolCalls, ...starting] })
+        },
         onDone: ({ tokensPerSecond, model, toolCalls: calls, usage, finishReason }) => {
           requested = calls.filter((c) => c.name)
+          if (starting.length) apply({ toolCalls: [...toolCalls] })
           // The first reply after a restore says whether it helped.
           if (round === 0 && placed?.restored && usage) void window.llama.slots.report(conversationId, usage.cacheTokens).catch(() => {})
           // "length" with no max_tokens of our own means the window filled:
@@ -816,6 +824,7 @@ async function runCompletion(
         },
         onError: (message) => {
           failed = true
+          if (starting.length) apply({ toolCalls: [...toolCalls] })
           promptTooLong = /exceed(s|_)?.{0,20}context size/i.test(message)
           if (promptTooLong && !afterCompaction) return
           apply({ content, error: message })
@@ -835,7 +844,7 @@ async function runCompletion(
     toolCalls.push(...entries)
     apply({ toolCalls: [...toolCalls] })
 
-    turns.push({ role: 'assistant', content, toolCalls: requested })
+    turns.push({ role: 'assistant', content, toolCalls: sendableCalls(requested) })
 
     // Only what this round offered may run, whatever the model asks for.
     const offered = new Set(roundSpec.map((spec) => spec.function.name))

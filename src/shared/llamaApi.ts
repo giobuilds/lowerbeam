@@ -268,6 +268,8 @@ export interface LlamaGuiApi {
     remove: (id: string) => Promise<null>
     search: (query: string) => Promise<ConversationSearchHitView[]>
     export: (id: string, format: 'md' | 'json') => Promise<string | null>
+    /** Ask where to put a text file, and write it there. Null when the person cancels. */
+    saveFile: (name: string, content: string) => Promise<string | null>
   }
   localApi: {
     get: () => Promise<LocalApiSettings>

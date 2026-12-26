@@ -230,6 +230,12 @@ pub fn conversation_markdown(conversation: &Value) -> String {
                         Some(summary) => lines.push(format!("- `{name}`: {summary}")),
                         None => lines.push(format!("- `{name}`")),
                     }
+                    if let Some(file) = written_file(call) {
+                        // A fence longer than any in the file, so the file cannot close it.
+                        let longest = file.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+                        let fence = "`".repeat(longest.max(2) + 1);
+                        lines.extend([String::new(), fence.clone(), file.trim_end().to_string(), fence]);
+                    }
                 }
                 if !calls.is_empty() {
                     lines.push(String::new());
@@ -254,6 +260,15 @@ pub fn conversation_markdown(conversation: &Value) -> String {
     let joined = lines.join("\n");
     let collapsed = collapse_blank_lines(&joined);
     format!("{}\n", collapsed.trim_end())
+}
+
+/// The text of a file a `create_file` call made.
+fn written_file(call: &Value) -> Option<String> {
+    if call.get("name")?.as_str()? != "create_file" || call.get("ok")? != &json!(true) {
+        return None;
+    }
+    let args: Value = serde_json::from_str(call.get("argumentsJson")?.as_str()?).ok()?;
+    Some(args.get("content")?.as_str()?.to_string())
 }
 
 pub fn export_file_name(title: &str, ext: &str) -> String {
@@ -765,5 +780,14 @@ mod tests {
         assert_eq!(match_conversation(&conversation, "lantern notes").unwrap().0, "title");
         assert_eq!(match_conversation(&conversation, "brass hook").unwrap().0, "message");
         assert!(match_conversation(&conversation, "missing").is_none());
+    }
+
+    #[test]
+    fn a_markdown_export_holds_the_files_the_model_wrote() {
+        let call = |ok: bool| json!({ "id": "c", "name": "create_file", "ok": ok, "summary": "Wrote a.md",
+            "argumentsJson": json!({ "name": "a.md", "content": "# A\n```\ncode\n```\n" }).to_string() });
+        let export = |ok: bool| conversation_markdown(&json!({ "title": "T", "createdAt": 0, "messages": [{ "role": "assistant", "content": "Done.", "toolCalls": [call(ok)] }] }));
+        assert!(export(true).contains("- `create_file`: Wrote a.md\n\n````\n# A\n```\ncode\n```\n````\n\nDone."), "{}", export(true));
+        assert!(!export(false).contains("# A"));
     }
 }

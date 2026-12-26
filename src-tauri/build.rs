@@ -58,6 +58,7 @@ fn main() {
             "chat_remove",
             "chat_search",
             "chat_export",
+            "chat_save_file",
             "chat_stream_start",
             "chat_stream_abort",
             "mcp_list",

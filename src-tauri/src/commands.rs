@@ -640,6 +640,20 @@ pub async fn chat_export(app: AppHandle, id: String, format: String) -> Value {
 }
 
 #[tauri::command(async)]
+pub async fn chat_save_file(app: AppHandle, name: String, content: String) -> Value {
+    blocking(app, move |_, _| {
+        // The page cleans the name; a folder in it must not reach the dialog either way.
+        let name = std::path::Path::new(&name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.md".into());
+        let picked = rfd::FileDialog::new().set_title("Save file").set_file_name(&name).save_file();
+        from_result(match picked {
+            Some(path) => crate::phase5::save_text(&path, &content).map(|path| json!(path)),
+            None => Ok(Value::Null),
+        })
+    })
+    .await
+}
+
+#[tauri::command(async)]
 pub fn chat_stream_start(app: AppHandle, state: State<AppState>, request: Value) -> Value {
     // The caller has already prepared the model and selected its endpoint
     // (and possibly a slot). A second Auto-speculation switch here could

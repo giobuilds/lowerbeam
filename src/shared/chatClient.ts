@@ -23,6 +23,8 @@ export interface StreamCallbacks {
   onDelta: (text: string) => void
   /** Reasoning models emit thinking separately from the answer. */
   onReasoning?: (text: string) => void
+  /** A tool call has begun. Its arguments follow, and for a file that takes a while. */
+  onToolStart?: (name: string) => void
   onDone: (info: {
     tokensPerSecond: number | null
     model: string | null
@@ -276,6 +278,7 @@ export async function streamChat(
           for (const fragment of delta?.tool_calls ?? []) {
             const index = fragment.index ?? 0
             const existing = toolCalls.get(index) ?? { id: '', name: '', argumentsJson: '' }
+            if (!existing.name && fragment.function?.name) cb.onToolStart?.(fragment.function.name)
             toolCalls.set(index, {
               id: fragment.id ?? existing.id,
               name: fragment.function?.name ?? existing.name,
@@ -332,8 +335,9 @@ async function streamChatViaTauri(
     settled = true
     resolveDone()
   }
-  const pending: Array<{ streamId: string; kind: 'delta' | 'reasoning' | 'done' | 'error'; payload: unknown }> = []
-  const apply = (kind: 'delta' | 'reasoning' | 'done' | 'error', payload: { streamId?: string; text?: string; message?: string; tokensPerSecond?: number | null; model?: string | null; toolCalls?: StreamedToolCall[]; usage?: TokenUsage | null; finishReason?: string | null }): void => {
+  type Kind = 'delta' | 'reasoning' | 'tool' | 'done' | 'error'
+  const pending: Array<{ streamId: string; kind: Kind; payload: unknown }> = []
+  const apply = (kind: Kind, payload: { streamId?: string; text?: string; name?: string; message?: string; tokensPerSecond?: number | null; model?: string | null; toolCalls?: StreamedToolCall[]; usage?: TokenUsage | null; finishReason?: string | null }): void => {
     if (!streamId) {
       pending.push({ streamId: payload.streamId ?? '', kind, payload })
       return
@@ -341,6 +345,7 @@ async function streamChatViaTauri(
     if (payload.streamId !== streamId) return
     if (kind === 'delta' && payload.text) cb.onDelta(payload.text)
     if (kind === 'reasoning' && payload.text) cb.onReasoning?.(payload.text)
+    if (kind === 'tool' && payload.name) cb.onToolStart?.(payload.name)
     if (kind === 'done') {
       cb.onDone({
         tokensPerSecond: payload.tokensPerSecond ?? null,
@@ -358,6 +363,7 @@ async function streamChatViaTauri(
   }
   const offDelta = await listen<{ streamId: string; text: string }>('chat:stream-delta', (event) => apply('delta', event.payload))
   const offReasoning = await listen<{ streamId: string; text: string }>('chat:stream-reasoning', (event) => apply('reasoning', event.payload))
+  const offTool = await listen<{ streamId: string; name: string }>('chat:stream-tool', (event) => apply('tool', event.payload))
   const offDone = await listen<{
     streamId: string
     tokensPerSecond: number | null
@@ -394,6 +400,7 @@ async function streamChatViaTauri(
   } finally {
     offDelta()
     offReasoning()
+    offTool()
     offDone()
     offError()
   }
