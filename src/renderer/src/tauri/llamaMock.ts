@@ -542,6 +542,7 @@ export function createLlamaMock(): LlamaGuiApi {
       },
       search: async (_query: string) => canned([]),
       export: async (_id: string, _format: 'md' | 'json'): Promise<string | null> => canned(null),
+      ask: async (_request: unknown): Promise<number> => canned(0),
       saveFile: async (_name: string, _content: string): Promise<string | null> => canned(null),
       savePdf: async (_name: string, _html: string): Promise<string | null> => canned(null)
     },

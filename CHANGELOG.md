@@ -32,6 +32,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Chat can write files. Ask for a Markdown, CSV, HTML or other text file and it appears in the reply with a preview and a Download button; nothing is saved until you choose where. It is on in new chats, for models that can use tools, and can be turned off under Tools. Any reply can also be saved with *Save as file*.
 - Ask Chat for a PDF and you get one to download. Any reply or Markdown file can also be saved with *Save as PDF*. It is made on your computer, with your own fonts, and loads nothing from the internet.
 - A **Search** button in Chat. It sends your message and has the model search the web before it answers. Press it while the model is thinking or writing and it stops, searches, and answers from what it found. *Search the web* under the last reply answers that one again. It works for that reply only, without turning web search on for the chat.
+- Web search can be set to **Auto** in a chat's settings. Lowerbeam checks each message on your computer, has the model search when the answer may be new, live or local, and shows why it did. When a message does not need it, a search the model tries is not sent. It is off until you choose it, and it will not always be right: *Search* covers what it misses.
 
 ### Changed
 

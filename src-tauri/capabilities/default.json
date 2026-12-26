@@ -62,6 +62,7 @@
     "allow-chat-remove",
     "allow-chat-search",
     "allow-chat-export",
+    "allow-chat-ask",
     "allow-chat-save-file",
     "allow-chat-save-pdf",
     "allow-chat-stream-start",

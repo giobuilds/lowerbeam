@@ -13,7 +13,7 @@ import { useChatStore } from '../../src/renderer/src/state/chatStore.js'
 import { useServerStore } from '../../src/renderer/src/state/serverStore.js'
 import { createLlamaMock } from '../../src/renderer/src/tauri/llamaMock.js'
 
-type Request = { messages: Array<{ role: string; content: string }>; tools?: unknown[] }
+type Request = { messages: Array<{ role: string; content: string }>; tools?: unknown[]; id_slot?: number }
 type Call = { id: string; name: string; args?: unknown }
 type Answer = { text?: string; calls?: Call[] }
 
@@ -283,6 +283,54 @@ await check('Search while offline says so and stops nothing', async () => {
   bridge.network.get = get
   assert.match(store().error ?? '', /offline/)
   assert.deepEqual([said(id), requests.length], [['q', 'old'], 0])
+})
+
+console.log('\nweb search on Auto')
+const searchesOnce = async (_request: Request, nth: number): Promise<Answer> =>
+  nth === 1 ? { calls: [{ id: 's1', name: 'web_search', args: { query: 'q' } }] } : { text: 'Answer.' }
+await check('a message that needs it is sent with the nudge, and the search says why', async () => {
+  const id = start({ tools: ['web_search:auto'] })
+  model = searchesOnce
+  await store().send('Arduino UNO Q ideas')
+  assert.match(requests[0]!.messages.at(-1)!.content, /Call web_search before you answer/)
+  assert.equal(requests[0]!.tools?.length, 2)
+  assert.deepEqual(ran, ['web_search'])
+  assert.match(calls(id)[0]!.reason ?? '', /version or model/)
+  assert.equal(said(id)[0], 'Arduino UNO Q ideas')
+})
+await check('a message that does not is left alone, and a search the model tries is not sent', async () => {
+  const id = start({ tools: ['web_search:auto'] })
+  model = searchesOnce
+  await store().send('Who was Napoleon?')
+  assert.equal(requests[0]!.messages.at(-1)!.content, 'Who was Napoleon?')
+  assert.equal(requests[0]!.tools?.length, 2)
+  assert.deepEqual([ran, calls(id).map((c) => c.ok)], [[], [false]])
+})
+await check('after a question on a one-slot server the request names no slot, so the chat is found in memory', async () => {
+  const config = { ...status.config!, parallel: 1 }
+  start({ tools: ['web_search:auto'] })
+  bridge.server.status = async () => ({ ...status, config })
+  await store().send('Who was Napoleon?')
+  assert.equal(requests[0]!.id_slot, undefined)
+  start()
+  bridge.server.status = async () => ({ ...status, config })
+  await store().send('Who was Napoleon?')
+  assert.equal(requests[0]!.id_slot, 0)
+})
+await check('when the question cannot be put, the model decides', async () => {
+  start({ tools: ['web_search:auto'] })
+  const ask = bridge.chat.ask
+  bridge.chat.ask = async () => { throw new Error('busy') }
+  model = searchesOnce
+  await store().send('Who was Napoleon?')
+  bridge.chat.ask = ask
+  assert.deepEqual(ran, ['web_search'])
+})
+await check('the Search button searches whatever Auto thinks', async () => {
+  start({ tools: ['web_search:auto'] })
+  model = searchesOnce
+  await store().send('Who was Napoleon?', undefined, true)
+  assert.deepEqual(ran, ['web_search'])
 })
 
 console.log('\nStop')

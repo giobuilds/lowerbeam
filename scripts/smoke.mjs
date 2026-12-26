@@ -654,6 +654,24 @@ async function chat(session, check, web) {
     const last = await waitFor('the reply', async () => (await saved()).at(-1).toolCalls && (await saved()).at(-1).content && (await saved()).at(-1))
     must(last.toolCalls.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].argumentsJson.includes('[stubborn] what is new'), last)
   })
+  await check('searches on Auto when a message needs it, and only then', async () => {
+    await page.click('Settings')
+    await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === 'Auto').click())
+    await waitFor('Auto', async () => (await page.call('chat.get', id)).tools.includes('web_search:auto'))
+    await page.click('Hide settings')
+    const reply = async (text) => {
+      const before = (await saved()).length
+      await page.type(text)
+      await page.click('Send')
+      return waitFor('the reply', async () => (await saved()).length === before + 2 && (await saved()).at(-1).content && (await saved()).at(-1))
+    }
+    const needed = await reply('[needs search] what is new')
+    must(needed.toolCalls?.length === 1 && needed.toolCalls[0].ok && needed.toolCalls[0].reason, needed)
+    await page.shows('Searched by Auto')
+    web.served = 0
+    const not = await reply('hello again')
+    must(!not.toolCalls && web.served === 0, not)
+  })
   await check('stops the server when it closes', async () => {
     const { pid } = await page.call('server.status')
     must(existsSync(`/proc/${pid}`), 'the server was not running')

@@ -6,6 +6,7 @@ mod cli;
 mod chat_stream;
 mod commands;
 mod conversations;
+mod decide;
 mod edit_match;
 mod erase;
 mod evidence;
@@ -225,6 +226,7 @@ pub fn run() {
             commands::chat_remove,
             commands::chat_search,
             commands::chat_export,
+            commands::chat_ask,
             commands::chat_save_file,
             commands::chat_save_pdf,
             commands::chat_stream_start,
