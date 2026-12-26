@@ -1,4 +1,4 @@
-import type { ConversationView, ToolCallView } from '@shared/types.js'
+import type { ChatMessageView, ConversationView, ToolCallView } from '@shared/types.js'
 import type { ChatTurn } from '@shared/chatClient.js'
 import { CREATE_FILE, chatFile } from '@shared/chatFiles.js'
 import { sendableCalls } from '@shared/chatTools.js'
@@ -29,6 +29,41 @@ import { withMemoryPrompt, type MemoryNotes } from '@shared/memoryNote.js'
 export const KEEP_FULL_RESULTS_FOR_TURNS = 1
 
 /**
+ * How much of the window earlier files may take, and the most in characters.
+ *
+ * A file is the exception to the rule above: "make it shorter" can come after
+ * a change of subject, and a model that cannot see the file answers about
+ * something else or makes one up. The newest version of each stays where it
+ * was made, so the server still has it cached.
+ */
+const FILES_SHARE = 0.15
+const FILES_MOST_CHARS = 8000
+
+/**
+ * The calls whose files are still sent: the newest version of each name while
+ * they fit, and the newest file of all whatever its size, until a summary
+ * covers it.
+ */
+function keptFiles(messages: readonly ChatMessageView[], covered: number, contextPerSlot: number | null): Set<ToolCallView> {
+  const most = Math.min(FILES_MOST_CHARS, (contextPerSlot ?? 4096) * 4 * FILES_SHARE)
+  const kept = new Set<ToolCallView>()
+  const names = new Set<string>()
+  let used = 0
+  for (let i = messages.length - 1; i >= 0; i--) {
+    for (const call of [...(messages[i]!.toolCalls ?? [])].reverse()) {
+      const file = chatFile(call)
+      if (!file || names.has(file.name)) continue
+      names.add(file.name)
+      const first = names.size === 1 && i > covered
+      if (!first && used + file.content.length > most) continue
+      used += file.content.length
+      kept.add(call)
+    }
+  }
+  return kept
+}
+
+/**
  * `declared` is the tools this reply offers. The newest reply's calls to them
  * are sent as the calls they were. Described in the reply's text instead, they
  * are something to copy: asked to change a file, a small model sometimes wrote
@@ -40,7 +75,8 @@ export const KEEP_FULL_RESULTS_FOR_TURNS = 1
 export function projectConversation(
   conversation: ConversationView,
   notes?: MemoryNotes,
-  declared: ReadonlySet<string> = new Set()
+  declared: ReadonlySet<string> = new Set(),
+  contextPerSlot: number | null = null
 ): ChatTurn[] {
   const turns: ChatTurn[] = []
   const system = withMemoryPrompt(conversation.systemPrompt, notes)
@@ -60,6 +96,7 @@ export function projectConversation(
     ? conversation.messages.findIndex((m) => m.id === compaction.throughMessageId)
     : -1
   if (compaction && skipUntil === -1) skipUntil = -1 // a summary whose anchor is gone covers nothing
+  const files = keptFiles(conversation.messages, skipUntil, contextPerSlot)
   if (compaction && skipUntil >= 0) {
     // The user's words go in the same turn rather than as replayed user turns:
     // several user messages in a row with no replies between them is not a
@@ -68,31 +105,39 @@ export function projectConversation(
       ? `\n\nEarlier, the user asked, in their own words:\n` +
         compaction.userMessages.map((m) => `- ${m}`).join('\n')
       : ''
+    const held = conversation.messages
+      .slice(0, skipUntil + 1)
+      .flatMap((m) => m.toolCalls ?? [])
+      .filter((c) => files.has(c))
+      .map((c) => `\n\nA file you made earlier: ${toolResult(c)}`)
+      .join('')
     turns.push({
       role: 'system',
-      content: `Summary of the earlier part of this conversation:\n\n${compaction.summary}${asked}`
+      content: `Summary of the earlier part of this conversation:\n\n${compaction.summary}${asked}${held}`
     })
   }
 
-  // What the newest reply's tools returned, when they cannot be sent as calls.
+  // What a reply's tools returned, when they cannot be sent as calls. It goes
+  // with the message after that reply and stays there, so it stays cached.
   let aside = ''
   for (const [index, m] of conversation.messages.entries()) {
     if (skipUntil >= 0 && index <= skipUntil) continue
     if (m.role === 'system') continue
     if (m.role === 'assistant' && m.toolCalls?.length) {
       const keepFull = recent.has(m.id)
-      if (keepFull && m.toolCalls.every((c) => declared.has(c.name))) {
+      const calls = keepFull ? m.toolCalls : m.toolCalls.filter((c) => files.has(c))
+      if (calls.length && calls.every((c) => declared.has(c.name))) {
         // One at a time: some templates refuse two calls in one turn.
-        for (const c of m.toolCalls) {
+        for (const c of calls) {
           turns.push({ role: 'assistant', content: '', toolCalls: sendableCalls([{ id: c.id, name: c.name, argumentsJson: c.argumentsJson }]) })
           turns.push({ role: 'tool', toolCallId: c.id, content: c.content || (c.summary ?? `${c.name} was used`) })
         }
         // Never empty: a user turn straight after a result is refused by some templates.
-        turns.push({ role: 'assistant', content: m.content || (m.toolCalls.at(-1)?.summary ?? 'Done.') })
+        turns.push({ role: 'assistant', content: m.content || (calls.at(-1)?.summary ?? 'Done.') })
         continue
       }
-      if (keepFull) {
-        aside = asideNote(m.toolCalls, declared)
+      if (calls.length) {
+        aside = asideNote(calls, declared)
         turns.push({ role: 'assistant', content: m.content || 'Done.' })
         continue
       }
@@ -103,23 +148,25 @@ export function projectConversation(
       turns.push({ role: 'assistant', content: [note, m.content].filter(Boolean).join('\n\n') || 'Done.' })
       continue
     }
-    turns.push({ role: m.role, content: m.content, ...(m.images?.length ? { images: m.images } : {}) })
+    const content = aside && m.role === 'user' ? `${m.content}\n\n${aside}`.trim() : m.content
+    if (m.role === 'user') aside = ''
+    turns.push({ role: m.role, content, ...(m.images?.length ? { images: m.images } : {}) })
   }
-  const last = turns.at(-1)
-  if (aside && last?.role === 'user') turns[turns.length - 1] = { ...last, content: `${last.content}\n\n${aside}`.trim() }
   return turns
+}
+
+/** What a call came back with, or the file it made. */
+function toolResult(c: ToolCallView): string {
+  const file = chatFile(c)
+  return file ? `${file.name} holds:\n${file.content.trimEnd()}` : [c.summary ?? `${c.name} was used`, c.content].filter(Boolean).join('\n')
 }
 
 /** What the reply before got from its tools, told with the person's message. */
 function asideNote(calls: readonly ToolCallView[], declared: ReadonlySet<string>): string {
-  const got = calls.map((c) => {
-    const file = chatFile(c)
-    return file ? `${file.name} holds:\n${file.content.trimEnd()}` : [c.summary ?? `${c.name} was used`, c.content].filter(Boolean).join('\n')
-  })
   const off = [...new Set(calls.map((c) => c.name))].filter((name) => !declared.has(name))
   const instead = off.includes(CREATE_FILE) ? ' Put the text of a file in your reply, and do not say you made one.' : ''
   return (
     `[Lowerbeam: what your last reply used, in case this is about it. ${off.join(' and ')} cannot be used for this message. ` +
-    `If it asks for that, say so in a few words, and never write as if you had done it.${instead}\n\n${got.join('\n\n')}]`
+    `If it asks for that, say so in a few words, and never write as if you had done it.${instead}\n\n${calls.map(toolResult).join('\n\n')}]`
   )
 }
