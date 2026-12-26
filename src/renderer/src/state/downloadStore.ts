@@ -115,6 +115,8 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   async cancel(id) {
     try {
       await window.llama.downloads.cancel(id)
+      // One that was still waiting ends at once, without an event of its own.
+      await get().refreshJobs()
     } catch (err) {
       set({ error: (err as Error).message })
     }

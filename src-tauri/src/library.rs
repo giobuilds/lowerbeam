@@ -4,6 +4,7 @@
 //! only when nothing else in the library still points at it, and only when
 //! that target sits inside a folder the app was already willing to scan.
 
+use crate::gguf::later_shards;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -34,7 +35,22 @@ pub fn remove_model_and_projector(
         .find(|entry| entry.path == model_path)
         .ok_or_else(|| "That file is not in the model library.".to_string())?;
     let model_paths: Vec<String> = models.iter().map(|entry| entry.path.clone()).collect();
+    // A split model is listed by its first part. The others are of no use
+    // without it, and are not listed anywhere they could be deleted from.
+    let others = later_shards(Path::new(model_path));
     let mut freed = unlink_known(model_path, &model_paths, roots)?;
+    if !others.is_empty() {
+        // Another copy of the model may link to the same parts.
+        let kept: Vec<String> = model_paths
+            .iter()
+            .filter(|path| *path != model_path)
+            .flat_map(|path| later_shards(Path::new(path)))
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        for shard in others {
+            freed += unlink_known(&shard.to_string_lossy(), &kept, roots)?;
+        }
+    }
     let Some(projector) = model.projector_path.as_deref() else {
         return Ok(freed);
     };
@@ -168,6 +184,32 @@ mod tests {
         let skipped = remove_model_file(&alias_s, &[alias_s.clone()], &[dir]).unwrap();
         assert_eq!(skipped, 0);
         assert_eq!(fs::read(&outside).unwrap(), b"secret-bytes");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_split_model_is_deleted_whole_unless_another_copy_links_to_it() {
+        let root = temp_root("split");
+        let dir = root.join("models");
+        let part = |copy: &str, i: u32| dir.join(copy).join(format!("m-{i:05}-of-00002.gguf"));
+        for copy in ["a", "b"] {
+            fs::create_dir_all(dir.join(copy)).unwrap();
+        }
+        for i in 1..=2 {
+            let blob = dir.join(format!("blob{i}"));
+            fs::write(&blob, b"12345").unwrap();
+            symlink(&blob, part("a", i)).unwrap();
+            symlink(&blob, part("b", i)).unwrap();
+        }
+        let other = dir.join("a").join("other-00002-of-00002.gguf");
+        fs::write(&other, b"x").unwrap();
+        let paths: Vec<String> = ["a", "b"].iter().map(|copy| part(copy, 1).to_string_lossy().into_owned()).collect();
+        let listed: Vec<RemovableModel> = paths.iter().map(|path| RemovableModel { path: path.clone(), projector_path: None }).collect();
+        assert_eq!(remove_model_and_projector(&paths[0], &listed, &[dir.clone()]).unwrap(), 0);
+        assert!(!part("a", 1).exists() && !part("a", 2).exists() && other.exists());
+        assert!(part("b", 1).exists() && part("b", 2).exists());
+        assert_eq!(remove_model_and_projector(&paths[1], &listed[1..], &[dir.clone()]).unwrap(), 10);
+        assert!(!dir.join("blob1").exists() && !dir.join("blob2").exists());
         let _ = fs::remove_dir_all(&root);
     }
 

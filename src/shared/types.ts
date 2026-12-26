@@ -497,7 +497,7 @@ export interface HfModel {
 export interface HfFile {
   path: string
   size: number
-  /** Part of a multi-part model; only the first shard is offered. */
+  /** A split model, offered as its first part. `size` is all of them, and they are downloaded together. */
   shard: boolean
   /**
    * A multimodal projector rather than a model. Offering it as a download
@@ -795,7 +795,7 @@ export interface DownloadJob {
   receivedBytes: number
   state: DownloadState
   error: string | null
-  /** Absolute path of the finished file, printed by `llama download`. */
+  /** Absolute path of the finished file; the first part of a split model. */
   modelPath: string | null
   startedAt: number
   finishedAt: number | null
@@ -805,8 +805,14 @@ export interface DownloadJob {
    * or it may have been deleted by hand.
    */
   partialBytes?: number
-  /** True when the finished file is present on disk. */
+  /** True when the finished file, or every part of it, is present on disk. */
   onDisk?: boolean
+  /** Where each file of this download goes. Absent on downloads made before 0.21. */
+  files?: string[]
+  /** Where each is kept until it is complete. */
+  partialFiles?: string[]
+  /** The commit of the repository it came from. */
+  revision?: string
 }
 
 /** A remembered, known-good launch configuration for one model. */

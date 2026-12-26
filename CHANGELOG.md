@@ -37,6 +37,11 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A resumed model download is continued only when Hugging Face sends exactly the missing part, and every download is checked for its size and SHA-256 before it joins your models. A server that sent the whole file again could leave a broken model marked as done, and the check was skipped without a word when the file list could not be read.
+- Models with the same file name from different repositories, such as `mmproj-F16.gguf`, no longer overwrite or continue each other. Each repository now has its own folder in the download folder. Models you already have stay where they are, and a different file that is in the way is never replaced.
+- Split models (`-00001-of-00003.gguf`) are downloaded, checked and deleted as one model, and those kept in subfolders of a repository are listed. Only the first part used to be downloaded or deleted, and the fit estimate counted that part alone.
+- Download history no longer shows finished or partial downloads as missing after you change the download folder, and a cancelled one that was still waiting is remembered.
+- A download whose connection goes silent stops after a minute and can be resumed, instead of waiting half an hour.
 - Sending twice in quick succession, or changing a chat while its model loads or a save is still running, no longer starts two replies or loses messages. A chat deleted mid-reply stays deleted.
 - A tool that is switched off for a chat is not run, even when the model asks for it anyway.
 - Stop works from the moment you send, including while the model loads or a summary is written, and no longer waits for a running search or starts the next tool. In Coding, files the model asks to change after Stop are left alone.

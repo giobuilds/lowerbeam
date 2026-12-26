@@ -1,12 +1,14 @@
 //! Hugging Face search, file listing, and resumable GGUF downloads.
 //!
-//! Search and listing match Electron's `downloads.ts`. The transfer itself
-//! writes a `.part` file, resumes with Range, verifies SHA-256 when Hugging
-//! Face published one, and renames into place. Offline mode blocks every
-//! outbound request.
+//! A download is pinned to one commit of its repository, listed first so the
+//! size and SHA-256 of every file are known. Each file goes to a folder of its
+//! repository's own, through a `.part` file named after its digest, so what is
+//! left of one version is never continued with another. It is renamed into
+//! place once it has been checked, and never over a file that is there. A
+//! split model is one download. Offline mode blocks every outbound request.
 
 use crate::conversations::{now_ms, uuid_v4};
-use crate::gguf::{parse_gguf_header, GgufMetadata, GgufValue, ParseOptions};
+use crate::gguf::{is_later_shard, parse_gguf_header, split_shard_parts, split_shard_total, GgufMetadata, GgufValue, ParseOptions};
 use crate::network::OFFLINE_MESSAGE;
 use crate::probe::read_devices;
 use crate::settings::SettingsStore;
@@ -22,8 +24,8 @@ use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const HF_API: &str = "https://huggingface.co/api";
@@ -50,7 +52,16 @@ pub struct HfFile {
     pub shard: bool,
     pub is_projector: bool,
     pub is_draft: bool,
+    /// What has to be fetched: the file itself, or every part of a split model
+    /// in order. `size` is the sum.
     #[serde(skip)]
+    pub parts: Vec<HfPart>,
+}
+
+#[derive(Debug, Clone)]
+pub struct HfPart {
+    pub path: String,
+    pub size: u64,
     pub sha256: Option<String>,
 }
 
@@ -71,6 +82,19 @@ pub struct DownloadJob {
     pub partial_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub on_disk: Option<bool>,
+    /// Where each file of this download goes, and where it is kept until it is
+    /// complete. Recorded, because the download folder can change. Empty for
+    /// downloads made before 0.21.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partial_files: Vec<PathBuf>,
+    /// The commit it was downloaded from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+    /// The download folder when it was asked for.
+    #[serde(skip)]
+    dest_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -155,36 +179,57 @@ impl HfClient {
     }
 
     pub fn list_files(&self, repo: &str) -> Result<Vec<HfFile>, String> {
+        self.list_files_at(repo, "main")
+    }
+
+    fn list_files_at(&self, repo: &str, revision: &str) -> Result<Vec<HfFile>, String> {
         self.guard()?;
         validate_repo(repo)?;
+        // Split models are usually in a folder per quant.
         let url = format!(
-            "{}/api/models/{repo}/tree/main",
+            "{}/api/models/{repo}/tree/{revision}?recursive=true",
             self.api_origin.trim_end_matches('/')
         );
         let raw: Vec<Value> = self.get_json(&url)?;
-        let mut files: Vec<HfFile> = raw
+        let found: Vec<HfPart> = raw
             .into_iter()
             .filter_map(|item| {
-                let path = item.get("path")?.as_str()?.to_string();
-                if !path.to_ascii_lowercase().ends_with(".gguf") {
-                    return None;
-                }
-                let shard = is_shard_name(&path);
-                if shard && !is_first_shard(&path) {
-                    return None;
-                }
-                Some(HfFile {
+                Some(HfPart {
+                    path: item.get("path")?.as_str()?.to_string(),
                     size: item.get("size").and_then(Value::as_u64).unwrap_or(0),
-                    is_projector: is_projector_name(&path),
-                    is_draft: is_draft_companion_name(&path),
                     sha256: lfs_sha256(&item),
-                    shard,
-                    path,
+                })
+            })
+            .filter(|part| part.path.to_ascii_lowercase().ends_with(".gguf"))
+            .collect();
+        let mut files: Vec<HfFile> = found
+            .iter()
+            .filter(|file| !is_later_shard(&file.path))
+            .filter_map(|file| {
+                let parts = shards_of(file, &found)?;
+                Some(HfFile {
+                    path: file.path.clone(),
+                    size: parts.iter().map(|part| part.size).sum(),
+                    is_projector: is_projector_name(&file.path),
+                    is_draft: is_draft_companion_name(&file.path),
+                    shard: parts.len() > 1,
+                    parts,
                 })
             })
             .collect();
         files.sort_by(|a, b| a.size.cmp(&b.size));
         Ok(files)
+    }
+
+    /// The commit `main` stands at.
+    fn commit_of(&self, repo: &str) -> Result<String, String> {
+        let url = format!("{}/api/models/{repo}/revision/main", self.api_origin.trim_end_matches('/'));
+        let info: Value = self.get_json(&url)?;
+        info.get("sha")
+            .and_then(Value::as_str)
+            .filter(|sha| !sha.is_empty() && sha.chars().all(|c| c.is_ascii_alphanumeric()))
+            .map(str::to_string)
+            .ok_or_else(|| "Hugging Face did not say which version of the repository this is.".into())
     }
 
     /// `calibration` is this machine's measured speed; without it no speed is claimed.
@@ -271,7 +316,7 @@ impl HfClient {
     }
 
     fn fetch_header(&self, repo: &str, file: &str) -> Result<Option<GgufMetadata>, String> {
-        let url = resolve_url(&self.api_origin, repo, file);
+        let url = resolve_url(&self.api_origin, repo, "main", file);
         let bytes = self.get_range(&url, HEADER_BYTES)?;
         let header = parse_gguf_header(&bytes, ParseOptions { tensors: false, allow_truncated: true })?;
         Ok(metadata_from_remote(file, &header))
@@ -279,102 +324,120 @@ impl HfClient {
 
     fn get_json<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<T, String> {
         let body = self.get_bytes(url, 8 * 1024 * 1024)?;
-        serde_json::from_slice(&body).map_err(|_| "Hugging Face search failed.".to_string())
+        serde_json::from_slice(&body).map_err(|_| "Hugging Face sent an answer that could not be read.".to_string())
     }
 
-    fn get_bytes(&self, url: &str, cap: usize) -> Result<Vec<u8>, String> {
-        self.guard()?;
-        let mut body = Vec::new();
-        self.stream(url, None, |chunk| {
-            if body.len() + chunk.len() > cap {
-                return Err("Hugging Face sent too much data.".into());
-            }
-            body.extend_from_slice(chunk);
-            Ok(())
-        })?;
+    fn get_bytes(&self, url: &str, cap: u64) -> Result<Vec<u8>, String> {
+        let body = self.read_up_to(url, None, cap + 1)?;
+        if body.len() as u64 > cap {
+            return Err("Hugging Face sent too much data.".into());
+        }
         Ok(body)
     }
 
     fn get_range(&self, url: &str, bytes: u64) -> Result<Vec<u8>, String> {
-        self.guard()?;
+        self.read_up_to(url, Some(format!("bytes=0-{}", bytes.saturating_sub(1))), bytes)
+    }
+
+    fn read_up_to(&self, url: &str, range: Option<String>, most: u64) -> Result<Vec<u8>, String> {
+        let response = self.request(url, range, Duration::from_secs(20))?;
+        if !response.status().is_success() {
+            return Err(format!("Hugging Face request failed (HTTP {})", response.status().as_u16()));
+        }
         let mut body = Vec::new();
-        self.stream(url, Some(bytes), |chunk| {
-            body.extend_from_slice(chunk);
-            if body.len() as u64 > bytes {
-                body.truncate(bytes as usize);
-            }
-            Ok(())
-        })?;
+        response.take(most).read_to_end(&mut body).map_err(|e| e.to_string())?;
         Ok(body)
     }
 
-    pub fn stream(
-        &self,
-        url: &str,
-        range_end: Option<u64>,
-        mut on_chunk: impl FnMut(&[u8]) -> Result<(), String>,
-    ) -> Result<u16, String> {
-        self.stream_from(url, range_end, None, &AtomicBool::new(false), |chunk| on_chunk(chunk))
-    }
-
-    pub fn stream_from(
-        &self,
-        url: &str,
-        range_end: Option<u64>,
-        resume_from: Option<u64>,
-        cancel: &AtomicBool,
-        mut on_chunk: impl FnMut(&[u8]) -> Result<(), String>,
-    ) -> Result<u16, String> {
-        self.guard()?;
+    /// Sends a request and follows its redirects. `patience` is how long the
+    /// connection may be silent, not how long the whole answer may take.
+    fn request(&self, url: &str, range: Option<String>, patience: Duration) -> Result<reqwest::blocking::Response, String> {
         let mut current = url.to_string();
-        for hop in 0..=5 {
-            if cancel.load(Ordering::SeqCst) {
-                return Err("Download cancelled.".into());
-            }
+        for _ in 0..=5 {
+            self.guard()?;
             self.assert_url(&current)?;
             let client = reqwest::blocking::Client::builder()
                 .redirect(reqwest::redirect::Policy::none())
-                .timeout(Duration::from_secs(if range_end.is_some() { 20 } else { 60 * 30 }))
+                .timeout(patience)
                 .user_agent(format!("Lowerbeam/{}", env!("CARGO_PKG_VERSION")))
                 .build()
                 .map_err(|e| e.to_string())?;
             let mut req = client.get(&current);
-            if let Some(end) = range_end {
-                req = req.header("Range", format!("bytes=0-{}", end.saturating_sub(1)));
-            } else if let Some(start) = resume_from.filter(|n| *n > 0) {
-                req = req.header("Range", format!("bytes={start}-"));
+            if let Some(range) = &range {
+                req = req.header("Range", range);
             }
-            let mut response = req.send().map_err(|e| format!("Could not reach Hugging Face: {e}"))?;
-            let status = response.status();
-            if status.is_redirection() {
-                if hop == 5 {
-                    return Err("Stopped after 5 redirects.".into());
-                }
-                let location = response
-                    .headers()
-                    .get(reqwest::header::LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| "Hugging Face redirected without a Location.".to_string())?;
-                current = join_redirect(&current, location)?;
-                continue;
+            let response = req.send().map_err(|e| format!("Could not reach Hugging Face: {e}"))?;
+            if !response.status().is_redirection() {
+                return Ok(response);
             }
-            if !status.is_success() {
-                return Err(format!("Hugging Face request failed (HTTP {})", status.as_u16()));
-            }
-            let mut buf = [0u8; 64 * 1024];
-            loop {
-                if cancel.load(Ordering::SeqCst) {
-                    return Err("Download cancelled.".into());
-                }
-                let n = response.read(&mut buf).map_err(|e| e.to_string())?;
-                if n == 0 {
-                    break;
-                }
-                on_chunk(&buf[..n])?;
-            }
-            return Ok(status.as_u16());
+            let location = response
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "Hugging Face redirected without a Location.".to_string())?;
+            current = join_redirect(&current, location)?;
         }
         Err("Stopped after 5 redirects.".into())
+    }
+
+    /// Fetches the rest of `part` until it holds exactly `size` bytes. What is
+    /// there already is kept only when the server continues it from that byte;
+    /// a server that sends the whole file again starts it over.
+    fn transfer(&self, url: &str, part: &Path, size: u64, cancel: &AtomicBool, mut on_progress: impl FnMut(u64)) -> Result<(), String> {
+        let mut have = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+        if have == size && size > 0 {
+            return Ok(());
+        }
+        if have > size {
+            have = 0;
+        }
+        let mut response = loop {
+            stop_if(cancel)?;
+            let range = (have > 0).then(|| format!("bytes={have}-"));
+            let response = self.request(url, range, Duration::from_secs(60))?;
+            match response.status().as_u16() {
+                200 => {
+                    have = 0;
+                    break response;
+                }
+                206 if have > 0 && continues_from(&response, have, size) => break response,
+                206 | 416 if have > 0 => have = 0,
+                status => return Err(format!("Hugging Face request failed (HTTP {status})")),
+            }
+        };
+        let mut file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .append(have > 0)
+            .truncate(have == 0)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(part)
+            .map_err(|e| e.to_string())?;
+        on_progress(have);
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            stop_if(cancel)?;
+            match response.read(&mut buf) {
+                // A dropped connection and one that went silent end here too.
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    have += n as u64;
+                    if have > size {
+                        drop(file);
+                        let _ = fs::remove_file(part);
+                        return Err("Hugging Face sent more than the file it listed. Nothing was kept.".into());
+                    }
+                    file.write_all(&buf[..n]).map_err(|e| format!("Could not write the download: {e}"))?;
+                    on_progress(have);
+                }
+            }
+        }
+        file.sync_all().map_err(|e| e.to_string())?;
+        if have < size {
+            return Err("The connection to Hugging Face was lost before the download finished. Downloading again resumes it.".into());
+        }
+        Ok(())
     }
 
     fn assert_url(&self, url: &str) -> Result<(), String> {
@@ -445,15 +508,8 @@ impl DownloadManager {
         jobs.sort_by(|a, b| b.started_at.cmp(&a.started_at));
         let dest = self.dest_dir.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for job in &mut jobs {
-            if job.state == "running" || job.state == "queued" {
-                continue;
-            }
-            if let Ok(path) = safe_gguf_path(&dest, &job.file) {
-                let part = part_path(&path);
-                job.on_disk = Some(path.is_file());
-                if let Ok(meta) = fs::metadata(&part) {
-                    job.partial_bytes = Some(meta.len());
-                }
+            if job.state != "running" && job.state != "queued" {
+                look_on_disk(job, &dest);
             }
         }
         jobs
@@ -471,6 +527,13 @@ impl DownloadManager {
         self.persist(&finished);
     }
 
+    fn record(&self, job: DownloadJob) {
+        let mut finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
+        finished.insert(0, job);
+        finished.truncate(20);
+        self.persist(&finished);
+    }
+
     pub fn cancel(&self, id: &str) {
         {
             let mut queued = self.queued.lock().unwrap_or_else(|e| e.into_inner());
@@ -478,7 +541,7 @@ impl DownloadManager {
                 let mut job = queued.remove(index);
                 job.state = "cancelled".into();
                 job.finished_at = Some(now_ms());
-                self.finished.lock().unwrap_or_else(|e| e.into_inner()).insert(0, job);
+                self.record(job);
                 return;
             }
         }
@@ -520,19 +583,12 @@ impl DownloadManager {
             let client = self.client.lock().unwrap_or_else(|e| e.into_inner());
             client.guard()?;
         }
-        if self
-            .jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|job| job.repo == repo && job.file == file)
-            || self
-                .queued
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .any(|job| job.repo == repo && job.file == file)
-        {
+        // Both lists stay locked until the job is in one of them, so the same
+        // file cannot be started twice, nor a job queue behind one that has
+        // just ended. Always in this order.
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut queued = self.queued.lock().unwrap_or_else(|e| e.into_inner());
+        if jobs.values().chain(queued.iter()).any(|job| job.repo == repo && job.file == file) {
             return Err("That file is already downloading.".into());
         }
         let job = DownloadJob {
@@ -548,26 +604,26 @@ impl DownloadManager {
             finished_at: None,
             partial_bytes: None,
             on_disk: None,
+            files: Vec::new(),
+            partial_files: Vec::new(),
+            revision: None,
+            dest_dir: self.dest_dir.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         };
-        let busy = self
-            .jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|running| running.repo == repo);
-        if busy {
-            self.queued.lock().unwrap_or_else(|e| e.into_inner()).push(job.clone());
+        if jobs.values().any(|running| running.repo == repo) {
+            queued.push(job.clone());
             emit_job(app.as_ref(), &job);
             return Ok(job);
         }
-        self.spawn(app, job)
+        drop(queued);
+        Ok(self.spawn(app, job, jobs))
     }
 
     fn spawn(
         self: &Arc<Self>,
         app: Option<AppHandle>,
         mut job: DownloadJob,
-    ) -> Result<DownloadJob, String> {
+        mut jobs: MutexGuard<'_, HashMap<String, DownloadJob>>,
+    ) -> DownloadJob {
         job.state = "running".into();
         job.started_at = now_ms();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -575,17 +631,15 @@ impl DownloadManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(job.id.clone(), cancel.clone());
-        self.jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(job.id.clone(), job.clone());
+        jobs.insert(job.id.clone(), job.clone());
+        drop(jobs);
         emit_job(app.as_ref(), &job);
         let manager = Arc::clone(self);
         let started = job.clone();
         std::thread::spawn(move || {
             manager.run_job(app, started, cancel);
         });
-        Ok(job)
+        job
     }
 
     fn run_job(
@@ -595,20 +649,17 @@ impl DownloadManager {
         cancel: Arc<AtomicBool>,
     ) {
         let result = self.download_one(&mut job, &cancel, app.as_ref());
-        let cancelled = cancel.load(Ordering::SeqCst) || job.state == "cancelled";
         match result {
-            Ok(path) if !cancelled => {
+            // Stopped too late to matter: the file is there and checked.
+            Ok(path) => {
                 job.state = "done".into();
                 job.model_path = Some(path);
                 job.received_bytes = job.expected_bytes.max(job.received_bytes);
                 job.error = None;
             }
-            Err(_) if cancelled => {
+            Err(_) if cancel.load(Ordering::SeqCst) => {
                 job.state = "cancelled".into();
                 job.error = None;
-            }
-            Ok(_) => {
-                job.state = "cancelled".into();
             }
             Err(error) => {
                 job.state = "failed".into();
@@ -618,24 +669,14 @@ impl DownloadManager {
         job.finished_at = Some(now_ms());
         self.jobs.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id);
         self.cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&job.id);
-        {
-            let mut finished = self.finished.lock().unwrap_or_else(|e| e.into_inner());
-            finished.insert(0, job.clone());
-            finished.truncate(20);
-            self.persist(&finished);
-        }
+        self.record(job.clone());
         emit_job(app.as_ref(), &job);
         self.start_next(app, &job.repo);
     }
 
     fn start_next(self: &Arc<Self>, app: Option<AppHandle>, repo: &str) {
-        if self
-            .jobs
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .values()
-            .any(|job| job.repo == repo)
-        {
+        let jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        if jobs.values().any(|job| job.repo == repo) {
             return;
         }
         let next = {
@@ -643,79 +684,246 @@ impl DownloadManager {
             queued.iter().position(|job| job.repo == repo).map(|index| queued.remove(index))
         };
         if let Some(job) = next {
-            let _ = self.spawn(app, job);
+            self.spawn(app, job, jobs);
         }
+    }
+
+    /// Shows how far a job is, in the list and in the window.
+    fn progress(&self, job: &DownloadJob, app: Option<&AppHandle>) {
+        if let Some(shown) = self.jobs.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&job.id) {
+            shown.expected_bytes = job.expected_bytes;
+            shown.received_bytes = job.received_bytes;
+        }
+        emit_job(app, job);
     }
 
     fn download_one(&self, job: &mut DownloadJob, cancel: &AtomicBool, app: Option<&AppHandle>) -> Result<String, String> {
-        let dest_dir = self.dest_dir.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
-        let dest = safe_gguf_path(&dest_dir, &job.file)?;
-        if dest.exists() {
-            let meta = fs::symlink_metadata(&dest).map_err(|e| e.to_string())?;
-            if meta.file_type().is_symlink() {
-                return Err("Refused to write a downloaded model through a symlink.".into());
+        let worker = {
+            let client = self.client.lock().unwrap_or_else(|e| e.into_inner());
+            HfClient {
+                api_origin: client.api_origin.clone(),
+                allow_private: client.allow_private,
+                offline: client.offline.clone(),
+            }
+        };
+        let revision = worker.commit_of(&job.repo)?;
+        let listed = worker.list_files_at(&job.repo, &revision)?;
+        let wanted = listed
+            .iter()
+            .find(|file| file.path == job.file)
+            .ok_or("That file is not in the repository any more, or parts of it are missing.")?;
+        if let Some(part) = wanted.parts.iter().find(|part| part.size == 0 || part.size > MAX_DOWNLOAD_BYTES) {
+            return Err(format!("{} is empty or larger than this app will keep.", part.path));
+        }
+        job.expected_bytes = wanted.size;
+        job.revision = Some(revision.clone());
+        let slots = self.place(job, wanted, &own_dir(&job.dest_dir, &job.repo, wanted, &listed), cancel)?;
+        job.files = slots.iter().map(|slot| slot.path.clone()).collect();
+        job.partial_files = slots.iter().map(|slot| slot.partial.clone()).collect();
+
+        let mut before = 0;
+        for slot in &slots {
+            if !slot.ready {
+                slot.clear_other_versions();
+                if slot.sha256.is_none() {
+                    // Nothing says which version this is the start of.
+                    let _ = fs::remove_file(&slot.partial);
+                }
+                let mut shown = Instant::now() - Duration::from_secs(1);
+                worker.transfer(&resolve_url(&worker.api_origin, &job.repo, &revision, &slot.remote), &slot.partial, slot.size, cancel, |have| {
+                    job.received_bytes = before + have;
+                    if shown.elapsed() >= Duration::from_millis(100) {
+                        shown = Instant::now();
+                        self.progress(job, app);
+                    }
+                })?;
+                if let Some(expected) = &slot.sha256 {
+                    if sha256_file(&slot.partial, cancel)? != *expected {
+                        let _ = fs::remove_file(&slot.partial);
+                        return Err("The download could not be verified, so it was not kept.".into());
+                    }
+                }
+            }
+            before += slot.size;
+            job.received_bytes = before;
+            self.progress(job, app);
+        }
+        // Everything has arrived. The first part goes last: the library shows a
+        // split model by it, and the others have to be there by then.
+        for slot in slots.iter().rev().filter(|slot| !slot.ready) {
+            slot.must_be_free()?;
+            fs::rename(&slot.partial, &slot.path).map_err(|e| e.to_string())?;
+        }
+        Ok(slots[0].path.to_string_lossy().into_owned())
+    }
+
+    /// Where a download's files go: its own folder, unless an earlier download
+    /// of it is complete or was left unfinished somewhere else.
+    fn place(&self, job: &DownloadJob, wanted: &HfFile, own: &Path, cancel: &AtomicBool) -> Result<Vec<Slot>, String> {
+        let history = self.finished.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut places = vec![Slot::all(own, wanted, cancel)?];
+        for earlier in history.iter().filter(|old| old.repo == job.repo && old.file == job.file) {
+            let first = earlier.files.first().cloned().or_else(|| earlier.model_path.as_ref().map(PathBuf::from));
+            let Some(dir) = first.as_deref().and_then(Path::parent) else { continue };
+            if !places.iter().any(|slots| slots[0].path.parent() == Some(dir)) {
+                places.push(Slot::all(dir, wanted, cancel)?);
             }
         }
-        let part = part_path(&dest);
-        if part.exists() {
-            let meta = fs::symlink_metadata(&part).map_err(|e| e.to_string())?;
-            if meta.file_type().is_symlink() {
+        let whole = places.iter().position(|slots| slots.iter().all(|slot| slot.ready));
+        let begun = || {
+            places.iter().position(|slots| {
+                slots.iter().any(|slot| slot.sha256.is_some() && is_plain_file(&slot.partial)) && slots.iter().all(|slot| slot.ready || slot.must_be_free().is_ok())
+            })
+        };
+        let chosen = whole.or_else(begun).unwrap_or(0);
+        let slots = places.swap_remove(chosen);
+        for slot in slots.iter().filter(|slot| !slot.ready) {
+            slot.must_be_free()?;
+            if fs::symlink_metadata(&slot.partial).is_ok_and(|meta| meta.file_type().is_symlink()) {
                 return Err("Refused to resume a download through a symlink.".into());
             }
         }
-        let mut received = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-        job.received_bytes = received;
-        emit_job(app, job);
-
-        let client = self.client.lock().unwrap_or_else(|e| e.into_inner());
-        let origin = client.api_origin.clone();
-        let allow_private = client.allow_private;
-        let offline = client.offline.clone();
-        drop(client);
-        let worker = HfClient {
-            api_origin: origin.clone(),
-            allow_private,
-            offline,
-        };
-        let sha = worker
-            .list_files(&job.repo)
-            .ok()
-            .and_then(|files| files.into_iter().find(|file| file.path == job.file).and_then(|file| file.sha256));
-        let url = resolve_url(&origin, &job.repo, &job.file);
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(received > 0)
-            .write(true)
-            .truncate(received == 0)
-            .mode(0o600)
-            .open(&part)
-            .map_err(|e| e.to_string())?;
-        let status = worker.stream_from(&url, None, Some(received), cancel, |chunk| {
-            received += chunk.len() as u64;
-            if received > MAX_DOWNLOAD_BYTES {
-                return Err("The download is larger than this app will keep.".into());
-            }
-            file.write_all(chunk).map_err(|e| e.to_string())?;
-            job.received_bytes = received;
-            emit_job(app, job);
-            Ok(())
-        })?;
-        if received == 0 && status == 200 {
-            return Err("Hugging Face returned an empty file.".into());
+        if let Some(dir) = slots[0].path.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("Could not make {}: {e}", dir.display()))?;
         }
-        file.sync_all().map_err(|e| e.to_string())?;
-        drop(file);
-        if let Some(expected) = sha {
-            let actual = sha256_file(&part)?;
-            if actual != expected {
-                let _ = fs::remove_file(&part);
-                return Err("The download could not be verified.".into());
-            }
-        }
-        fs::rename(&part, &dest).map_err(|e| e.to_string())?;
-        Ok(dest.to_string_lossy().into_owned())
+        adopt_old_partial(job, &slots, &history);
+        Ok(slots)
     }
+}
+
+/// One file of a download on this machine.
+struct Slot {
+    remote: String,
+    size: u64,
+    sha256: Option<String>,
+    path: PathBuf,
+    partial: PathBuf,
+    /// The finished file is already there.
+    ready: bool,
+}
+
+impl Slot {
+    fn all(dir: &Path, wanted: &HfFile, cancel: &AtomicBool) -> Result<Vec<Self>, String> {
+        wanted
+            .parts
+            .iter()
+            .map(|part| {
+                let path = safe_gguf_path(dir, &part.path)?;
+                let partial = match &part.sha256 {
+                    Some(sha) => PathBuf::from(format!("{}.{}.part", path.display(), &sha[..VERSION_CHARS])),
+                    None => part_path(&path),
+                };
+                let ready = is_plain_file(&path)
+                    && fs::metadata(&path).is_ok_and(|meta| meta.len() == part.size)
+                    && part.sha256.as_ref().is_none_or(|sha| sha256_file(&path, cancel).is_ok_and(|found| found == *sha));
+                stop_if(cancel)?;
+                Ok(Self { remote: part.path.clone(), size: part.size, sha256: part.sha256.clone(), path, partial, ready })
+            })
+            .collect()
+    }
+
+    /// Whatever stands where this file goes is not this file: leave it alone.
+    fn must_be_free(&self) -> Result<(), String> {
+        match fs::symlink_metadata(&self.path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.to_string()),
+            Ok(meta) if meta.file_type().is_symlink() => Err("Refused to write a downloaded model through a symlink.".into()),
+            Ok(_) => Err(format!("A different file is already at {}. Move or delete it, then download again.", self.path.display())),
+        }
+    }
+
+    /// Unfinished files of other versions of this one, which nothing can complete.
+    fn clear_other_versions(&self) {
+        let (Some(dir), Some(name)) = (self.path.parent(), self.path.file_name().and_then(|n| n.to_str())) else { return };
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let found = entry.file_name();
+            let version = found
+                .to_str()
+                .and_then(|found| found.strip_prefix(name)?.strip_prefix('.')?.strip_suffix(".part"));
+            let ours = version.is_some_and(|v| v.len() == VERSION_CHARS && v.chars().all(|c| c.is_ascii_hexdigit()));
+            if ours && entry.path() != self.partial && is_plain_file(&entry.path()) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// How much of a file's digest its unfinished copy is named after.
+const VERSION_CHARS: usize = 16;
+
+/// `org/name` in the download folder. A file keeps its folder in the
+/// repository only when another there has the same name, so a model and its
+/// projector are normally side by side, which is how they are paired.
+fn own_dir(dest: &Path, repo: &str, wanted: &HfFile, listed: &[HfFile]) -> PathBuf {
+    let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let mut dir = dest.to_path_buf();
+    dir.extend(repo.split('/'));
+    let shared = listed.iter().any(|file| file.path != wanted.path && name(&file.path) == name(&wanted.path));
+    if let (true, Some((folder, _))) = (shared, wanted.path.rsplit_once('/')) {
+        dir.extend(folder.split('/'));
+    }
+    dir
+}
+
+/// Before 0.21 an unfinished file was `<download folder>/<name>.part`, whatever
+/// repository it came from. It is carried on when only one download can have
+/// left it, and its digest is checked at the end like any other.
+fn adopt_old_partial(job: &DownloadJob, slots: &[Slot], history: &[DownloadJob]) {
+    let [slot] = slots else { return };
+    let Ok(old) = safe_gguf_path(&job.dest_dir, &job.file).map(|path| part_path(&path)) else { return };
+    let named = |other: &&DownloadJob| Path::new(&other.file).file_name() == Path::new(&job.file).file_name() && other.files.is_empty();
+    let mut owners = history.iter().filter(named).peekable();
+    let only_ours = owners.peek().is_some() && owners.all(|other| other.repo == job.repo && other.file == job.file);
+    let fits = is_plain_file(&old) && fs::metadata(&old).is_ok_and(|meta| meta.len() <= slot.size);
+    if only_ours && fits && !slot.ready && slot.sha256.is_some() && !slot.partial.exists() {
+        let _ = fs::rename(&old, &slot.partial);
+    }
+}
+
+/// What is on disk now of a download that ended.
+fn look_on_disk(job: &mut DownloadJob, dest: &Path) {
+    let size = |path: &PathBuf| fs::metadata(path).ok().filter(|meta| meta.is_file()).map(|meta| meta.len());
+    job.partial_bytes = None;
+    if !job.files.is_empty() {
+        let there = job.files.iter().all(|path| size(path).is_some());
+        job.on_disk = Some(there);
+        let begun: u64 = job.files.iter().chain(&job.partial_files).filter_map(size).sum();
+        if !there && begun > 0 {
+            job.partial_bytes = Some(begun);
+        }
+        return;
+    }
+    // An older version recorded the finished path at most.
+    let path = match &job.model_path {
+        Some(path) => PathBuf::from(path),
+        None => match safe_gguf_path(dest, &job.file) {
+            Ok(path) => path,
+            Err(_) => return,
+        },
+    };
+    let split = split_shard_parts(&job.file).is_some_and(|(_, total)| total > 1);
+    job.on_disk = Some(size(&path).is_some() && (!split || split_shard_total(&path).is_some()));
+    job.partial_bytes = size(&part_path(&path));
+}
+
+fn is_plain_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+fn stop_if(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err("Download cancelled.".into());
+    }
+    Ok(())
+}
+
+/// `Content-Range: bytes 4-7/8` is the rest of an 8-byte file after 4 bytes.
+fn continues_from(response: &reqwest::blocking::Response, have: u64, size: u64) -> bool {
+    response
+        .headers()
+        .get(reqwest::header::CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.trim() == format!("bytes {have}-{}/{size}", size - 1))
 }
 
 pub fn download_dir(settings: &SettingsStore) -> PathBuf {
@@ -931,17 +1139,20 @@ fn same_family(a: &str, b: &str) -> bool {
     true
 }
 
-fn is_shard_name(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    let Some(body) = name.strip_suffix(".gguf") else { return false };
-    let Some(of) = body.rfind("-of-") else { return false };
-    let before = &body[..of];
-    let Some(dash) = before.rfind('-') else { return false };
-    before[dash + 1..].len() == 5 && body[of + 4..].len() == 5
-}
-
-fn is_first_shard(path: &str) -> bool {
-    path.to_ascii_lowercase().contains("-00001-of-")
+/// Every part of a split model from its first, in order, or the file alone.
+/// None when the repository does not hold them all: it could not be loaded.
+fn shards_of(first: &HfPart, found: &[HfPart]) -> Option<Vec<HfPart>> {
+    let Some((stem, total)) = split_shard_parts(&first.path) else { return Some(vec![first.clone()]) };
+    let mut by_name: HashMap<String, &HfPart> = HashMap::new();
+    if total as usize > found.len() {
+        return None;
+    }
+    for part in found {
+        by_name.insert(part.path.to_ascii_lowercase(), part);
+    }
+    (1..=total)
+        .map(|i| by_name.get(&format!("{stem}-{i:05}-of-{total:05}.gguf").to_ascii_lowercase()).map(|part| (*part).clone()))
+        .collect()
 }
 
 fn lfs_sha256(item: &Value) -> Option<String> {
@@ -954,13 +1165,13 @@ fn lfs_sha256(item: &Value) -> Option<String> {
     }
 }
 
-fn resolve_url(origin: &str, repo: &str, file: &str) -> String {
+fn resolve_url(origin: &str, repo: &str, revision: &str, file: &str) -> String {
     let encoded = file
         .split('/')
         .map(urlencoding)
         .collect::<Vec<_>>()
         .join("/");
-    format!("{}/{repo}/resolve/main/{encoded}", origin.trim_end_matches('/'))
+    format!("{}/{repo}/resolve/{revision}/{encoded}", origin.trim_end_matches('/'))
 }
 
 fn urlencoding(text: &str) -> String {
@@ -982,11 +1193,12 @@ fn join_redirect(current: &str, location: &str) -> Result<String, String> {
     base.join(location).map(|url| url.to_string()).map_err(|e| e.to_string())
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
+fn sha256_file(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 64 * 1024];
     loop {
+        stop_if(cancel)?;
         let n = file.read(&mut buf).map_err(|e| e.to_string())?;
         if n == 0 {
             break;
@@ -1234,6 +1446,10 @@ mod tests {
             finished_at: Some(2),
             partial_bytes: None,
             on_disk: None,
+            files: Vec::new(),
+            partial_files: Vec::new(),
+            revision: None,
+            dest_dir: PathBuf::new(),
         }
     }
 
@@ -1262,44 +1478,6 @@ mod tests {
         settings.patch(&json!({ "theme": "dark" })).unwrap();
         let on_disk: Value = serde_json::from_str(&fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
         assert_eq!(on_disk["downloadHistory"], json!([]));
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_symlink_destination_is_not_followed() {
-        let root = temp_root("symlink");
-        let dest_dir = root.join("models");
-        fs::create_dir_all(&dest_dir).unwrap();
-        let outside = root.join("outside.gguf");
-        fs::write(&outside, b"keep").unwrap();
-        std::os::unix::fs::symlink(&outside, dest_dir.join("model.gguf")).unwrap();
-        let manager = Arc::new(DownloadManager::new(
-            dest_dir,
-            HfClient {
-                api_origin: "http://127.0.0.1:9".into(),
-                allow_private: true,
-                offline: Arc::new(AtomicBool::new(false)),
-            },
-            Vec::new(),
-            None,
-        ));
-        let mut job = DownloadJob {
-            id: "j".into(),
-            repo: "org/model".into(),
-            file: "model.gguf".into(),
-            expected_bytes: 4,
-            received_bytes: 0,
-            state: "running".into(),
-            error: None,
-            model_path: None,
-            started_at: 1,
-            finished_at: None,
-            partial_bytes: None,
-            on_disk: None,
-        };
-        let err = manager.download_one(&mut job, &AtomicBool::new(false), None).unwrap_err();
-        assert!(err.contains("symlink"));
-        assert_eq!(fs::read(&outside).unwrap(), b"keep");
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -1335,6 +1513,10 @@ mod tests {
         let files = client.list_files("org/model").unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].path, "model-Q4_K_M.gguf");
-        assert_eq!(files[0].sha256.as_deref(), Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        assert_eq!(files[0].parts[0].sha256.as_deref(), Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
     }
 }
+
+#[cfg(test)]
+#[path = "hf_tests.rs"]
+mod download_tests;

@@ -467,7 +467,7 @@ fn normalize_downloads(value: Option<&Value>) -> Result<Value, String> {
             Some(value) => json_number(number(value, &format!("downloadHistory.{index}.finishedAt"))?),
             None => return Err(format!("downloadHistory.{index}.finishedAt: required")),
         };
-        out.push(json!({
+        let mut entry = json!({
             "id": required_string(object.get("id"), &format!("downloadHistory.{index}.id"))?,
             "repo": required_string(object.get("repo"), &format!("downloadHistory.{index}.repo"))?,
             "file": required_string(object.get("file"), &format!("downloadHistory.{index}.file"))?,
@@ -478,7 +478,20 @@ fn normalize_downloads(value: Option<&Value>) -> Result<Value, String> {
             "modelPath": model_path,
             "startedAt": json_number(number(required(object.get("startedAt"), &format!("downloadHistory.{index}.startedAt"))?, &format!("downloadHistory.{index}.startedAt"))?),
             "finishedAt": finished
-        }));
+        });
+        // Absent on downloads made before 0.21.
+        for key in ["files", "partialFiles"] {
+            if let Some(paths) = object.get(key) {
+                let field = format!("downloadHistory.{index}.{key}");
+                let paths = paths.as_array().ok_or_else(|| format!("{field}: expected an array"))?;
+                let paths: Result<Vec<String>, String> = paths.iter().map(|path| required_string(Some(path), &field)).collect();
+                entry[key] = json!(paths?);
+            }
+        }
+        if let Some(revision) = object.get("revision") {
+            entry["revision"] = json!(required_string(Some(revision), &format!("downloadHistory.{index}.revision"))?);
+        }
+        out.push(entry);
     }
     Ok(Value::Array(out))
 }

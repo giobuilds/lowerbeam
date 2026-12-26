@@ -23,4 +23,5 @@ docs/
 
 # Tauri Phase 0 shell: Cargo output and the standalone renderer build
 src-tauri/target/
+src-tauri/target-*/
 dist-tauri/

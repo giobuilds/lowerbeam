@@ -589,6 +589,14 @@ pub fn split_shard_total(path: &Path) -> Option<u64> {
     Some(sum)
 }
 
+/// The parts after `*-00001-of-N.gguf` that are beside it.
+pub fn later_shards(first: &Path) -> Vec<PathBuf> {
+    let Some(name) = first.file_name().and_then(|n| n.to_str()) else { return Vec::new() };
+    let Some((_, total)) = split_shard_parts(name).filter(|_| !is_later_shard(name)) else { return Vec::new() };
+    let numbered = |i: u32| name.replacen("-00001-of-", &format!("-{i:05}-of-"), 1);
+    (2..=total).map(|i| first.with_file_name(numbered(i))).filter(|path| path.is_file()).collect()
+}
+
 pub fn split_shard_parts(file_name: &str) -> Option<(String, u32)> {
     let lower = file_name.to_ascii_lowercase();
     let body = lower.strip_suffix(".gguf")?;
