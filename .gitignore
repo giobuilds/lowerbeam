@@ -7,16 +7,12 @@ dist/
 tests/.build/
 .cursor/
 
-# Stage 0 harness output: journals and answers per run, kept locally
+# Output of the measuring scripts, and of the retired coding harness, kept locally
 tests/harness/results/
 tests/harness/matrix.log
 
-# Training data rebuilt from the journals by tests/harness/dataset.mjs, kept locally like the results
+# Training data the retired harness rebuilt from its journals, kept locally like the results
 tests/harness/dataset/
-
-# The engine comparison's engines and their tools, installed by engines/setup.sh
-tests/harness/engines/bin/
-tests/harness/engines/dl/
 
 # Design notes and drafts, kept on the maintainer's machine
 docs/
