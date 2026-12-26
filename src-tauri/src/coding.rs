@@ -991,7 +991,26 @@ fn usage_of(response: &Value) -> Option<(u64, u64)> {
     ))
 }
 
-fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str) -> ToolOut {
+/// The most lines, and the most bytes, one read returns.
+const READ_MAX_LINES: usize = 200;
+const READ_MAX_BYTES: usize = 16 * 1024;
+/// Below this a read is too small to be worth making.
+const READ_MIN_BYTES: usize = 4 * 1024;
+
+/// The bytes one read may take: a third of the window, at about three bytes
+/// to the token. A fixed cap let two reads fill a small window.
+fn read_budget(context: Option<i64>) -> usize {
+    context.filter(|n| *n > 0).map_or(READ_MAX_BYTES, |n| (n as usize).clamp(READ_MIN_BYTES, READ_MAX_BYTES))
+}
+
+/// A line number, as a small model may write it: 201, 201.0 or "201".
+fn line_arg(args: &Value, key: &str) -> Option<usize> {
+    let value = args.get(key)?;
+    let number = value.as_f64().or_else(|| value.as_str()?.trim().parse().ok())?;
+    Some(number.max(1.0) as usize)
+}
+
+fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str, context: Option<i64>) -> ToolOut {
     match name {
         "list_files" => list_files(grant, args.get("path").and_then(Value::as_str).unwrap_or(".")),
         "search" => search(
@@ -999,7 +1018,13 @@ fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str) -> ToolOu
             args.get("query").and_then(Value::as_str).unwrap_or(""),
             args.get("path").and_then(Value::as_str).unwrap_or("."),
         ),
-        "read" => read_file(grant, args.get("path").and_then(Value::as_str).unwrap_or("")),
+        "read" => read_file(
+            grant,
+            args.get("path").and_then(Value::as_str).unwrap_or(""),
+            line_arg(args, "start"),
+            line_arg(args, "end"),
+            read_budget(context),
+        ),
         "edit_file" | "write_file" if mode == "inspect" => ToolOut {
             ok: false,
             denied: true,
@@ -1114,36 +1139,57 @@ fn search(grant: &Grant, query: &str, dir: &str) -> ToolOut {
     }
 }
 
-fn read_file(grant: &Grant, path: &str) -> ToolOut {
+fn read_file(grant: &Grant, path: &str, start: Option<usize>, end: Option<usize>, max_bytes: usize) -> ToolOut {
+    let fail = |content: String| ToolOut { ok: false, denied: false, content };
     if path.is_empty() {
-        return ToolOut {
-            ok: false,
-            denied: false,
-            content: "Give a path to read.".into(),
-        };
+        return fail("Give a path to read.".into());
     }
-    match grant.resolve(path) {
-        Resolved::Err { denied, reason } => ToolOut {
-            ok: false,
-            denied,
-            content: reason,
-        },
-        Resolved::Ok { path, relative } => match fs::read_to_string(&path) {
-            Ok(text) => {
-                let lines: Vec<_> = text.lines().take(200).collect();
-                ToolOut {
-                    ok: true,
-                    denied: false,
-                    content: format!("{relative}\n{}", lines.join("\n")),
-                }
+    let (path, relative) = match grant.resolve(path) {
+        Resolved::Err { denied, reason } => return ToolOut { ok: false, denied, content: reason },
+        Resolved::Ok { path, relative } => (path, relative),
+    };
+    let text = match fs::read_to_string(&path) {
+        Ok(text) if !text.contains('\0') => text,
+        _ => return fail(format!("{relative} is not a text file.")),
+    };
+    let lines: Vec<&str> = text.lines().collect();
+    let total = lines.len();
+    if total == 0 {
+        return ToolOut { ok: true, denied: false, content: format!("{relative} is empty.") };
+    }
+    let first = start.unwrap_or(1);
+    if first > total {
+        return fail(format!("{relative} has only {total} line(s)."));
+    }
+    let last = end.unwrap_or(usize::MAX).clamp(first, first.saturating_add(READ_MAX_LINES - 1)).min(total);
+
+    // Numbered, so what the model cites can be checked and it can ask for a range.
+    let width = last.to_string().len();
+    let mut out = String::new();
+    let mut shown = first - 1;
+    for (i, line) in lines[first - 1..last].iter().enumerate() {
+        let numbered = format!("\n{:>width$}| {line}", first + i);
+        if out.len() + numbered.len() > max_bytes {
+            if out.is_empty() {
+                // One line longer than a whole read: its start, and on to the
+                // next, or the model would be sent back to the same line.
+                let cut = numbered.char_indices().map(|(at, _)| at).take_while(|at| *at <= max_bytes).last().unwrap_or(0);
+                out.push_str(&numbered[..cut]);
+                out.push_str("… (the rest of this line is too long to show)");
+                shown = first;
             }
-            Err(_) => ToolOut {
-                ok: false,
-                denied: false,
-                content: format!("{relative} is not a text file."),
-            },
-        },
+            break;
+        }
+        out.push_str(&numbered);
+        shown = first + i;
     }
+    let more = if shown < total {
+        let next = shown + 1;
+        format!("\n(lines {next}–{total} not shown; read with start {next} for more)")
+    } else {
+        String::new()
+    };
+    ToolOut { ok: true, denied: false, content: format!("{relative} ({total} line(s))\n{}{more}", &out[1..]) }
 }
 
 fn write_file(grant: &Grant, path: &str, content: &str) -> ToolOut {
@@ -1543,7 +1589,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     let (ok, content) = crate::repo_map::tool(input.grant, &args, &touched);
                     ToolOut { ok, denied: false, content }
                 } else {
-                    run_agent_tool(input.grant, &name, &args, input.mode)
+                    run_agent_tool(input.grant, &name, &args, input.mode, context)
                 };
                 if result.ok {
                     if let Some(path) = args.get("path").and_then(Value::as_str) {
@@ -1722,12 +1768,21 @@ fn agent_tools(mode: &str) -> Vec<Value> {
     let mut tools = vec![
         tool("list_files", "List files", json!({"path":{"type":"string"}}), &[]),
         tool("search", "Search", json!({"query":{"type":"string"},"path":{"type":"string"}}), &["query"]),
-        tool("read", "Read a file", json!({"path":{"type":"string"}}), &["path"]),
+        tool(
+            "read",
+            "Read part of a file, with line numbers: at most 200 lines or 16 KB per call, less in a small context. Give a start line to read further into a long file.",
+            json!({
+                "path":{"type":"string"},
+                "start":{"type":"integer","description":"First line, counted from 1. Defaults to 1."},
+                "end":{"type":"integer","description":"Last line. At most 200 lines after start."}
+            }),
+            &["path"],
+        ),
     ];
     if mode == "edit" || mode == "run" {
         tools.push(tool(
             "edit_file",
-            "Replace one passage in a file. `find` must appear exactly once, so include enough surrounding lines to make it unique. Read the file first; if the edit is refused as not found or ambiguous, read it again and retry with the text as it actually is. A trailing space or a curly quote can still match; a change in relative indentation cannot.",
+            "Replace one passage in a file. `find` must appear exactly once, so include enough surrounding lines to make it unique. Read the file first; if the edit is refused as not found or ambiguous, read it again and retry with the text as it actually is, without the line numbers. A trailing space or a curly quote can still match; a change in relative indentation cannot.",
             json!({"path":{"type":"string"},"find":{"type":"string"},"replace":{"type":"string"}}),
             &["path", "find", "replace"],
         ));
@@ -2418,10 +2473,10 @@ mod tests {
         fs::write(base.join("project/note.txt"), "hello workspace\n").unwrap();
         fs::write(base.join("secret.txt"), "no\n").unwrap();
         let grant = Grant::open(&base.join("project"), "inspect", &[]).unwrap();
-        let ok = run_agent_tool(&grant, "read", &json!({"path":"note.txt"}), "inspect");
+        let ok = run_agent_tool(&grant, "read", &json!({"path":"note.txt"}), "inspect", None);
         assert!(ok.ok, "{}", ok.content);
         assert!(ok.content.contains("hello workspace"));
-        let denied = run_agent_tool(&grant, "read", &json!({"path":"../secret.txt"}), "inspect");
+        let denied = run_agent_tool(&grant, "read", &json!({"path":"../secret.txt"}), "inspect", None);
         assert!(denied.denied);
         let _ = fs::remove_dir_all(&base);
     }
@@ -2432,6 +2487,79 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         base
+    }
+
+    #[test]
+    fn a_long_file_is_read_in_parts_and_says_where_to_go_on() {
+        let base = scratch("read-long");
+        let text: String = (1..=450).map(|n| format!("line {n}\n")).collect();
+        fs::write(base.join("long.txt"), text).unwrap();
+        fs::write(base.join("empty.txt"), "").unwrap();
+        fs::write(base.join("nul.bin"), "a\0b").unwrap();
+        let grant = Grant::open(&base, "inspect", &[]).unwrap();
+        let read = |args: Value| run_agent_tool(&grant, "read", &args, "inspect", None);
+
+        let one = read(json!({"path":"long.txt"})).content;
+        assert!(one.starts_with("long.txt (450 line(s))\n  1| line 1\n"), "{one}");
+        assert!(one.ends_with("\n200| line 200\n(lines 201–450 not shown; read with start 201 for more)"), "{one}");
+        // As a small model may write a number.
+        for start in [json!(401), json!(401.0), json!("401")] {
+            let rest = read(json!({"path":"long.txt","start":start})).content;
+            assert!(rest.starts_with("long.txt (450 line(s))\n401| line 401\n") && rest.ends_with("\n450| line 450"), "{rest}");
+        }
+        assert_eq!(read(json!({"path":"long.txt","start":9,"end":10})).content, "long.txt (450 line(s))\n 9| line 9\n10| line 10\n(lines 11–450 not shown; read with start 11 for more)");
+        assert!(read(json!({"path":"long.txt","start":-5,"end":0})).content.contains("\n1| line 1\n(lines 2–450"));
+        let past = read(json!({"path":"long.txt","start":451}));
+        assert!(!past.ok && past.content.contains("only 450"), "{}", past.content);
+        assert_eq!(read(json!({"path":"empty.txt"})).content, "empty.txt is empty.");
+        assert!(!read(json!({"path":"nul.bin"})).ok);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_read_takes_at_most_a_third_of_the_window_and_always_moves_on() {
+        assert_eq!([None, Some(0), Some(1024), Some(6144), Some(16384), Some(65536)].map(read_budget), [16384, 16384, 4096, 6144, 16384, 16384]);
+        let base = scratch("read-budget");
+        fs::write(base.join("dense.ts"), format!("{}\n", "é".repeat(60)).repeat(150)).unwrap();
+        fs::write(base.join("min.js"), format!("{}\nlast\n", "é".repeat(20_000))).unwrap();
+        let grant = Grant::open(&base, "inspect", &[]).unwrap();
+        for file in ["dense.ts", "min.js"] {
+            let total = fs::read_to_string(base.join(file)).unwrap().lines().count();
+            let (mut start, mut reads) = (1, 0);
+            loop {
+                let out = run_agent_tool(&grant, "read", &json!({"path":file,"start":start}), "inspect", Some(4096));
+                assert!(out.ok && out.content.len() < 4096 + 250, "{}", out.content.len());
+                reads += 1;
+                let Some(next) = out.content.rsplit_once("read with start ") else { break };
+                let next: usize = next.1.split(' ').next().unwrap().parse().unwrap();
+                assert!(next > start && next <= total);
+                start = next;
+            }
+            assert!(reads > 1, "{file} came back in one read");
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_run_offers_the_start_line_and_uses_it() {
+        let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let log = seen.clone();
+        let model = scripted_model(Arc::new(move |_: &str, body: &Value| {
+            let mut log = log.lock().unwrap();
+            log.push(body.clone());
+            if log.len() == 1 {
+                let call = json!({ "id": "c1", "type": "function", "function": { "name": "read", "arguments": "{\"path\":\"big.txt\",\"start\":199}" } });
+                (200, json!({ "choices": [{ "message": { "role": "assistant", "content": "", "tool_calls": [call] } }] }))
+            } else {
+                (200, answer_reply())
+            }
+        }));
+        let (run, _) = drive_full("read-on", "inspect", model, false, false, |_, _, _| {});
+        assert_eq!(run.outcome, "answered");
+        let seen = seen.lock().unwrap();
+        let read = seen[0]["tools"].as_array().unwrap().iter().find(|t| t["function"]["name"] == "read").unwrap();
+        assert_eq!(read["function"]["parameters"]["properties"]["start"]["type"], "integer");
+        assert_eq!(seen[1]["messages"][3]["content"], "big.txt (200 line(s))\n199| a line of the big file\n200| a line of the big file");
     }
 
     #[test]
@@ -2455,12 +2583,12 @@ mod tests {
         symlink(&project, project.join("src/loop")).unwrap();
         let grant = Grant::open(&project, "inspect", &[]).unwrap();
 
-        let found = run_agent_tool(&grant, "search", &json!({"query":"needle","path":"."}), "inspect");
+        let found = run_agent_tool(&grant, "search", &json!({"query":"needle","path":"."}), "inspect", None);
         assert_eq!(found.content, "src/a.ts:1: // needle here");
 
-        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"."}), "inspect");
+        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"."}), "inspect", None);
         assert_eq!(listed.content, ".:\nconfig/\nsrc/");
-        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"config"}), "inspect");
+        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"config"}), "inspect", None);
         assert_eq!(listed.content, "config:\n");
         let _ = fs::remove_dir_all(&base);
     }
@@ -2475,7 +2603,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("new.txt"), project.join("link.txt")).unwrap();
         let grant = Grant::open(&project, "edit", &[also.clone()]).unwrap();
         for path in ["link.txt".to_string(), also.join("new.txt").display().to_string(), "../outside/new.txt".into()] {
-            let out = run_agent_tool(&grant, "write_file", &json!({"path":path,"content":"x"}), "edit");
+            let out = run_agent_tool(&grant, "write_file", &json!({"path":path,"content":"x"}), "edit", None);
             assert!(out.denied, "{path}: {}", out.content);
         }
         assert_eq!(fs::read_dir(&also).unwrap().count() + fs::read_dir(&outside).unwrap().count(), 0);
@@ -2948,7 +3076,9 @@ mod tests {
         let bodies = seen.lock().unwrap();
         assert!(bodies[0].get("tools").is_none(), "no native tools are offered");
         assert!(bodies[0]["grammar"].as_str().unwrap().contains("call-read"));
-        assert!(bodies[0]["messages"][0]["content"].as_str().unwrap().contains("- read(path: string)"));
+        let system = bodies[0]["messages"][0]["content"].as_str().unwrap();
+        let read = system.lines().find(|line| line.starts_with("- read(")).unwrap();
+        assert!(read.contains("path: string") && !read.contains("path: string?") && read.contains("start: integer?"), "{read}");
         let second = bodies[1]["messages"].as_array().unwrap();
         let shown = second.last().unwrap()["content"].as_str().unwrap();
         assert!(shown.starts_with("Tool read returned:\n") && shown.contains("hello"), "{second:?}");
