@@ -48,6 +48,7 @@ mod speed;
 mod quit;
 mod runtime;
 mod settings;
+mod signals;
 mod supervisor;
 mod types;
 mod vram_planner;
@@ -335,6 +336,10 @@ pub fn run() {
                 }
                 instance::release();
             });
+            let handle = app.handle().clone();
+            if let Err(err) = signals::quit_on_signal(move || handle.exit(0)) {
+                eprintln!("could not watch for signals: {err}");
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
