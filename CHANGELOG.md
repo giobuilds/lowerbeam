@@ -68,6 +68,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Security
 
 - A command run by a coding run can no longer forge what Undo restores, or point Apply at another folder. The undo record moved out of the run's copy, and Apply checks the project against the run's journal.
+- A coding run’s search no longer follows links, which could show the model lines from files outside the project.
+- A coding run can no longer create a file in a folder it was only given to read, or outside the project through a link to a file that does not exist yet.
+- `secrets.json`, `secrets.yaml` and similar files are kept from coding runs again, as they were before 0.19.1, and so are keys with names like `server.example-corp.key`.
 
 ## [0.20.0] - 2026-12-23
 

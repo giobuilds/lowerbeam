@@ -1091,8 +1091,11 @@ fn search(grant: &Grant, query: &str, dir: &str) -> ToolOut {
                 }
                 if let Ok(entries) = fs::read_dir(abs) {
                     for entry in entries.flatten() {
-                        if visible_at(&entry.path()) {
-                            walk(grant, &entry.path(), needle, hits);
+                        let path = entry.path();
+                        // A link is not followed: it can lead out of the
+                        // project, to a credentials file, or round in a loop.
+                        if visible_at(&path) && !entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                            walk(grant, &path, needle, hits);
                         }
                     }
                 }
@@ -2429,6 +2432,54 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
         fs::create_dir_all(&base).unwrap();
         base
+    }
+
+    #[test]
+    fn search_and_list_stay_inside_the_grant() {
+        use std::os::unix::fs::symlink;
+        let base = scratch("search-grant");
+        let project = base.join("project");
+        for (rel, text) in [
+            ("project/src/a.ts", "// needle here\n"),
+            ("project/.env", "needle\n"),
+            ("project/config/secrets.json", "needle\n"),
+            ("project/node_modules/dep/index.js", "needle\n"),
+            ("outside/secret.txt", "needle\n"),
+        ] {
+            fs::create_dir_all(base.join(rel).parent().unwrap()).unwrap();
+            fs::write(base.join(rel), text).unwrap();
+        }
+        symlink(base.join("outside/secret.txt"), project.join("src/escape.txt")).unwrap();
+        symlink(base.join("outside"), project.join("src/escape-dir")).unwrap();
+        symlink(project.join(".env"), project.join("src/settings.txt")).unwrap();
+        symlink(&project, project.join("src/loop")).unwrap();
+        let grant = Grant::open(&project, "inspect", &[]).unwrap();
+
+        let found = run_agent_tool(&grant, "search", &json!({"query":"needle","path":"."}), "inspect");
+        assert_eq!(found.content, "src/a.ts:1: // needle here");
+
+        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"."}), "inspect");
+        assert_eq!(listed.content, ".:\nconfig/\nsrc/");
+        let listed = run_agent_tool(&grant, "list_files", &json!({"path":"config"}), "inspect");
+        assert_eq!(listed.content, "config:\n");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn write_file_makes_nothing_outside_the_project() {
+        let base = scratch("write-grant");
+        let (project, also, outside) = (base.join("project"), base.join("also"), base.join("outside"));
+        for dir in [&project, &also, &outside] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(outside.join("new.txt"), project.join("link.txt")).unwrap();
+        let grant = Grant::open(&project, "edit", &[also.clone()]).unwrap();
+        for path in ["link.txt".to_string(), also.join("new.txt").display().to_string(), "../outside/new.txt".into()] {
+            let out = run_agent_tool(&grant, "write_file", &json!({"path":path,"content":"x"}), "edit");
+            assert!(out.denied, "{path}: {}", out.content);
+        }
+        assert_eq!(fs::read_dir(&also).unwrap().count() + fs::read_dir(&outside).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&base);
     }
 
     fn edit(grant: &Grant, find: &str, replace: &str) -> ToolOut {
