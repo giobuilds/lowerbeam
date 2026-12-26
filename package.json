@@ -16,6 +16,7 @@
     "dist": "npm run tauri:build",
     "test": "node tests/run.mjs",
     "test:all": "node tests/run.mjs --all",
+    "test:app": "node scripts/smoke.mjs",
     "release:suggest": "node scripts/release.mjs suggest",
     "release:prepare": "node scripts/release.mjs prepare",
     "release:notes": "node scripts/release.mjs notes",

@@ -4,7 +4,8 @@
 # without waiting for a change. The Tauri shell is checked the same way:
 # WebKitGTK 4.1, a Rust toolchain at or above src-tauri/Cargo.toml's
 # rust-version, the renderer build, then cargo check and cargo test, then
-# the AppImage, RPM and deb. Cargo's registry and dependency artifacts are
+# the AppImage, RPM and deb, and last the built app itself, started on a
+# virtual display and used (scripts/smoke.mjs). Cargo's registry and dependency artifacts are
 # cached between runs. A pull request that touches only docs or tests skips
 # the Tauri job: those files cannot change the shell or the packages.
 # Integration suites need a llama.cpp binary, a model or the network, and
@@ -58,7 +59,7 @@ jobs:
           tauri=false
           while IFS= read -r file; do
             case "$file" in
-              src/*|src-tauri/*|resources/*|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
+              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
                 tauri=true
                 ;;
             esac
@@ -138,7 +139,9 @@ jobs:
             librsvg2-dev \
             patchelf \
             rpm \
-            bubblewrap
+            bubblewrap \
+            dbus-daemon \
+            xvfb
           # As in the check job: lets bubblewrap start, so the sandbox tests run for real.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
@@ -158,3 +161,25 @@ jobs:
 
       - name: Build the Tauri packages
         run: npm run tauri:build
+
+      # New, so it does not decide the result yet: a failure is a warning on the
+      # run and an artifact to look at. Remove continue-on-error once it has
+      # passed 10 to 20 runs in a row.
+      - name: Use the built app
+        id: smoke
+        continue-on-error: true
+        timeout-minutes: 5
+        run: npm run test:app -- --artifacts smoke-artifacts
+
+      - name: Say that the app test failed
+        if: steps.smoke.outcome == 'failure'
+        run: echo "::warning title=App smoke test failed::See the “Use the built app” step and the smoke-artifacts download."
+
+      - name: Keep the screenshot and stderr of a failed app test
+        if: steps.smoke.outcome == 'failure'
+        uses: actions/upload-artifact@v5
+        with:
+          name: smoke-artifacts
+          path: smoke-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
