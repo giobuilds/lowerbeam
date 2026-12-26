@@ -11,6 +11,8 @@ use std::path::{Component, Path, PathBuf};
 const EXCLUDED: &[&str] = &[".git", "node_modules", "dist", "out", ".build"];
 const SECRET_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".password-store", ".docker"];
 const SECRET_NESTED: &[&str] = &[".config/gh", ".config/gcloud"];
+/// `secrets.*` is kept out for data formats only: a `secrets.ts` that loads them is code a task may need.
+const SECRET_DATA: &[&str] = &["json", "yaml", "yml", "toml", "ini", "env", "txt", "conf", "cfg", "properties", "xml"];
 const SECRET_FILES: &[&str] = &[".npmrc", ".yarnrc.yml", ".netrc", ".git-credentials", ".pypirc"];
 
 #[derive(Clone, Debug)]
@@ -77,7 +79,7 @@ impl Grant {
             }
         };
         if let Some(rel) = inside(&self.real_root, &real) {
-            return self.finish_inside(&real, &rel, requested, false);
+            return self.finish_inside(&real, &rel);
         }
         for (given, extra_real) in &self.also_read {
             if let Some(rel) = inside(extra_real, &real) {
@@ -127,75 +129,50 @@ impl Grant {
                 reason: "This run is read-only.".into(),
             };
         }
-        let candidate = if Path::new(requested).is_absolute() {
-            PathBuf::from(requested)
-        } else {
-            self.root.join(requested)
+        // `..` is flattened first, so a path through a folder that does not
+        // exist lands where it says and is checked there.
+        let candidate = normalize(&self.root.join(requested));
+        let outside = || Resolved::Err {
+            denied: true,
+            reason: format!("{requested} is outside the project and cannot be written."),
         };
-        let name = candidate
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        if name.is_empty() || name == "." || name == ".." {
+        let link_out = || Resolved::Err {
+            denied: true,
+            reason: format!("{requested} is a link to somewhere outside the project and cannot be written."),
+        };
+        // Walk up to the nearest name that is there. A link counts as there
+        // even when what it points to is not: writing through it would make it.
+        let mut ancestor = candidate.clone();
+        let mut remainder = Vec::new();
+        while fs::symlink_metadata(&ancestor).is_err() {
+            let (Some(name), Some(up)) = (ancestor.file_name(), ancestor.parent()) else {
+                return Resolved::Err {
+                    denied: true,
+                    reason: format!("Cannot place {requested} anywhere."),
+                };
+            };
+            remainder.insert(0, name.to_os_string());
+            ancestor = up.to_path_buf();
+        }
+        let Ok(mut path) = fs::canonicalize(&ancestor) else {
+            return link_out();
+        };
+        path.extend(&remainder);
+        // Only the project is written. An extra folder is lent to be read.
+        let Some(rel) = inside(&self.real_root, &path) else {
+            let spelled_inside = inside(&self.root, &candidate).or_else(|| inside(&self.real_root, &candidate)).is_some();
+            return if spelled_inside { link_out() } else { outside() };
+        };
+        if rel.is_empty() {
             return Resolved::Err {
                 denied: true,
                 reason: format!("Not a file path: {requested}"),
             };
         }
-        let mut ancestor = candidate.parent().unwrap_or(Path::new("/")).to_path_buf();
-        let mut remainder = vec![name.to_string()];
-        while !ancestor.exists() {
-            if let Some(part) = ancestor.file_name().and_then(|n| n.to_str()) {
-                remainder.insert(0, part.to_string());
-            }
-            let up = ancestor.parent().map(Path::to_path_buf).unwrap_or_else(|| ancestor.clone());
-            if up == ancestor {
-                return Resolved::Err {
-                    denied: true,
-                    reason: format!("Cannot place {requested} anywhere."),
-                };
-            }
-            ancestor = up;
-        }
-        let parent = self.resolve(&ancestor.to_string_lossy());
-        let parent_path = match parent {
-            Resolved::Ok { path, .. } => path,
-            other => return other,
-        };
-        let mut path = parent_path;
-        for part in &remainder {
-            path.push(part);
-        }
-        if let Some(rel) = inside(&self.real_root, &path) {
-            let first = rel.split('/').next().unwrap_or("");
-            if EXCLUDED.contains(&first) {
-                return Resolved::Err {
-                    denied: true,
-                    reason: format!("Not part of the grant: {first}/"),
-                };
-            }
-            if let Some(secret) = secret_reason(&path, &rel) {
-                return Resolved::Err {
-                    denied: true,
-                    reason: secret,
-                };
-            }
-        }
-        if path.exists() {
-            if let Ok(real) = fs::canonicalize(&path) {
-                if inside(&self.real_root, &real).is_none() {
-                    return Resolved::Err {
-                        denied: true,
-                        reason: format!("{requested} is a link to somewhere outside the project and cannot be written."),
-                    };
-                }
-            }
-        }
-        let relative = inside(&self.real_root, &path).unwrap_or_else(|| path.to_string_lossy().into_owned());
-        Resolved::Ok { path, relative }
+        self.finish_inside(&path, &rel)
     }
 
-    fn finish_inside(&self, real: &Path, rel: &str, requested: &str, _write: bool) -> Resolved {
+    fn finish_inside(&self, real: &Path, rel: &str) -> Resolved {
         let first = rel.split('/').next().unwrap_or("");
         if !rel.is_empty() && EXCLUDED.contains(&first) {
             return Resolved::Err {
@@ -209,7 +186,6 @@ impl Grant {
                 reason: secret,
             };
         }
-        let _ = requested;
         Resolved::Ok {
             path: real.to_path_buf(),
             relative: if rel.is_empty() { ".".into() } else { rel.to_string() },
@@ -242,8 +218,10 @@ pub fn secret_reason(abs: &Path, rel: &str) -> Option<String> {
         }
     }
     if let Some(home) = std::env::var_os("HOME") {
-        let root = PathBuf::from(home).join(".local/share/keyrings");
-        if abs == root || abs.starts_with(&root) {
+        // Paths arrive resolved, and the home folder can itself be a link.
+        let home = PathBuf::from(home);
+        let real = fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
+        if [home, real].iter().any(|home| abs.starts_with(home.join(".local/share/keyrings"))) {
             return Some(format!("Not part of the grant: {} holds credentials.", abs.display()));
         }
     }
@@ -276,12 +254,15 @@ fn secret_name(name: &str, parent: Option<&str>) -> Option<String> {
     if lower.contains("credentials") && lower.ends_with(".json") {
         return Some(format!("{name} is named like a key or credentials file (*credentials*.json) and is kept out by name, test fixtures included"));
     }
+    if lower.strip_prefix("secrets.").is_some_and(|ext| SECRET_DATA.contains(&ext)) {
+        return Some(format!("{name} is named like a key or credentials file (secrets.*) and is kept out by name, test fixtures included"));
+    }
     None
 }
 
+/// `.env.example`, `secrets.sample.json`: a whole part of the name, so `server.example-corp.key` is still a key.
 fn template(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.contains(".example") || lower.contains(".sample") || lower.contains(".template")
+    name.split('.').skip(1).any(|part| ["example", "sample", "template"].iter().any(|word| part.eq_ignore_ascii_case(word)))
 }
 
 fn inside(root: &Path, path: &Path) -> Option<String> {
@@ -369,6 +350,151 @@ mod tests {
         match grant.resolve(".env") {
             Resolved::Err { denied, .. } => assert!(denied),
             Resolved::Ok { .. } => panic!("secret readable"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn put(root: &Path, rel: &str) {
+        let path = root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "needle\n").unwrap();
+    }
+
+    fn denied(result: Resolved, what: &str) -> String {
+        match result {
+            Resolved::Err { denied: true, reason } => reason,
+            other => panic!("{what} was not refused: {other:?}"),
+        }
+    }
+
+    fn allowed(result: Resolved, what: &str) -> (PathBuf, String) {
+        match result {
+            Resolved::Ok { path, relative } => (path, relative),
+            other => panic!("{what} was refused: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_path_inside_resolves_by_any_spelling_and_a_missing_one_is_not_a_denial() {
+        let dir = temp("inside");
+        let project = dir.join("project");
+        symlink(&project, dir.join("alias")).unwrap();
+        let grant = Grant::open(&dir.join("alias"), "inspect", &[]).unwrap();
+        for spelled in ["src/a.ts".to_string(), "./src/../src/a.ts".into(), project.join("src/a.ts").display().to_string(), dir.join("alias/src/a.ts").display().to_string()] {
+            assert_eq!(allowed(grant.resolve(&spelled), &spelled).1, "src/a.ts");
+        }
+        assert_eq!(allowed(grant.resolve("."), ".").1, ".");
+        assert!(matches!(grant.resolve("src/nope.ts"), Resolved::Err { denied: false, .. }));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_way_out_of_the_project_is_refused() {
+        let dir = temp("ways-out");
+        let project = dir.join("project");
+        put(&dir, "outside/secret.txt");
+        put(&dir, "project-two/a.txt");
+        put(&project, ".git/HEAD");
+        put(&project, "node_modules/dep/index.js");
+        symlink(dir.join("outside"), project.join("src/dir")).unwrap();
+        let grant = Grant::open(&project, "edit", &[]).unwrap();
+        let absolute = dir.join("outside/secret.txt").display().to_string();
+        let sibling = dir.join("project-two/a.txt").display().to_string();
+        for path in ["../outside/secret.txt", &absolute, &sibling, "src/dir/secret.txt", ".git/HEAD", "node_modules/dep/index.js"] {
+            denied(grant.resolve(path), path);
+            denied(grant.resolve_for_write(path), path);
+        }
+        for path in ["../outside/new.txt", "src/dir/new.txt", "src/dir/deep/new.txt", ".git/hooks/pre-commit", "nope/../.git/config", "nope/../../outside/new.txt", ".."] {
+            denied(grant.resolve_for_write(path), path);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn credentials_are_refused_by_name_and_templates_are_not() {
+        let dir = temp("names");
+        let project = dir.join("project");
+        let secrets = [
+            ".ssh/id_ed25519", ".env", ".envrc", "sub/.env.local", ".env.example-corp", "config/.aws/credentials", ".npmrc", ".yarnrc.yml", ".netrc",
+            ".git-credentials", ".pypirc", ".docker/config.json", "home/.config/gh/hosts.yml", "home/.config/gcloud/credentials.db", "keys/id_rsa",
+            "keys/id_ed25519.pub", "keys/id_ecdsa", "tls/server.pem", "tls/server.KEY", "tls/server.example-corp.key", "tls/client.p12", "tls/client.pfx",
+            "gcp-credentials.json", "config/secrets.json", "config/secrets.yaml", "config/secrets.yml", "Secrets.toml", "secrets.env",
+        ];
+        let open = [
+            ".env.example", ".env.sample", ".env.template", "config/secrets.example.json", "src/secrets.ts", "src/secrets.py", "home/.config/other/settings.json",
+        ];
+        for rel in secrets.iter().chain(&open) {
+            put(&project, rel);
+        }
+        let grant = Grant::open(&project, "edit", &[]).unwrap();
+        for rel in secrets {
+            denied(grant.resolve(rel), rel);
+            denied(grant.resolve_for_write(rel), rel);
+        }
+        for rel in open {
+            assert_eq!(allowed(grant.resolve(rel), rel).1, rel);
+        }
+        assert!(denied(grant.resolve(".ssh/id_ed25519"), "key").contains(".ssh holds credentials"));
+        assert!(denied(grant.resolve("tls/server.pem"), "pem").contains("test fixtures included"));
+        assert!(!visible_at(&project.join("home/.config/gh")));
+        assert!(!visible_at(&project.join("config/secrets.json")));
+        assert!(visible_at(&project.join("home/.config/other")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_link_is_written_only_where_it_may_be() {
+        let dir = temp("links");
+        let project = dir.join("project");
+        put(&project, ".env");
+        put(&project, ".git/config");
+        fs::create_dir_all(dir.join("outside")).unwrap();
+        // A link to something that does not exist yet: writing to it would make it.
+        symlink(dir.join("outside/new.txt"), project.join("src/dangling")).unwrap();
+        symlink(dir.join("outside/newdir"), project.join("src/dangling-dir")).unwrap();
+        symlink(project.join(".env"), project.join("src/settings")).unwrap();
+        symlink(project.join(".git/config"), project.join("src/gitconfig")).unwrap();
+        symlink(project.join("src/a.ts"), project.join("src/alias.ts")).unwrap();
+        let grant = Grant::open(&project, "edit", &[]).unwrap();
+        for path in ["src/dangling", "src/dangling-dir/x.txt", "src/settings", "src/gitconfig"] {
+            denied(grant.resolve_for_write(path), path);
+        }
+        for path in ["src/settings", "src/gitconfig"] {
+            denied(grant.resolve(path), path);
+        }
+        assert_eq!(allowed(grant.resolve_for_write("src/alias.ts"), "alias").1, "src/a.ts");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_file_goes_where_its_path_says() {
+        let dir = temp("new-file");
+        let project = fs::canonicalize(dir.join("project")).unwrap();
+        let grant = Grant::open(&project, "edit", &[]).unwrap();
+        for (asked, lands) in [("src/new.ts", "src/new.ts"), ("deep/er/new.ts", "deep/er/new.ts"), ("nope/../b.txt", "b.txt")] {
+            let (path, relative) = allowed(grant.resolve_for_write(asked), asked);
+            assert_eq!((path, relative.as_str()), (project.join(lands), lands));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_extra_folder_is_read_and_never_written() {
+        let dir = temp("extra");
+        let project = dir.join("project");
+        let also = fs::canonicalize(&dir).unwrap().join("also");
+        for rel in ["lib/shared.ts", "node_modules/x.js", ".env"] {
+            put(&also, rel);
+        }
+        let grant = Grant::open(&project, "edit", &[also.clone()]).unwrap();
+        let shared = also.join("lib/shared.ts").display().to_string();
+        assert_eq!(allowed(grant.resolve(&shared), "shared").1, shared);
+        assert_eq!(grant.name_for(&also.join("lib/shared.ts")), shared);
+        denied(grant.resolve(&also.join("node_modules/x.js").display().to_string()), "its dependencies");
+        denied(grant.resolve(&also.join(".env").display().to_string()), "its credentials");
+        assert!(denied(grant.resolve("../outside.txt"), "outside").contains("folders the grant names"));
+        for rel in ["lib/shared.ts", "lib/new.ts", "new/new.ts"] {
+            denied(grant.resolve_for_write(&also.join(rel).display().to_string()), rel);
         }
         let _ = fs::remove_dir_all(&dir);
     }
