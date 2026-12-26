@@ -67,6 +67,16 @@ pub fn builtin_tools() -> Vec<Value> {
             "description": "Read one web page as text, for a page a search already found, when the extract was not enough. Addresses on this computer or the local network are refused.",
             "parameters": { "type": "object", "properties": { "url": { "type": "string", "description": "Full http or https address" } }, "required": ["url"] }
         }),
+        json!({
+            "name": "create_file",
+            "label": "Write files",
+            "source": "builtin",
+            "description": "Create a text file the user can download from this chat. Use it only when the user asks for a file or a document, or to save or export something; then put the text in the file, not in your reply. Answer every other question, comparisons and explanations included, in your reply with no file. Text formats only, such as .md, .txt, .csv, .html, .json or source code; for a PDF or Word document, make a .md file. To change a file, create it again with the whole new content.",
+            "parameters": { "type": "object", "properties": {
+                "name": { "type": "string", "description": "File name with its extension, such as comparison.md" },
+                "content": { "type": "string", "description": "The whole content of the file" }
+            }, "required": ["name", "content"] }
+        }),
     ]
 }
 
@@ -80,8 +90,43 @@ pub fn run_builtin(name: &str, args: &Value, gate: &NetworkGate, searxng: &str) 
             Err(_) => crate::web::tool_fail(name, OFFLINE_MESSAGE),
             Ok(_hold) => crate::web::run_fetch(args.get("url").and_then(Value::as_str).unwrap_or("")),
         },
+        "create_file" => create_file(args),
         other => crate::web::tool_fail(other, &format!("There is no tool called {other}.")),
     }
+}
+
+/// Formats that are not text. A model asked for one would write something no program opens.
+const NOT_TEXT: &[&str] = &[
+    "pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "png", "jpg", "jpeg", "gif", "webp", "zip", "gz", "tar", "exe",
+];
+
+/// `create_file`. The file is the call itself, kept in the chat: nothing is
+/// written until the person downloads it.
+fn create_file(args: &Value) -> Value {
+    let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
+    let name = name.rsplit(['/', '\\']).next().unwrap_or("");
+    if name.is_empty() {
+        return crate::web::tool_fail("create_file", "Give the file a name, such as notes.md.");
+    }
+    let content = args.get("content").and_then(Value::as_str).unwrap_or("");
+    if content.trim().is_empty() {
+        return crate::web::tool_fail("create_file", "Give the whole content of the file in content.");
+    }
+    let extension = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if NOT_TEXT.contains(&extension.as_str()) {
+        return crate::web::tool_fail("create_file", &format!("A .{extension} file cannot be made here, only text. Make a .md file instead, and tell the user so."));
+    }
+    json!({
+        "ok": true,
+        "summary": format!("Wrote {name}"),
+        "content": format!("{name} is ready, and the user sees it with a Download button. Do not repeat its content. Say in a sentence what it holds.")
+    })
+}
+
+/// Write a file the person asked to save, where they chose.
+pub fn save_text(path: &Path, content: &str) -> Result<String, String> {
+    fs::write(path, content).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 pub fn data_usage(data_dir: &Path, retention_days: Option<u64>) -> Value {
@@ -231,5 +276,27 @@ pub fn context_menu_send(command: &Value) {
         if let Some(text) = command.get("text").and_then(Value::as_str) {
             let _ = Command::new("wl-copy").arg(text).spawn();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_made_in_the_chat_and_only_from_text() {
+        let make = |args: Value| create_file(&args);
+        let made = make(json!({ "name": "notes.md", "content": "# Notes" }));
+        assert_eq!((made["ok"].as_bool(), made["summary"].as_str()), (Some(true), Some("Wrote notes.md")));
+        for (args, why) in [
+            (json!({ "content": "x" }), "a name"),
+            (json!({ "name": "a.md" }), "whole content"),
+            (json!({ "name": "a.md", "content": " \n" }), "whole content"),
+            (json!({ "name": "report.PDF", "content": "x" }), "Make a .md file"),
+        ] {
+            let refused = make(args);
+            assert!(refused["ok"] == false && refused["content"].as_str().unwrap().contains(why), "{refused}");
+        }
+        assert!(builtin_tools().iter().any(|tool| tool["name"] == "create_file"));
     }
 }

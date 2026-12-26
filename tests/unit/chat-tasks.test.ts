@@ -229,6 +229,28 @@ await check('a call id used again in a later round keeps its own result', async 
   assert.deepEqual(calls(id).map((c) => c.content), ['web_search result', 'fetch_page result'])
 })
 
+console.log('\nwriting files')
+await check('a new chat offers it, and the file stays in the chat', async () => {
+  const id = start({ tools: ['create_file'] })
+  useChatStore.setState({ availableTools: [tool('create_file', 'builtin')] })
+  const seen: Array<string | undefined> = []
+  const stop = useChatStore.subscribe((s) => seen.push(s.byId[id]?.messages.at(-1)?.toolCalls?.at(-1)?.id))
+  model = async (_request, nth) => nth === 1 ? { calls: [{ id: 'c1', name: 'create_file', args: { name: 'a.md', content: '# A' } }] } : { text: 'It holds A.' }
+  await store().send('write it in a file')
+  stop()
+  assert.deepEqual(ran, ['create_file'])
+  assert.ok(seen.includes('starting-0-0'), 'it is shown while it is being written')
+  assert.deepEqual(calls(id).map((c) => [c.id, c.ok, c.argumentsJson]), [['c1', true, '{"name":"a.md","content":"# A"}']])
+  assert.deepEqual(disk.get(id)!.messages.at(-1)!.content, 'It holds A.')
+})
+await check('a model that cannot call tools is not offered it', async () => {
+  start({ tools: ['create_file'] })
+  useChatStore.setState({ availableTools: [tool('create_file', 'builtin')] })
+  bridge.server.ensureModel = async () => ({ ...served, supportsTools: false })
+  await store().send('hello')
+  assert.equal(requests[0]!.tools, undefined)
+})
+
 console.log('\nStop')
 await check('Stop during the first of two tools ends the reply without the second', async () => {
   const id = start({ tools: ['web_search', 'fetch_page'] })

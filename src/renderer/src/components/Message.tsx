@@ -3,6 +3,8 @@ import { useAutoSize } from './useAutoSize.js'
 import type { ChatMessageView } from '@shared/types.js'
 import { renderMarkdown } from '../api/markdown.js'
 import { ToolCalls } from './ToolCalls.js'
+import { FileCard, useSaveFile } from './FileCard.js'
+import { chatFile, replyFileName, type ChatFile } from '@shared/chatFiles.js'
 import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 
@@ -70,6 +72,16 @@ export function Message({
     () => (isUser ? '' : renderMarkdown(message.content)),
     [isUser, message.content]
   )
+
+  // A file that was made is shown as one, under the reply. Every other call,
+  // a file that failed among them, stays in the list above it.
+  const calls = message.toolCalls ?? []
+  const files = useMemo(
+    () => (message.toolCalls ?? []).flatMap((call): ChatFile | ChatFile[] => chatFile(call) ?? []),
+    [message.toolCalls]
+  )
+  const otherCalls = files.length ? calls.filter((call) => !chatFile(call)) : calls
+  const { note, save } = useSaveFile()
 
   const onCopy = (): void => {
     void navigator.clipboard.writeText(message.content)
@@ -164,9 +176,7 @@ export function Message({
             </div>
           )}
 
-          {message.toolCalls && message.toolCalls.length > 0 && (
-            <ToolCalls calls={message.toolCalls} />
-          )}
+          {otherCalls.length > 0 && <ToolCalls calls={otherCalls} />}
 
           {message.images && message.images.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
@@ -196,6 +206,8 @@ export function Message({
 
           {streaming && <span className="ml-0.5 inline-block h-4 w-2 animate-pulse bg-accent align-text-bottom" />}
 
+          {files.map((file, i) => <FileCard key={i} file={file} />)}
+
           {message.error && (
             <p className="mt-2 rounded border border-rose-800 bg-rose-950/50 p-2 text-xs text-rose-200">
               {message.error}
@@ -208,6 +220,15 @@ export function Message({
             <button type="button" onClick={onCopy} className="hover:text-accent">
               Copy
             </button>
+            {!isUser && !streaming && message.content.trim() && (
+              <button
+                type="button"
+                onClick={() => void save({ name: replyFileName(message.content), content: message.content })}
+                className="hover:text-accent"
+              >
+                Save as file
+              </button>
+            )}
             {isUser && (
               <button type="button" onClick={() => setEditing(true)} className="hover:text-accent">
                 Edit
@@ -221,6 +242,7 @@ export function Message({
             <button type="button" onClick={onDelete} className="hover:text-rose-300">
               Delete
             </button>
+            {note && <span role="status" className={`truncate ${note.failed ? 'text-rose-300' : ''}`} title={note.text}>{note.text}</span>}
             <span className="ml-auto opacity-70">
               {message.stopped && <span className="mr-2 text-amber-300">stopped</span>}
               {message.tokensPerSecond && `${message.tokensPerSecond.toFixed(1)} tok/s`}

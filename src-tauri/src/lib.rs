@@ -224,6 +224,7 @@ pub fn run() {
             commands::chat_remove,
             commands::chat_search,
             commands::chat_export,
+            commands::chat_save_file,
             commands::chat_stream_start,
             commands::chat_stream_abort,
             commands_phase5::mcp_list,
@@ -420,6 +421,23 @@ mod threading_tests {
         }
         quick.sort();
         assert_eq!(quick, QUICK, "a plain command runs on an async worker: use `blocking`, or name it in QUICK if it only touches memory or a small file");
+    }
+
+    /// Tauri refuses a command that is registered but not declared and allowed,
+    /// and only when the window calls it.
+    #[test]
+    fn every_registered_command_may_be_called_by_the_window() {
+        let source = include_str!("lib.rs");
+        let list = source.split_once("generate_handler![").unwrap().1.split_once(']').unwrap().0;
+        let allowed = include_str!("../capabilities/default.json");
+        let declared = include_str!("../build.rs");
+        let commands: Vec<&str> = list.split(',').filter_map(|line| line.trim().rsplit("::").next()).filter(|name| !name.is_empty()).collect();
+        assert!(commands.len() > 100, "{commands:?}");
+        let missing: Vec<&&str> = commands
+            .iter()
+            .filter(|name| !declared.contains(&format!("\"{name}\"")) || !allowed.contains(&format!("\"allow-{}\"", name.replace('_', "-"))))
+            .collect();
+        assert!(missing.is_empty(), "add these to build.rs and capabilities/default.json: {missing:?}");
     }
 
     /// Answers every request with `body`, on loopback.

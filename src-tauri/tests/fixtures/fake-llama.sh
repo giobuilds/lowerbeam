@@ -80,7 +80,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if self.path.startswith("/props") and ready:
-            body = b'{"default_generation_settings":{"n_ctx":4096}}'
+            body = b'{"default_generation_settings":{"n_ctx":4096},"chat_template_caps":{"supports_tools":true,"supports_tool_calls":true}}'
             self.send_response(200)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))
@@ -136,6 +136,10 @@ class H(BaseHTTPRequestHandler):
                 # A model may ask for tools it was never offered.
                 call = lambda i: {"index": i, "id": f"call_{i}", "function": {"name": "web_search", "arguments": '{"query":"q"}'}}
                 chunks = [{"choices": [{"delta": {"tool_calls": [call(0), call(1)]}, "finish_reason": "tool_calls"}]}]
+            if "[write a file]" in said and any(t.get("function", {}).get("name") == "create_file" for t in tools):
+                text = json.dumps({"name": "../plan.md", "content": "# The plan\n\nStep **one**.\n"})
+                call = lambda f: {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_f", "function": f}]}}]}
+                chunks = [call({"name": "create_file", "arguments": ""}), call({"arguments": text[:20]}), call({"arguments": text[20:]}), {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}]
             if "[slowly]" in said:
                 chunks = [{"choices": [{"delta": {"content": f"word{i} "}}]} for i in range(100)]
             for chunk in chunks:

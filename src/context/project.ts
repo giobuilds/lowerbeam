@@ -1,5 +1,6 @@
 import type { ConversationView } from '@shared/types.js'
 import type { ChatTurn } from '@shared/chatClient.js'
+import { chatFile } from '@shared/chatFiles.js'
 import { withMemoryPrompt, type MemoryNotes } from '@shared/memoryNote.js'
 
 /**
@@ -65,11 +66,14 @@ export function projectConversation(conversation: ConversationView, notes?: Memo
     if (m.role === 'assistant' && m.toolCalls?.length) {
       const keepFull = recent.has(m.id)
       const note = m.toolCalls
-        .map((c) =>
-          keepFull && c.content
+        .map((c) => {
+          // A file is what the next message is likely to ask to change.
+          const file = keepFull ? chatFile(c) : null
+          if (file) return `[create_file made ${file.name}, which holds:]\n${file.content}\n[end of ${file.name}]`
+          return keepFull && c.content
             ? `${c.summary ?? c.name}\n${c.content}`
             : (c.summary ?? `${c.name} was used`)
-        )
+        })
         .join('\n\n')
       // Folded into the assistant's own turn, so the transcript stays a plain
       // alternation and no orphaned tool messages are sent.

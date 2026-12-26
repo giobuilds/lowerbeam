@@ -595,6 +595,16 @@ async function chat(session, check, web) {
     const calls = await waitFor('the reply', async () => (await saved()).at(-1).toolCalls)
     must(calls.length === 2 && calls.every((call) => call.ok === false) && web.served === 0, { calls, served: web.served })
   })
+  await check('writes a file the chat keeps and can show', async () => {
+    await page.type('[write a file] please')
+    await page.click('Send')
+    const calls = await waitFor('the file', async () => (await saved()).at(-1).toolCalls)
+    must(calls.length === 1 && calls[0].name === 'create_file' && calls[0].ok === true, calls)
+    await page.shows('plan.md', 'Download')
+    await page.click('Preview')
+    await page.shows('The plan', 'Step one.')
+    must(!existsSync(join(session.data, 'plan.md')) && !existsSync(join(session.data, 'conversations', 'plan.md')), 'it was written to disk')
+  })
   await check('stops a reply and keeps what it said', async () => {
     await page.type('[slowly] count')
     await page.click('Send')
