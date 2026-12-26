@@ -102,6 +102,7 @@ fn main() {
             "data_delete_conversations",
             "data_set_retention",
             "data_delete_all",
+            "data_erased",
             "slots_prepare",
             "slots_leave",
             "slots_report",

@@ -15,6 +15,7 @@ import { ToolSettings } from './components/ToolSettings.js'
 import { AppSettings } from './components/AppSettings.js'
 import { About } from './components/About.js'
 import { CodingHelp } from './components/CodingHelp.js'
+import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
 import { ReaderPanel } from './components/ReaderPanel.js'
 import { subscribeToReader, useReaderStore } from './state/readerStore.js'
@@ -189,6 +190,7 @@ export default function App(): React.JSX.Element {
         </div>
       </nav>
 
+      <ErasedBanner />
       <UpdateBanner />
 
       <main className="flex min-h-0 flex-1">

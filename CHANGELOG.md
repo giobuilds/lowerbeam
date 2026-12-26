@@ -37,6 +37,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- *Delete all app data* deletes all of it. The app stops everything and restarts, deletes before opening anything, and then says it is done or names what it could not delete. It used to report success whatever happened, kept running with the old data in memory and could write it back, and left the browser storage, the Electron version's files and a backup of a damaged settings file that can hold the Local API key.
 - A resumed model download is continued only when Hugging Face sends exactly the missing part, and every download is checked for its size and SHA-256 before it joins your models. A server that sent the whole file again could leave a broken model marked as done, and the check was skipped without a word when the file list could not be read.
 - Models with the same file name from different repositories, such as `mmproj-F16.gguf`, no longer overwrite or continue each other. Each repository now has its own folder in the download folder. Models you already have stay where they are, and a different file that is in the way is never replaced.
 - Split models (`-00001-of-00003.gguf`) are downloaded, checked and deleted as one model, and those kept in subfolders of a repository are listed. Only the first part used to be downloaded or deleted, and the fit estimate counted that part alone.

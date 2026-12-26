@@ -16,7 +16,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createServer as createSocket } from 'node:net'
@@ -410,6 +410,39 @@ class Session {
     this.page?.socket.close()
   }
 
+  /** Follow the app into the process it started in its own place. */
+  async restarted() {
+    const old = this.app.pid
+    this.page.socket.close()
+    const mine = (pid) => {
+      try {
+        return pid !== old && readlinkSync(`/proc/${pid}/exe`) === realpathSync(binary) &&
+          readFileSync(`/proc/${pid}/environ`, 'utf8').includes(`LOWERBEAM_DATA_DIR=${this.data}\0`)
+      } catch {
+        return false
+      }
+    }
+    const pid = await waitFor('the app to start again', async () =>
+      (await readdir('/proc')).filter((name) => /^\d+$/.test(name)).map(Number).find(mine), 15000)
+    cleanups.push(() => {
+      if (mine(pid)) process.kill(pid, 'SIGKILL')
+    })
+    // Not our child, so there is no exit event or code to be had.
+    const watchers = []
+    const app = { pid, exitCode: null, signalCode: null, once: (_, done) => watchers.push(done), kill: (signal) => process.kill(pid, signal) }
+    const watch = setInterval(() => {
+      if (mine(pid)) return
+      clearInterval(watch)
+      app.exitCode = 0
+      for (const done of watchers) done(0)
+    }, 50)
+    watch.unref()
+    this.app = app
+    this.page = await Page.open(this.port, app)
+    await this.page.shows('Chat')
+    return this.page
+  }
+
   /** Programs started from this session's folder: the app's llama-server and MCP servers. */
   async processes() {
     const found = []
@@ -799,6 +832,58 @@ async function commands(session, check, web, { run, git, original, note }) {
   })
 }
 
+async function deleteEverything(session, check) {
+  const { data, page, project } = session
+  const storage = join(session.env.XDG_DATA_HOME, 'dev.lowerbeam.tauri')
+  const secret = 'private-e41c7'
+  const model = join(data, 'my-models', 'mine.gguf')
+  await check('deletes all app data and starts as new', async () => {
+    await page.call('server.start', LAUNCH)
+    await session.serverReady()
+    const { pid } = await page.call('server.status')
+    await page.type(`A ${secret} for the smoke test`)
+    await page.click('Send')
+    await page.shows('Hello from mock')
+    await page.run((value) => localStorage.setItem('smoke', value), secret)
+    await waitFor('the browser storage', () => existsSync(join(storage, 'localstorage')))
+    await writeFile(join(data, 'settings.json.corrupt.bak'), secret)
+    await mkdir(join(data, 'my-models'))
+    await writeFile(model, 'mine')
+    await writeFile(join(project, 'mine.txt'), 'mine')
+    // A reply is still being written when everything goes.
+    await page.type(`[slowly] ${secret}`)
+    await page.click('Send')
+    await page.shows('word3')
+    // The answer is lost if the window goes first.
+    page.call('data.deleteAll').catch(() => {})
+    const fresh = await session.restarted()
+    await fresh.shows('All app data was deleted')
+    must(!existsSync(`/proc/${pid}`), 'llama-server is still running')
+    const chats = await fresh.call('chat.list')
+    must(chats.length === 0, chats)
+    must((await fresh.run(() => localStorage.getItem('smoke'))) === null, 'the browser storage is still there')
+    must((await fresh.call('binary.info')).path !== session.llama, 'the old settings are still in use')
+    must(existsSync(model) && existsSync(join(project, 'mine.txt')), 'it deleted something that is not its own')
+  })
+  await check('keeps none of it on disk', async () => {
+    const holding = []
+    for (const root of [data, storage]) {
+      for (const entry of await readdir(root, { recursive: true, withFileTypes: true }).catch(() => [])) {
+        const path = join(entry.parentPath, entry.name)
+        if (entry.isFile() && readFileSync(path).includes(secret)) holding.push(path)
+      }
+    }
+    must(holding.length === 0, holding)
+  })
+  await check('does it once', async () => {
+    await session.page.call('network.setOffline', true)
+    await session.close()
+    const again = await session.start()
+    await again.shows('Offline')
+    must(!(await again.text()).includes('All app data was deleted'), 'it deleted everything again')
+  })
+}
+
 // ---------------------------------------------------------------- main
 
 let cleaning
@@ -830,6 +915,7 @@ try {
     prepare: seedCodingRun,
     body: (session, check, seeded) => commands(session, check, web, seeded)
   })
+  await scenario('delete all app data', shared, { settings, body: deleteEverything })
 } finally {
   await cleanUp()
 }

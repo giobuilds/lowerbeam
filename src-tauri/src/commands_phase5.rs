@@ -499,17 +499,23 @@ pub async fn data_set_retention(app: AppHandle, days: Option<i64>) -> Value {
 
 #[tauri::command(async)]
 pub async fn data_delete_all(app: AppHandle) -> Value {
-    blocking(app, move |_, state| {
+    blocking(app, move |app, state| {
         from_result((|| {
             let runtime = runtime(&state)?;
-            runtime.coding.shutdown();
-            let _ = runtime.supervisor.stop();
-            runtime.mcp.shutdown();
-            phase5::delete_own_data(&runtime.data_dir)?;
+            crate::erase::ask(&runtime.data_dir)?;
+            // Quits as File > Quit does, which stops the server, downloads,
+            // coding runs and MCP servers, then starts again.
+            app.request_restart();
             Ok(Value::Null)
         })())
     })
     .await
+}
+
+/// Whether this start deleted all app data, and what it could not delete.
+#[tauri::command(async)]
+pub fn data_erased(state: State<AppState>) -> Value {
+    ok(state.erased.as_ref().map(|left| json!({ "left": left })))
 }
 
 fn slot_server(runtime: &crate::runtime::Runtime) -> Option<crate::slots::SlotServer> {
