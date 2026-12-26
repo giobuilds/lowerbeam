@@ -4,7 +4,7 @@ import type { ChatMessageView } from '@shared/types.js'
 import { renderMarkdown } from '../api/markdown.js'
 import { ToolCalls } from './ToolCalls.js'
 import { FileCard, useSaveFile } from './FileCard.js'
-import { chatFile, replyFileName, type ChatFile } from '@shared/chatFiles.js'
+import { chatFile, pdfName, replyFileName, type ChatFile } from '@shared/chatFiles.js'
 import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 
@@ -227,6 +227,15 @@ export function Message({
                 className="hover:text-accent"
               >
                 Save as file
+              </button>
+            )}
+            {!isUser && !streaming && message.content.trim() && (
+              <button
+                type="button"
+                onClick={() => void save({ name: pdfName(replyFileName(message.content)), content: message.content })}
+                className="hover:text-accent"
+              >
+                Save as PDF
               </button>
             )}
             {isUser && (

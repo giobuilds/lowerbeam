@@ -339,6 +339,12 @@ class Session {
     session.data = await folder('Lowerbeam')
     session.project = await folder('project')
     const home = await folder('home')
+    // With no desktop portal on the bus, the save window is zenity: this one
+    // answers at once, with the name it was offered.
+    session.saved = await folder('saved')
+    const bin = await folder('bin')
+    await writeFile(join(bin, 'zenity'), `#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --filename) name=$2 ;; --filename=*) name=\${1#*=} ;; esac; shift; done\necho "${session.saved}/$(basename "$name")"\n`)
+    await chmod(join(bin, 'zenity'), 0o755)
     const runtime = await folder('runtime')
     session.llama = join(session.root, 'llama')
     session.mcp = join(session.root, 'mock-mcp.sh')
@@ -348,7 +354,7 @@ class Session {
     await chmod(session.mcp, 0o755)
     if (settings) await writeFile(join(session.data, 'settings.json'), JSON.stringify(settings(session)))
 
-    const base = { ...process.env, HOME: home, XDG_RUNTIME_DIR: runtime }
+    const base = { ...process.env, HOME: home, XDG_RUNTIME_DIR: runtime, PATH: `${bin}:${process.env.PATH}` }
     // A Wayland session would put the window on the desktop.
     delete base.WAYLAND_DISPLAY
     await writeFile(join(session.root, 'bus.conf'), BUS(runtime))
@@ -604,6 +610,19 @@ async function chat(session, check, web) {
     await page.click('Preview')
     await page.shows('The plan', 'Step one.')
     must(!existsSync(join(session.data, 'plan.md')) && !existsSync(join(session.data, 'conversations', 'plan.md')), 'it was written to disk')
+    await page.click('Download')
+    await page.shows(`Saved to ${join(session.saved, 'plan.md')}`)
+    must(readFileSync(join(session.saved, 'plan.md'), 'utf8') === '# The plan\n\nStep **one**.\n', 'the file is not what the model wrote')
+  })
+  await check('saves a PDF, loading nothing from the network', async () => {
+    web.served = 0
+    const rows = Array.from({ length: 200 }, (_, i) => `<p>Line ${i}</p>`).join('')
+    const path = await page.call('chat.savePdf', 'plan.pdf', `<h1>The plan</h1><img src="${web.url}/pixel.png">${rows}`)
+    must(path === join(session.saved, 'plan.pdf'), path)
+    const pdf = readFileSync(path)
+    must(pdf.subarray(0, 5).toString() === '%PDF-' && pdf.length > 5000, `${pdf.length} bytes`)
+    must(web.served === 0, 'the page loaded an image')
+    must(!(await readdir(session.data)).some((name) => name.endsWith('.tmp')), 'the draft was left behind')
   })
   await check('stops a reply and keeps what it said', async () => {
     await page.type('[slowly] count')

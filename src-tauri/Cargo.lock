@@ -1995,6 +1995,7 @@ name = "lowerbeam"
 version = "0.20.0"
 dependencies = [
  "flate2",
+ "gtk",
  "libc",
  "reqwest 0.12.28",
  "rfd",
@@ -2012,6 +2013,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-typescript",
  "url",
+ "webkit2gtk",
 ]
 
 [[package]]

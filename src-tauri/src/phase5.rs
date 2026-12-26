@@ -71,7 +71,7 @@ pub fn builtin_tools() -> Vec<Value> {
             "name": "create_file",
             "label": "Write files",
             "source": "builtin",
-            "description": "Create a text file the user can download from this chat. Use it only when the user asks for a file or a document, or to save or export something; then put the text in the file, not in your reply. Answer every other question, comparisons and explanations included, in your reply with no file. Text formats only, such as .md, .txt, .csv, .html, .json or source code; for a PDF or Word document, make a .md file. To change a file, create it again with the whole new content.",
+            "description": "Create a text file the user can download from this chat. Use it only when the user asks for a file or a document, or to save or export something; then put the text in the file, not in your reply. Answer every other question, comparisons and explanations included, in your reply with no file. Text formats only, such as .md, .txt, .csv, .html, .json or source code. For a PDF, end the name in .pdf and write the content as Markdown: the app turns it into a real PDF. For a Word document, make a .md file. To change a file, create it again with the whole new content.",
             "parameters": { "type": "object", "properties": {
                 "name": { "type": "string", "description": "File name with its extension, such as comparison.md" },
                 "content": { "type": "string", "description": "The whole content of the file" }
@@ -97,7 +97,7 @@ pub fn run_builtin(name: &str, args: &Value, gate: &NetworkGate, searxng: &str) 
 
 /// Formats that are not text. A model asked for one would write something no program opens.
 const NOT_TEXT: &[&str] = &[
-    "pdf", "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "png", "jpg", "jpeg", "gif", "webp", "zip", "gz", "tar", "exe",
+    "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "png", "jpg", "jpeg", "gif", "webp", "zip", "gz", "tar", "exe",
 ];
 
 /// `create_file`. The file is the call itself, kept in the chat: nothing is
@@ -292,7 +292,7 @@ mod tests {
             (json!({ "content": "x" }), "a name"),
             (json!({ "name": "a.md" }), "whole content"),
             (json!({ "name": "a.md", "content": " \n" }), "whole content"),
-            (json!({ "name": "report.PDF", "content": "x" }), "Make a .md file"),
+            (json!({ "name": "report.DOCX", "content": "x" }), "Make a .md file"),
         ] {
             let refused = make(args);
             assert!(refused["ok"] == false && refused["content"].as_str().unwrap().contains(why), "{refused}");

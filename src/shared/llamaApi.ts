@@ -270,6 +270,8 @@ export interface LlamaGuiApi {
     export: (id: string, format: 'md' | 'json') => Promise<string | null>
     /** Ask where to put a text file, and write it there. Null when the person cancels. */
     saveFile: (name: string, content: string) => Promise<string | null>
+    /** The same for a PDF, printed from sanitised HTML. */
+    savePdf: (name: string, html: string) => Promise<string | null>
   }
   localApi: {
     get: () => Promise<LocalApiSettings>

@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react'
-import { fileSize, isMarkdown, type ChatFile } from '@shared/chatFiles.js'
+import { fileSize, isMarkdown, isPdf, pdfName, type ChatFile } from '@shared/chatFiles.js'
 import { renderMarkdown } from '../api/markdown.js'
 
-/** Ask where to save a file, and say how it went. */
+/** Ask where to save a file, and say how it went. A name ending in .pdf makes a PDF of its Markdown. */
 export function useSaveFile(): { note: { text: string; failed: boolean } | null; save: (file: ChatFile) => Promise<void> } {
   const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null)
   const save = async (file: ChatFile): Promise<void> => {
     try {
-      const path = await window.llama.chat.saveFile(file.name, file.content)
+      const path = isPdf(file.name)
+        ? await window.llama.chat.savePdf(file.name, renderMarkdown(file.content))
+        : await window.llama.chat.saveFile(file.name, file.content)
       if (path) setNote({ text: `Saved to ${path}`, failed: false })
     } catch (err) {
       setNote({ text: `Could not save it: ${(err as Error).message}`, failed: true })
@@ -26,10 +28,15 @@ export function FileCard({ file }: { file: ChatFile }): React.JSX.Element {
     <div className="mt-2 rounded border border-edge bg-ink/50 px-3 py-2">
       <div className="flex items-center gap-3 text-xs">
         <span className="min-w-0 flex-1 truncate font-medium text-slate-200" title={file.name}>{file.name}</span>
-        <span className="shrink-0 text-[11px] text-muted">{fileSize(file.content)}</span>
+        <span className="shrink-0 text-[11px] text-muted">{isPdf(file.name) ? 'PDF' : fileSize(file.content)}</span>
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="shrink-0 text-muted hover:text-accent">
           {open ? 'Hide' : 'Preview'}
         </button>
+        {isMarkdown(file.name) && !isPdf(file.name) && (
+          <button type="button" onClick={() => void save({ ...file, name: pdfName(file.name) })} className="shrink-0 text-muted hover:text-accent">
+            Save as PDF
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void save(file)}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chatFile, fileSize, isMarkdown, replyFileName, safeFileName } from '@shared/chatFiles.js'
+import { chatFile, fileSize, isMarkdown, pdfName, replyFileName, safeFileName } from '@shared/chatFiles.js'
 import { declaredToolsForReply, readableArguments, sendableCalls, toolsForNewChat } from '@shared/chatTools.js'
 import { projectConversation } from '@context/project.js'
 import type { ConversationView, ToolCallView, ToolDefinition } from '@shared/types.js'
@@ -32,6 +32,8 @@ console.log('\na call that made a file is a file')
   assert.equal(chatFile(call('', '', { argumentsJson: '{"name":"a.md","content":"# A' })), null)
   ok('one that failed, is still running, is another tool or is cut off is not')
   assert.equal(isMarkdown('A.MD') && !isMarkdown('a.html'), true); ok('only Markdown is previewed as Markdown')
+  assert.equal(isMarkdown('cats.pdf'), true); ok('and a PDF is Markdown until it is downloaded')
+  assert.deepEqual([pdfName('a.b.md'), pdfName('README')], ['a.b.pdf', 'README.pdf']); ok('a file keeps its name as a PDF')
   assert.deepEqual([fileSize('é'), fileSize('x'.repeat(1536))], ['2 B', '1.5 KB']); ok('the size is in bytes')
 }
 
