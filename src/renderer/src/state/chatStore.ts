@@ -837,7 +837,12 @@ async function runCompletion(
   }
   const constraint = checked.constraint
 
-  const turns = projectConversation(conversation, get().memoryNotes)
+  // Only the tools the user switched on are declared, because every definition
+  // is sent with every request whether or not it is used. The list is taken
+  // from this conversation, not whichever chat is on screen, and kept for
+  // every round of the reply so the prompt prefix stays cacheable.
+  const enabled = declaredToolsForReply(declaredAvailable, declaredChosen, Boolean(constraint), served.supportsTools)
+  const turns = projectConversation(conversation, get().memoryNotes, new Set(enabled.map((t) => t.name)))
   const question = turns.at(-1)
   // At the end, so everything before it is still in the server's cache.
   const note = search ? SEARCH_FIRST : auto?.why ? AUTO_SEARCH_NOTE : null
@@ -869,11 +874,6 @@ async function runCompletion(
     })
   }
 
-  // Only the tools the user switched on are declared, because every definition
-  // is sent with every request whether or not it is used. The list is taken
-  // from this conversation, not whichever chat is on screen, and kept for
-  // every round of the reply so the prompt prefix stays cacheable.
-  const enabled = declaredToolsForReply(declaredAvailable, declaredChosen, Boolean(constraint), served.supportsTools)
   const toolSpec = enabled.map((t) => ({
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.parameters }

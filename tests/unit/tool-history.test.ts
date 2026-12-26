@@ -39,18 +39,23 @@ function conversationWith(rounds: number): ConversationView {
 }
 
 console.log('the newest tool result is sent in full')
-const one = buildTurns(conversationWith(1))
+const one0 = (): ConversationView => conversationWith(1)
+const one = buildTurns({ ...one0(), messages: [...one0().messages, { id: 'next', role: 'user', content: 'more', createdAt: 9 }] })
 assert.ok(one.some((t) => t.content.includes('Extracted page text')))
 ok('the model can still read what was just fetched')
 
 console.log('older results are replaced by their summary')
 const five = conversationWith(5)
-const turns = buildTurns(five)
+five.messages.push({ id: 'next', role: 'user', content: 'more', createdAt: 9 })
+const turns = buildTurns(five, undefined, new Set(['fetch_page']))
 const full = turns.filter((t) => t.content.includes('Extracted page text')).length
 assert.equal(full, 1, `${full} turns still carry full page text`)
 ok('exactly one turn carries page text, however many rounds happened')
-assert.equal(turns.filter((t) => t.content.includes('Read example.com')).length, 5)
-ok('every round is still recorded, by its summary')
+assert.equal(turns.filter((t) => t.content.includes('Read example.com')).length, 4)
+assert.equal(turns.filter((t) => t.toolCalls).length, 1)
+ok('older rounds are recorded by their summary, the newest by its call')
+assert.ok(buildTurns(five).slice(0, -1).every((t) => !t.content.includes('Read example.com')))
+ok('except while the tool is off')
 
 console.log('what that saves')
 const compacted = approxTokens(turns)
@@ -66,10 +71,20 @@ ok('a conversation with five fetches costs a third or less')
 assert.ok(compacted < 2500)
 ok('and stays small enough to keep chatting in a 32k context')
 
+console.log('\nresults of a tool that is off are not in the reply, where they would be copied')
+const asked = { ...one0(), messages: [...one0().messages, { id: 'u', role: 'user' as const, content: 'and yesterday?', createdAt: 9 }] }
+const offNow = buildTurns(asked)
+assert.equal(offNow.at(-2)!.content, 'answer 0')
+assert.match(offNow.at(-1)!.content, /^and yesterday\?\n\n\[Lowerbeam:.*fetch_page cannot be used[^]*Read example\.com\nExtracted page text/)
+ok('they go with the question')
+assert.deepEqual(buildTurns(asked, undefined, new Set(['fetch_page'])).map((t) => t.role), ['user', 'assistant', 'tool', 'assistant', 'user'])
+ok('and as the call itself while the tool is on')
+
 console.log('\nno orphaned tool turns are produced')
-assert.ok(!turns.some((t) => t.role === 'tool'))
-ok('results are folded into the assistant turn they belong to')
-assert.ok(turns.every((t) => t.role === 'user' || t.role === 'assistant' || t.role === 'system'))
+const plainTurns = buildTurns(five)
+assert.ok(!plainTurns.some((t) => t.role === 'tool'))
+ok('with no tools offered, none are sent')
+assert.ok(plainTurns.every((t) => t.role === 'user' || t.role === 'assistant' || t.role === 'system'))
 ok('the transcript stays a plain alternation')
 
 console.log('\na conversation without tools is unchanged')

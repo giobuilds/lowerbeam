@@ -72,9 +72,28 @@ console.log('\nthe next message can ask to change the file')
       { id: `a${i}`, role: 'assistant' as const, content: 'Done.', createdAt: i, toolCalls: [call(`v${i}.md`, `text of ${i}`, { summary: `Wrote v${i}.md` })] }
     ]).flat()
   })
-  const turns = projectConversation(chat(2)).filter((t) => t.role === 'assistant').map((t) => t.content)
-  assert.ok(turns[1]!.includes('text of 1') && turns[1]!.endsWith('Done.')); ok('the last file goes with it')
-  assert.ok(!turns[0]!.includes('text of 0') && turns[0]!.includes('Wrote v0.md')); ok('an older one is named only')
+  const next = { ...chat(2), messages: [...chat(2).messages, { id: 'u2', role: 'user' as const, content: 'shorter', createdAt: 2 }] }
+  const on = projectConversation(next, undefined, new Set(['create_file']))
+  assert.deepEqual(on.map((t) => t.role), ['user', 'assistant', 'user', 'assistant', 'tool', 'assistant', 'user'])
+  assert.deepEqual(on[3]!.toolCalls!.map((c) => [c.name, JSON.parse(c.argumentsJson).content]), [['create_file', 'text of 1']])
+  assert.equal(on[4]!.toolCallId, on[3]!.toolCalls![0]!.id)
+  assert.deepEqual([on[5]!.content, on[6]!.content], ['Done.', 'shorter']); ok('the last file goes as the call that made it, not as text to copy')
+  assert.ok(!on[1]!.content.includes('text of 0') && on[1]!.content.includes('Wrote v0.md')); ok('an older one is named only')
+
+  const off = projectConversation(next)
+  assert.deepEqual(off.map((t) => t.role), ['user', 'assistant', 'user', 'assistant', 'user'])
+  assert.equal(off[3]!.content, 'Done.')
+  assert.match(off[4]!.content, /^shorter\n\n\[Lowerbeam:.*create_file cannot be used for this message[^]*v1\.md holds:\ntext of 1\]$/); ok('with files switched off it goes with the message')
+
+  const two = structuredClone(next)
+  two.messages[3]!.toolCalls!.push({ id: 's', name: 'web_search', argumentsJson: '{"query', ok: false, summary: 'Failed' })
+  two.messages[3]!.content = ''
+  const both = projectConversation(two, undefined, new Set(['create_file', 'web_search']))
+  assert.deepEqual(both.slice(3).map((t) => t.role), ['assistant', 'tool', 'assistant', 'tool', 'assistant', 'user'])
+  assert.deepEqual([both[5]!.toolCalls![0]!.argumentsJson, both[6]!.content, both[7]!.content], ['{}', 'Failed', 'Failed']); ok('calls go one at a time, and a reply is never empty')
+  const mixed = projectConversation(two, undefined, new Set(['create_file']))
+  assert.ok(mixed.every((t) => !t.toolCalls) && mixed[3]!.content === 'Done.')
+  assert.match(mixed[4]!.content, /\. web_search cannot be used[^]*text of 1\n\nFailed\]$/); ok('with one of its tools switched off, none of a reply is sent as calls')
 }
 
 console.log(`\n${n} assertions passed`)
