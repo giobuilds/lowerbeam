@@ -286,6 +286,7 @@ export const useCodingStore = create<CodingState>((set, get) => ({
     try {
       const result = await window.llama.coding.undo(runId)
       set({ applyResults: { ...get().applyResults, [runId]: result } })
+      await get().loadChanges(runId)
     } catch (err) {
       set({ error: (err as Error).message })
     } finally {

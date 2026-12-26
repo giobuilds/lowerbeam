@@ -184,8 +184,13 @@ pub fn coding_changes(state: State<AppState>, run_id: String, identity: Option<S
 
 #[tauri::command(async)]
 pub fn coding_apply(state: State<AppState>, run_id: String, identity: Option<String>, options: Option<Value>) -> Value {
-    let _ = options;
-    from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.apply(&run_id)))
+    from_result(coding_id(&state, &run_id, identity).and_then(|runtime| {
+        let options = match options {
+            Some(options) => serde_json::from_value(options).map_err(|e| format!("The apply options are not valid: {e}"))?,
+            None => crate::coding::ApplyOptions::default(),
+        };
+        runtime.coding.apply(&run_id, options)
+    }))
 }
 
 #[tauri::command(async)]
