@@ -138,8 +138,7 @@ impl ConversationStore {
 
     pub fn remove(&self, id: &str) -> Result<(), String> {
         let path = self.file(id)?;
-        let _ = fs::remove_file(path);
-        Ok(())
+        gone(fs::remove_file(path)).map_err(|e| format!("The chat could not be deleted: {e}"))
     }
 
     pub fn remove_all(&self) -> Result<u64, String> {
@@ -153,10 +152,11 @@ impl ConversationStore {
                         .collect()
                 })
                 .unwrap_or_default();
-            for name in &names {
-                let _ = fs::remove_file(self.dir.join(name));
+            let failed: Vec<_> = names.iter().filter_map(|name| gone(fs::remove_file(self.dir.join(name))).err()).collect();
+            match failed.first() {
+                Some(why) => Err(format!("{} of {} chats could not be deleted: {why}", failed.len(), names.len())),
+                None => Ok(names.len() as u64),
             }
-            Ok(names.len() as u64)
         })
     }
 }
@@ -650,6 +650,14 @@ pub fn conversations_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("conversations")
 }
 
+/// Deleting what is already gone is no failure.
+pub(crate) fn gone(result: std::io::Result<()>) -> std::io::Result<()> {
+    match result {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     fn one_message(content: &str) -> Value {
@@ -789,5 +797,21 @@ mod tests {
         let export = |ok: bool| conversation_markdown(&json!({ "title": "T", "createdAt": 0, "messages": [{ "role": "assistant", "content": "Done.", "toolCalls": [call(ok)] }] }));
         assert!(export(true).contains("- `create_file`: Wrote a.md\n\n````\n# A\n```\ncode\n```\n````\n\nDone."), "{}", export(true));
         assert!(!export(false).contains("# A"));
+    }
+
+    /// A folder where the file should be cannot be removed as a file, whoever runs this.
+    #[test]
+    fn a_chat_that_cannot_be_deleted_is_reported_and_the_rest_still_go() {
+        let dir = std::env::temp_dir().join(format!("lowerbeam-undeletable-{}", uuid_v4()));
+        let store = ConversationStore::open(dir.clone()).unwrap();
+        let chat = store.create("", vec![]).unwrap();
+        let id = chat["id"].as_str().unwrap();
+        let stuck = uuid_v4();
+        std::fs::create_dir_all(dir.join(format!("{stuck}.json"))).unwrap();
+        assert!(store.remove(&stuck).is_err());
+        assert!(store.remove_all().unwrap_err().contains("1 of 2 chats"));
+        assert!(store.get(id).is_none(), "the other chat was left");
+        assert!(store.remove(id).is_ok(), "already gone is no failure");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

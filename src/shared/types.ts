@@ -555,19 +555,15 @@ export interface McpServerState {
 }
 
 /**
- * Where an update stands. `available` is a release this copy cannot install
- * itself (an RPM): it is only pointed at. `ready` is downloaded and goes in
- * on the next restart. `unsupported` is a build that never checks.
+ * Whether there is a newer Lowerbeam. A release is announced, not downloaded.
+ * `unsupported` is a build that never checks.
  */
 export interface UpdateState {
-  phase: 'unsupported' | 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error'
+  phase: 'unsupported' | 'idle' | 'checking' | 'available' | 'error'
   version: string | null
-  percent: number | null
   /** The release's page. */
   url: string | null
   error: string | null
-  /** Whether this copy replaces itself (an AppImage) or is only told. */
-  selfUpdating: boolean
   /** Whether checks are on; the setting, carried here so one call answers both. */
   enabled?: boolean
 }
@@ -600,16 +596,10 @@ export interface AboutView {
   node: string
 }
 
-/** The reading pane, which lives in the main process because it is not part of the page. */
-export interface ReaderState {
-  open: boolean
+/** A link that was not opened: it leads to this computer or the local network. */
+export interface HeldLink {
   url: string
-  title: string
-  loading: boolean
-  canGoBack: boolean
-  error: string
-  /** A page on this computer or the local network the reader was sent to and is holding until the person says. */
-  held: { url: string; why: string } | null
+  why: string
 }
 
 /** Configuration and live state together, so the editor never shows one without the other. */
@@ -667,35 +657,6 @@ export interface ToolCallView {
   /** Set while chat is waiting for the person to allow an MCP call. Not stored. */
   awaiting?: boolean
 }
-
-/**
- * A right-click, as the renderer needs to draw it.
- *
- * Spell-check results live only in the main process, so they are forwarded
- * rather than looked up: Chromium knows the misspelled word and its
- * suggestions, but nothing in the page can ask for them.
- */
-export interface ContextMenuRequest {
-  x: number
-  y: number
-  isEditable: boolean
-  selectionText: string
-  linkURL: string
-  misspelledWord: string
-  dictionarySuggestions: string[]
-  canUndo: boolean
-  canRedo: boolean
-  canCut: boolean
-  canCopy: boolean
-  canPaste: boolean
-}
-
-export type ContextMenuCommand =
-  | { type: 'replace-misspelling'; word: string }
-  | { type: 'add-to-dictionary'; word: string }
-  | { type: 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'select-all' }
-  | { type: 'copy-text'; text: string }
-  | { type: 'open-external'; url: string }
 
 /** What has actually been measured about this machine. */
 export interface MachineProfileView {

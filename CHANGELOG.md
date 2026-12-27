@@ -38,6 +38,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - Coding keeps only the mode and active extra permissions beside the composer. Optional project maps, compaction, permissions and model measurements are under Settings; Help now includes an offline Coding guide.
 - Pull request CI skips the desktop package build when only docs or tests change, caches Cargo between runs, and no longer rebuilds the release packages a second time unless packaging files changed.
+- Links in chats and pages open in your browser, without an empty reading pane beside them. A link to this computer or your local network still asks first.
+- Updates say what really happens: Lowerbeam tells you when a new version is out and links to it, and you install it. The check now also runs by itself after start and every six hours, as the privacy page says.
 
 ### Fixed
 
@@ -75,6 +77,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A read-only coding run now tells the model it cannot write files, so it says so instead of claiming it did.
 - A coding run can no longer replace a file it has not read in full, or blank one by leaving out the new text.
 - Stop ends a coding run while the model is still replying. It could take up to two minutes.
+- *Share* on a launch profile fills the GitHub form in with your model, graphics card, llama.cpp build, settings and measured speed. Before, it opened an empty issue.
+- The right-click menu has only what works in Lowerbeam: copy, paste, spelling and the like. *Reload* and *Back* are gone, and with them the way to lose a reply by mistake.
+- Deleting all chats or coding runs says so if something could not be deleted, instead of looking finished.
 
 ### Security
 

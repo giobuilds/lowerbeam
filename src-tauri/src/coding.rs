@@ -1,5 +1,6 @@
 //! Coding runs: grant, journal, workspace copy, git, sandbox probe, and the agent loop.
 
+use crate::conversations::gone;
 use crate::atomic::{ensure_private_dir, PRIVATE_FILE};
 use crate::conversations::{now_ms, uuid_v4};
 use crate::edit_match::{common_indent, level_note, locate, reindent, uniform_leading_delta};
@@ -629,8 +630,11 @@ impl CodingSupervisor {
 
     pub fn remove(&self, id: &str) -> Result<(), String> {
         self.cancel(id);
-        let _ = self.discard(id);
-        let _ = fs::remove_file(self.file(id));
+        if self.discard(id).is_err() {
+            // A copy that no longer reads as one is still a folder to delete.
+            gone(fs::remove_dir_all(self.dir.join("workspaces").join(id))).map_err(|e| format!("The run's copy could not be deleted: {e}"))?;
+        }
+        gone(fs::remove_file(self.file(id))).map_err(|e| format!("The run could not be deleted: {e}"))?;
         let _ = fs::remove_file(self.dir.join(format!("{id}.words.jsonl")));
         let _ = fs::remove_file(self.dir.join(format!("{id}.baseline.json")));
         if let Ok(entries) = fs::read_dir(&self.dir) {
@@ -649,12 +653,14 @@ impl CodingSupervisor {
 
     pub fn delete_all(&self) -> Result<(), String> {
         self.shutdown();
-        for run in self.list() {
-            let _ = self.remove(&run.id);
+        let mut failed: Vec<String> = self.list().iter().filter_map(|run| self.remove(&run.id).err()).collect();
+        for folder in ["workspaces", "measure"] {
+            failed.extend(gone(fs::remove_dir_all(self.dir.join(folder))).err().map(|e| e.to_string()));
         }
-        let _ = fs::remove_dir_all(self.dir.join("workspaces"));
-        let _ = fs::remove_dir_all(self.dir.join("measure"));
-        Ok(())
+        match failed.first() {
+            Some(why) => Err(format!("Not everything could be deleted. {why}")),
+            None => Ok(()),
+        }
     }
 
     pub fn prune_older_than(&self, days: u64) -> Result<(), String> {

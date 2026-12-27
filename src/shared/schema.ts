@@ -123,14 +123,6 @@ export const mcpServersSchema = z.array(
   })
 ).max(20)
 
-/** Where the reading pane sits in the window, in device-independent pixels. */
-export const readerBoundsSchema = z.object({
-  x: z.number().int(),
-  y: z.number().int(),
-  width: z.number().int().min(0),
-  height: z.number().int().min(0)
-})
-
 /** A coding run: one project, one question. The grant is checked separately. */
 /** How a run's changes are applied: plain, or as a commit, optionally on a new branch. */
 export const applyOptionsSchema = z.object({

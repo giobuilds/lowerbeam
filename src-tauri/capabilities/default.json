@@ -95,7 +95,6 @@
     "allow-coding-measure-state",
     "allow-update-state",
     "allow-update-check",
-    "allow-update-restart",
     "allow-update-set-enabled",
     "allow-local-api-get",
     "allow-local-api-set",
@@ -117,19 +116,13 @@
     "allow-bench-cancel",
     "allow-bench-state",
     "allow-reader-open",
-    "allow-reader-close",
-    "allow-reader-back",
-    "allow-reader-set-bounds",
     "allow-reader-open-external",
-    "allow-reader-decide-held",
     "allow-official-update",
     "allow-official-set-update",
     "allow-official-install-update",
     "allow-official-restore-update",
     "allow-models-measure-speculation",
-    "allow-context-menu-send",
     "allow-profiles-shared",
-    "allow-profiles-share",
     "allow-profiles-confirm"
   ]
 }

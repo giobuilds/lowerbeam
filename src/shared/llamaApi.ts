@@ -19,8 +19,6 @@ import type {
   BenchRunView,
   BinaryInfo,
   BinarySelection,
-  ContextMenuCommand,
-  ContextMenuRequest,
   ConversationSearchHitView,
   ConversationSummaryView,
   ConversationView,
@@ -29,6 +27,7 @@ import type {
   FitSuggestion,
   GpuDevice,
   GpuSensor,
+  HeldLink,
   HealthCheckResult,
   HfFile,
   HfModel,
@@ -45,7 +44,6 @@ import type {
   McpSnapshot,
   ModelEntryView,
   PromptPreset,
-  ReaderState,
   RemoteFit,
   RouterLaunch,
   RouterPlanView,
@@ -164,10 +162,6 @@ export interface LlamaGuiApi {
     list: () => Promise<DownloadJob[]>
     onChanged: (cb: (job: DownloadJob) => void) => Unsubscribe
   }
-  contextMenu: {
-    onShow: (cb: (request: ContextMenuRequest) => void) => Unsubscribe
-    send: (command: ContextMenuCommand) => void
-  }
   menu: {
     onAction: (cb: (action: string) => void) => Unsubscribe
   }
@@ -185,7 +179,6 @@ export interface LlamaGuiApi {
     list: () => Promise<LaunchProfileView[]>
     forget: (modelPath: string) => Promise<null>
     shared: (modelPath: string) => Promise<SharedProfileOffer | null>
-    share: (modelPath: string, tokPerSec: number | null) => Promise<null>
     confirm: () => Promise<number | null>
   }
   app: {
@@ -194,7 +187,6 @@ export interface LlamaGuiApi {
   update: {
     state: () => Promise<UpdateState>
     check: () => Promise<UpdateState>
-    restart: () => Promise<null>
     setEnabled: (on: boolean) => Promise<UpdateState>
     onChanged: (cb: (state: UpdateState) => void) => Unsubscribe
   }
@@ -239,13 +231,9 @@ export interface LlamaGuiApi {
     onRunsChanged: (cb: (runs: CodingRunSummary[]) => void) => Unsubscribe
   }
   reader: {
-    open: (url: string) => Promise<ReaderState | null>
-    close: () => Promise<ReaderState | null>
-    back: () => Promise<null>
-    setBounds: (bounds: { x: number; y: number; width: number; height: number } | null) => Promise<null>
+    /** Open a link in the browser, or get back why it was held instead. */
+    open: (url: string) => Promise<HeldLink | null>
     openExternal: (url: string) => Promise<null>
-    decideHeld: (open: boolean) => Promise<ReaderState | null>
-    onChanged: (cb: (state: ReaderState) => void) => Unsubscribe
   }
   mcp: {
     list: () => Promise<McpSnapshot>
@@ -324,8 +312,8 @@ export function bridgeCommand(group: string, method: string): string {
  * Tauri event for a subscription.
  *
  * `server.onStatus` is `server:status`. `models.onMeasureSpeculationProgress`
- * is `models:measure-speculation-progress`. `contextMenu.onShow` is
- * `context-menu:show`. Names stay inside the set `listen` accepts.
+ * is `models:measure-speculation-progress`. `localApi.onChanged` would
+ * be `local-api:changed`. Names stay inside the set `listen` accepts.
  */
 export function bridgeEvent(group: string, method: string): string {
   const body = /^on[A-Z]/.test(method) ? method.slice(2) : method

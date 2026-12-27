@@ -24,7 +24,6 @@ import type {
   McpSnapshot,
   ModelEntryView,
   PromptPreset,
-  ReaderState,
   RemoteFit,
   RouterLaunch,
   RouterPlanView,
@@ -103,16 +102,6 @@ const STOPPED: ServerStatus = {
   router: null
 }
 
-const CLOSED_READER: ReaderState = {
-  open: false,
-  url: '',
-  title: '',
-  loading: false,
-  canGoBack: false,
-  error: '',
-  held: null
-}
-
 const EMPTY_USAGE: DataUsage = {
   path: '',
   conversations: { count: 0, bytes: 0 },
@@ -127,10 +116,8 @@ const EMPTY_USAGE: DataUsage = {
 const IDLE_UPDATE: UpdateState = {
   phase: 'unsupported',
   version: null,
-  percent: null,
   url: null,
   error: null,
-  selfUpdating: false,
   enabled: false
 }
 
@@ -337,10 +324,6 @@ export function createLlamaMock(): LlamaGuiApi {
       list: async (): Promise<DownloadJob[]> => canned([]),
       onChanged: (_cb) => unsubscribe()
     },
-    contextMenu: {
-      onShow: (_cb) => unsubscribe(),
-      send: (_command) => {}
-    },
     menu: {
       onAction: (_cb) => unsubscribe()
     },
@@ -378,7 +361,6 @@ export function createLlamaMock(): LlamaGuiApi {
       list: async (): Promise<LaunchProfileView[]> => canned([]),
       forget: async (_modelPath: string) => canned(null),
       shared: async (_modelPath: string): Promise<SharedProfileOffer | null> => canned(null),
-      share: async (_modelPath: string, _tokPerSec: number | null) => canned(null),
       confirm: async (): Promise<number | null> => canned(null)
     },
     app: {
@@ -394,7 +376,6 @@ export function createLlamaMock(): LlamaGuiApi {
     update: {
       state: async () => canned(IDLE_UPDATE),
       check: async () => canned(IDLE_UPDATE),
-      restart: async () => canned(null),
       setEnabled: async (_on: boolean) => canned(IDLE_UPDATE),
       onChanged: (_cb) => unsubscribe()
     },
@@ -475,18 +456,16 @@ export function createLlamaMock(): LlamaGuiApi {
       onRunsChanged: (_cb) => unsubscribe()
     },
     reader: {
-      open: async (_url: string): Promise<ReaderState | null> => canned(CLOSED_READER),
-      close: async (): Promise<ReaderState | null> => canned(CLOSED_READER),
-      back: async () => canned(null),
-      setBounds: async () => canned(null),
+      open: async (url: string) => {
+        window.open(url, '_blank', 'noopener,noreferrer')
+        return canned(null)
+      },
       openExternal: async (url: string) => {
         // The shell's new-window handler opens http(s) outside the app and
         // refuses to spawn a second Lowerbeam window.
         if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')
         return canned(null)
-      },
-      decideHeld: async (_open: boolean): Promise<ReaderState | null> => canned(CLOSED_READER),
-      onChanged: (_cb) => unsubscribe()
+      }
     },
     mcp: {
       list: async () => canned(mcp),
