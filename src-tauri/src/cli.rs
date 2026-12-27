@@ -292,6 +292,7 @@ pub fn format_event(event: &Value) -> Option<String> {
         } else {
             format!("repeat {}", field("rule"))
         }),
+        "work_check" => Some(format!("not confirmed: {}", field("problem"))),
         "snapshot.started" => Some("compacting".to_string()),
         "snapshot" => Some(if event.get("accepted").and_then(Value::as_bool).unwrap_or(false) {
             "snapshot kept".to_string()

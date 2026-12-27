@@ -61,6 +61,7 @@ mod web;
 mod grant;
 mod mcp;
 mod mcp_http;
+mod work_check;
 mod workspace;
 mod updater;
 mod coding;

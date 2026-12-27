@@ -7,6 +7,7 @@ use crate::edit_match::{common_indent, level_note, locate, reindent, uniform_lea
 use crate::grant::{visible_at, Grant, Resolved};
 use crate::project_git;
 use crate::repeat_guard::RepeatGuard;
+use crate::work_check::WorkCheck;
 use crate::workspace::Workspace;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -30,6 +31,8 @@ const MOST_ROUNDS: u32 = 40;
 /// Past this share of the context window a run is not given more rounds: it
 /// would end in the server's error instead of an answer.
 const MORE_ROUNDS_CONTEXT: f64 = 0.8;
+/// How often a run is told that its record does not show the work to be done.
+const TOLD_TIMES: u32 = 2;
 /// How long the closing summary of a run that was stopped may be.
 const SUMMARY_TOKENS: i64 = 1024;
 
@@ -1598,6 +1601,8 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         let reply_tokens = reply_tokens(context);
         let ask = |messages: &[Value]| chat_complete(input.base_url, input.api_key, input.model, input.abort, messages, offered, grammar.as_deref(), reply_tokens);
         let mut state = ToolState { context, ..Default::default() };
+        let mut check = WorkCheck::new(input.task);
+        let (mut told, mut told_at) = (0u32, 0u32);
         while round < budget {
             round += 1;
             if input.abort.load(Ordering::SeqCst) {
@@ -1681,10 +1686,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                         }
                         continue;
                     }
-                    crate::text_tools::Parsed::Answer(text) => {
-                        answer = text;
-                        break;
-                    }
+                    crate::text_tools::Parsed::Answer(text) => answer = text,
                     crate::text_tools::Parsed::Call { name, args } => {
                         format_misses = 0;
                         tool_calls = vec![json!({ "id": uuid_v4(), "type": "function", "function": { "name": name, "arguments": args.to_string() } })];
@@ -1692,11 +1694,30 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 }
             }
             if tool_calls.is_empty() {
-                answer = content;
-                if cut_off {
-                    answer.push_str(&format!("\n\n(Cut off here: the reply reached its limit of {reply_tokens} tokens.)"));
+                if !input.map.text_tools {
+                    answer = content.clone();
+                    if cut_off {
+                        answer.push_str(&format!("\n\n(Cut off here: the reply reached its limit of {reply_tokens} tokens.)"));
+                    }
                 }
-                break;
+                // Only a run that can run the tests is held to them.
+                let Some(problem) = check.problem().filter(|_| input.see_through && input.mode == "run") else { break };
+                // Told again only when it has done something since.
+                let tell = check.asked_for() && told < TOLD_TIMES && check.clock() > told_at && round < MOST_ROUNDS;
+                emit(json!({"type":"work_check","problem": problem,"told": tell}));
+                // Kept when it is told too, for a run that ends before it answers again.
+                answer = format!("> **Not confirmed:** {problem}.\n\n{answer}");
+                if !tell {
+                    break;
+                }
+                told += 1;
+                told_at = check.clock();
+                budget = budget.max((round + MORE_ROUNDS).min(MOST_ROUNDS));
+                messages.push(json!({"role":"assistant","content": content}));
+                let note = format!("Before you finish: {problem}. Run the project's tests, if it has any. If they fail, fix only what the task asks for or what your own edits broke; leave any other failure as it is and name it in your answer. Then answer the whole task again, and say plainly what was not tested or does not pass.");
+                appended_chars += content.chars().count() + note.chars().count();
+                messages.push(json!({"role":"user","content": note}));
+                continue;
             }
             let prose = if input.map.text_tools { crate::text_tools::prose_of(&content) } else { content.clone() };
             if let Some(stop) = guard.observe_prose(&prose) {
@@ -1748,6 +1769,9 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                         &(input.artifact)(commands),
                     );
                     if let Some(event) = finished {
+                        let output = result.content.strip_prefix(&format!("$ {command}\n")).and_then(|rest| rest.split_once('\n')).map_or("", |(_, output)| output);
+                        let output = if output == "(no output)" { "" } else { output };
+                        check.ran(&command, event["exitCode"].as_i64(), event["timedOut"] == true, output);
                         emit(event);
                     }
                     if input.abort.load(Ordering::SeqCst) {
@@ -1779,6 +1803,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 emit(tool_result_event(&call_id, &result));
                 if result.ok && (name == "edit_file" || name == "write_file") {
                     guard.note_write(&name, &args);
+                    check.changed(args.get("path").and_then(Value::as_str).unwrap_or(""));
                 }
                 let notice = guard.observe_call(&name, &args, &result.content, result.ok);
                 if let Some(notice) = &notice {
@@ -1821,7 +1846,19 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             if outcome == "rounds" {
                 answer = format!("Stopped after {rounds} rounds, before the model said it was done.");
             }
-            messages.push(json!({"role":"user","content": "You have to stop here, and cannot use any more tools. In a few sentences, say what you did, what you checked and what is still left to do. Say only what the results above show."}));
+            // What it changed is known, so it is not left to the model's memory.
+            let changed = check.changed_files();
+            let files = match changed.len() {
+                0 => "Your edits changed no file.".to_string(),
+                n => format!("Your edits changed {n} file(s), and no others: {}.", changed.iter().take(60).cloned().collect::<Vec<_>>().join(", ")),
+            };
+            if !changed.is_empty() {
+                answer.push_str(&format!(" Its edits changed {} file{}.", changed.len(), if changed.len() == 1 { "" } else { "s" }));
+            }
+            if let Some(problem) = check.problem().filter(|_| input.mode == "run") {
+                answer.push_str(&format!("\n\n> **Not confirmed:** {problem}."));
+            }
+            messages.push(json!({"role":"user","content": format!("You have to stop here, and cannot use any more tools. {files} In a few sentences, say what you did, what you checked and what is still left to do. Say only what the results above show.")}));
             emit(json!({"type":"model.request","round":rounds + 1,"turns":messages.len(),"tools":[]}));
             let started = now_ms();
             let said = closing_summary(input, &messages, offered);
@@ -3271,7 +3308,7 @@ mod tests {
                     project_root: base.join("project").to_string_lossy().into_owned(),
                     conversation_id: None,
                     context_window: None,
-                    task: "look".into(),
+                    task: if label == "held" { "make the tests pass" } else { "look" }.into(),
                     mode: mode.into(),
                     model: None,
                     grant: None,
@@ -3516,6 +3553,46 @@ mod tests {
             assert_eq!(supervisor.evidence(id).unwrap()["baseline"]["source"], "rerun", "the rerun is kept");
             assert!(!coding.join("workspaces").join(format!("{id}-baseline")).exists(), "the copy is removed");
         });
+    }
+
+    /// "All tests passed", said after they failed.
+    #[test]
+    fn a_run_that_says_it_is_done_is_held_to_its_tests() {
+        if !crate::sandbox::available_for_tests() {
+            return;
+        }
+        // `gives_in` fixes it once told. The other says the same again.
+        for gives_in in [true, false] {
+            let step = std::sync::atomic::AtomicUsize::new(0);
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let notes = seen.clone();
+            let model = scripted_model(Arc::new(move |_, body| {
+                let call = |name: &str, args: Value| tool_reply(json!({ "id": uuid_v4(), "type": "function", "function": { "name": name, "arguments": args.to_string() } }), 100);
+                let said = json!({ "choices": [{ "message": { "role": "assistant", "content": "All tests passed." }, "finish_reason": "stop" }] });
+                let last = body["messages"].as_array().and_then(|m| m.last()).cloned().unwrap_or_default();
+                if last["role"] == "user" {
+                    notes.lock().unwrap().push(last["content"].as_str().unwrap_or("").to_string());
+                }
+                (200, match (step.fetch_add(1, Ordering::SeqCst), gives_in) {
+                    (0, _) => call("edit_file", json!({ "path": "note.txt", "find": "hello", "replace": "bad" })),
+                    (1, _) => call("run_command", json!({ "command": "sh -c 'grep good note.txt' test" })),
+                    (3, true) => call("edit_file", json!({ "path": "note.txt", "find": "bad", "replace": "good" })),
+                    (4, true) => call("run_command", json!({ "command": "sh -c 'grep good note.txt' test" })),
+                    _ => said,
+                })
+            }));
+            let (run, events) = drive_with("held", "run", model, false, |_, _, _| {});
+            assert_eq!(run.outcome, "answered");
+            let answer = events.iter().find(|e| e["type"] == "run.finished").unwrap()["answer"].as_str().unwrap().to_string();
+            let told: Vec<bool> = events.iter().filter(|e| e["type"] == "work_check").map(|e| e["told"] == true).collect();
+            assert!(seen.lock().unwrap().iter().any(|note| note.contains("failed with exit code 1")), "the model hears why");
+            if gives_in {
+                assert_eq!((answer.as_str(), told), ("All tests passed.", vec![true]));
+            } else {
+                assert!(answer.starts_with("> **Not confirmed:** `sh -c 'grep good note.txt' test` failed with exit code 1"), "{answer}");
+                assert_eq!(told, vec![true, false], "told once, as it did nothing after");
+            }
+        }
     }
 
     #[test]
