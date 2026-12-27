@@ -102,7 +102,9 @@ clicks through the tabs, chats with a fake llama.cpp, and runs tools and coding
 changes. It takes about 15 seconds, opens no window and uses none of your data.
 Build first with `npx tauri build --no-bundle`; it also needs Xvfb
 (`xorg-x11-server-Xvfb` on Fedora, `xvfb` on Ubuntu). CI runs it on the packaged
-build. Run it if your change touches the Rust side or `window.llama`.
+build. With `mutter` installed it also checks the app on a Wayland desktop. CI
+skips that part: it needs a graphics card to show the bugs it is for.
+Run it if your change touches the Rust side or `window.llama`.
 
 The tests use no framework. Each suite in `tests/unit/` is a `.test.ts` file
 that imports the app's own modules and uses `node:assert`, so the existing

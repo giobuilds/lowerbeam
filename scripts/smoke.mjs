@@ -620,6 +620,16 @@ async function chat(session, check, web) {
     })
   })
   const saved = () => page.call('chat.get', id).then((c) => c.messages)
+  /** Send a message and wait for its own reply: the one before it is still the last for a moment. */
+  const reply = async (text, button = 'Send') => {
+    const before = (await saved()).length
+    await page.type(text)
+    await page.click(button)
+    return waitFor('the reply', async () => {
+      const messages = await saved()
+      return messages.length === before + 2 && messages.at(-1).content && messages.at(-1)
+    })
+  }
   await check('fills in the form when a launch profile is shared', async () => {
     // The window takes up the running model when it opens.
     await page.run(() => void setTimeout(() => location.reload(), 0))
@@ -648,16 +658,12 @@ async function chat(session, check, web) {
   })
   await check('does not run a tool that is switched off', async () => {
     web.served = 0
-    await page.type('[search twice]')
-    await page.click('Send')
-    const calls = await waitFor('the reply', async () => (await saved()).at(-1).toolCalls)
-    must(calls.length === 2 && calls.every((call) => call.ok === false) && web.served === 0, { calls, served: web.served })
+    const { toolCalls: calls } = await reply('[search twice]')
+    must(calls?.length === 2 && calls.every((call) => call.ok === false) && web.served === 0, { calls, served: web.served })
   })
   await check('writes a file the chat keeps and can show', async () => {
-    await page.type('[write a file] please')
-    await page.click('Send')
-    const calls = await waitFor('the file', async () => (await saved()).at(-1).toolCalls)
-    must(calls.length === 1 && calls[0].name === 'create_file' && calls[0].ok === true, calls)
+    const { toolCalls: calls } = await reply('[write a file] please')
+    must(calls?.length === 1 && calls[0].name === 'create_file' && calls[0].ok === true, calls)
     await page.shows('plan.md', 'Download')
     await page.click('Preview')
     await page.shows('The plan', 'Step one.')
@@ -731,22 +737,14 @@ async function chat(session, check, web) {
     must(!(await page.call('chat.get', id)).tools.includes('web_search'), 'web search was left on')
   })
   await check('searches for a model that answers without searching', async () => {
-    await page.type('[stubborn] what is new')
-    await page.click('Search')
-    const last = await waitFor('the reply', async () => (await saved()).at(-1).toolCalls && (await saved()).at(-1).content && (await saved()).at(-1))
-    must(last.toolCalls.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].argumentsJson.includes('[stubborn] what is new'), last)
+    const last = await reply('[stubborn] what is new', 'Search')
+    must(last.toolCalls?.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].argumentsJson.includes('[stubborn] what is new'), last)
   })
   await check('searches on Auto when a message needs it, and only then', async () => {
     await page.click('Settings')
     await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === 'Auto').click())
     await waitFor('Auto', async () => (await page.call('chat.get', id)).tools.includes('web_search:auto'))
     await page.click('Hide settings')
-    const reply = async (text) => {
-      const before = (await saved()).length
-      await page.type(text)
-      await page.click('Send')
-      return waitFor('the reply', async () => (await saved()).length === before + 2 && (await saved()).at(-1).content && (await saved()).at(-1))
-    }
     const needed = await reply('[needs search] what is new')
     must(needed.toolCalls?.length === 1 && needed.toolCalls[0].ok && needed.toolCalls[0].reason, needed)
     await page.shows('Searched by Auto')
