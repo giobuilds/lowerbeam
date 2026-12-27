@@ -1,18 +1,26 @@
 import { useMemo, useState } from 'react'
-import { fileSize, isMarkdown, isPdf, pdfName, type ChatFile } from '@shared/chatFiles.js'
+import { fileSize, isMarkdown, isPdf, pdfName, savedNote, type ChatFile } from '@shared/chatFiles.js'
 import { renderMarkdown } from '../api/markdown.js'
 
+/** How a save went. `detail` is the whole of it, shown on hover. */
+interface SaveNote {
+  text: string
+  detail: string
+  failed: boolean
+}
+
 /** Ask where to save a file, and say how it went. A name ending in .pdf makes a PDF of its Markdown. */
-export function useSaveFile(): { note: { text: string; failed: boolean } | null; save: (file: ChatFile) => Promise<void> } {
-  const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null)
+export function useSaveFile(): { note: SaveNote | null; save: (file: ChatFile) => Promise<void> } {
+  const [note, setNote] = useState<SaveNote | null>(null)
   const save = async (file: ChatFile): Promise<void> => {
     try {
       const path = isPdf(file.name)
         ? await window.llama.chat.savePdf(file.name, renderMarkdown(file.content))
         : await window.llama.chat.saveFile(file.name, file.content)
-      if (path) setNote({ text: `Saved to ${path}`, failed: false })
+      if (path) setNote({ text: savedNote(path), detail: path, failed: false })
     } catch (err) {
-      setNote({ text: `Could not save it: ${(err as Error).message}`, failed: true })
+      const text = `Could not save it: ${(err as Error).message}`
+      setNote({ text, detail: text, failed: true })
     }
   }
   return { note, save }
@@ -46,7 +54,7 @@ export function FileCard({ file }: { file: ChatFile }): React.JSX.Element {
         </button>
       </div>
       {note && (
-        <p role="status" className={`mt-1 truncate text-[11px] ${note.failed ? 'text-rose-300' : 'text-muted'}`} title={note.text}>
+        <p role="status" className={`mt-1 truncate text-[11px] ${note.failed ? 'text-rose-300' : 'text-muted'}`} title={note.detail}>
           {note.text}
         </p>
       )}

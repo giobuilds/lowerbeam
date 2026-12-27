@@ -154,7 +154,7 @@ export function Message({
     <div className={`group px-6 py-4 ${isUser ? '' : 'bg-panel/40'}`}>
       <div className="mx-auto flex max-w-3xl gap-3">
         <span
-          className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+          className={`mt-0.5 shrink-0 self-start rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
             isUser ? 'bg-edge text-slate-300' : 'bg-accent/20 text-accent'
           }`}
         >
@@ -222,7 +222,7 @@ export function Message({
 
           {message.ranOutOfContext && <RanOutOfContext usage={message.usage} />}
 
-          <div className="mt-2 flex items-center gap-3 text-[11px] text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap text-[11px] text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
             <button type="button" onClick={onCopy} className="hover:text-accent">
               Copy
             </button>
@@ -262,7 +262,7 @@ export function Message({
             <button type="button" onClick={onDelete} className="hover:text-rose-300">
               Delete
             </button>
-            {note && <span role="status" className={`truncate ${note.failed ? 'text-rose-300' : ''}`} title={note.text}>{note.text}</span>}
+            {note && <span role="status" className={`min-w-0 max-w-full truncate ${note.failed ? 'text-rose-300' : ''}`} title={note.detail}>{note.text}</span>}
             <span className="ml-auto opacity-70">
               {message.stopped && <span className="mr-2 text-amber-300">stopped</span>}
               {message.tokensPerSecond && `${message.tokensPerSecond.toFixed(1)} tok/s`}

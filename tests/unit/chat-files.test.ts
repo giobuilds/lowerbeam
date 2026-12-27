@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chatFile, fileSize, isMarkdown, pdfName, replyFileName, safeFileName } from '@shared/chatFiles.js'
+import { chatFile, fileSize, isMarkdown, pdfName, replyFileName, safeFileName, savedNote } from '@shared/chatFiles.js'
 import { declaredToolsForReply, readableArguments, sendableCalls, toolsForNewChat } from '@shared/chatTools.js'
 import { projectConversation } from '@context/project.js'
 import type { ConversationView, ToolCallView, ToolDefinition } from '@shared/types.js'
@@ -20,6 +20,12 @@ console.log('a file name is a name, whatever the model wrote')
   ] as const) assert.equal(safeFileName(given), name)
   ok('folders, leading dots and awkward characters are dropped, and an extension is added')
   assert.equal(safeFileName(`${'é'.repeat(300)}.md`), `${'é'.repeat(80)}.md`); ok('a long name keeps its extension')
+}
+
+console.log('\na save names the folder, not the whole path')
+{
+  assert.equal(savedNote('/home/me/Downloads/A long name.pdf'), 'Saved to Downloads')
+  assert.equal(savedNote('/plan.md'), 'Saved'); ok('the folder, or none at the top of the disk')
 }
 
 console.log('\na call that made a file is a file')

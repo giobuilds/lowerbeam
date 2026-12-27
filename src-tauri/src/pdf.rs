@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use gtk::{glib, prelude::*};
 use tauri::AppHandle;
-use webkit2gtk::{LoadEvent, PrintOperation, PrintOperationExt, SettingsExt, WebContext, WebView, WebViewExt};
+use webkit2gtk::{HardwareAccelerationPolicy, LoadEvent, PrintOperation, PrintOperationExt, SettingsExt, WebContext, WebView, WebViewExt};
 
 /// Long documents take seconds. Past this the engine is stuck.
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -74,6 +74,9 @@ fn start(html: &str, uri: String, tell: Sender<Result<(), String>>) {
     let view = WebView::with_context(&WebContext::new_ephemeral());
     if let Some(settings) = WebViewExt::settings(&view) {
         settings.set_enable_javascript(false);
+        // A window off the screen has no graphics to speed up. On Wayland WebKit
+        // asks for them all the same, and ends the whole app when it gets none.
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
     }
     let window = gtk::OffscreenWindow::new();
     window.add(&view);

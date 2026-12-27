@@ -72,6 +72,12 @@ export function pdfName(name: string): string {
   return name.replace(/\.[^.]+$/, '') + '.pdf'
 }
 
+/** Where a file went, in a few words: the folder it is in. */
+export function savedNote(path: string): string {
+  const folder = path.split('/').filter(Boolean).at(-2)
+  return folder ? `Saved to ${folder}` : 'Saved'
+}
+
 export function fileSize(content: string): string {
   const bytes = new TextEncoder().encode(content).length
   return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
