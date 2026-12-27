@@ -23,6 +23,15 @@ use std::thread;
 use std::time::Duration;
 
 const MAX_ROUNDS: u32 = 12;
+/// A run that is still getting somewhere goes on past `MAX_ROUNDS`, this many
+/// rounds at a time, up to `MOST_ROUNDS`.
+const MORE_ROUNDS: u32 = 4;
+const MOST_ROUNDS: u32 = 40;
+/// Past this share of the context window a run is not given more rounds: it
+/// would end in the server's error instead of an answer.
+const MORE_ROUNDS_CONTEXT: f64 = 0.8;
+/// How long the closing summary of a run that was stopped may be.
+const SUMMARY_TOKENS: i64 = 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -427,6 +436,7 @@ impl CodingSupervisor {
             memory: &memory,
             history: &history,
             context_window,
+            see_through: true,
         };
         let LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms } = run_loop(&input, &mut emit);
         emit(json!({
@@ -1451,6 +1461,10 @@ pub(crate) struct LoopInput<'a> {
     pub history: &'a [CodingRunSummary],
     /// Measured context for this run, if the server supervisor knows it.
     pub context_window: Option<i64>,
+    /// Go on past the usual rounds while there is progress, and close a stopped
+    /// run with a summary. Off for a measurement, whose records were all made
+    /// within the same limit.
+    pub see_through: bool,
 }
 
 pub(crate) struct LoopResult {
@@ -1578,6 +1592,9 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         let mut appended_chars = 0usize;
         let mut budget = MAX_ROUNDS;
         let mut round = 0u32;
+        // Calls that worked, and the last round with one not made before.
+        let mut tried = std::collections::HashSet::new();
+        let mut progress_at = 0u32;
         let reply_tokens = reply_tokens(context);
         let ask = |messages: &[Value]| chat_complete(input.base_url, input.api_key, input.model, input.abort, messages, offered, grammar.as_deref(), reply_tokens);
         let mut state = ToolState { context, ..Default::default() };
@@ -1594,7 +1611,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     emit(json!({"type":"snapshot.started","trigger":"occupancy"}));
                     let result = compact(input.base_url, input.api_key, input.model, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
-                    budget = (budget + 2).min(MAX_ROUNDS + 4);
+                    budget = budget.max((budget + 2).min(MAX_ROUNDS + 4));
                     occupancy = None;
                     appended_chars = 0;
                 }
@@ -1609,7 +1626,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     let accepted = result.is_ok();
                     emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
                     if accepted && !input.abort.load(Ordering::SeqCst) {
-                        budget = (budget + 2).min(MAX_ROUNDS + 4);
+                        budget = budget.max((budget + 2).min(MAX_ROUNDS + 4));
                         appended_chars = 0;
                         response = ask(&messages);
                     }
@@ -1746,6 +1763,9 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     run_agent_tool(input.grant, &name, &args, input.mode, &mut state)
                 };
                 if result.ok {
+                    if tried.insert(crate::repeat_guard::call_key(&name, &args)) {
+                        progress_at = round;
+                    }
                     if let Some(path) = args.get("path").and_then(Value::as_str) {
                         touched.push(path.to_string());
                     }
@@ -1785,10 +1805,61 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 break;
             }
             if round == budget {
-                outcome = "rounds";
+                let room = input.map.snapshot.is_some()
+                    || match (context, occupancy) {
+                        (Some(context), Some(occupied)) => occupied as f64 + appended_chars as f64 / 3.0 < context as f64 * MORE_ROUNDS_CONTEXT,
+                        _ => true,
+                    };
+                if input.see_through && budget < MOST_ROUNDS && round - progress_at < MORE_ROUNDS && room {
+                    budget = (budget + MORE_ROUNDS).min(MOST_ROUNDS);
+                } else {
+                    outcome = "rounds";
+                }
+            }
+        }
+        if input.see_through && matches!(outcome, "rounds" | "repeating" | "repeating_error") {
+            if outcome == "rounds" {
+                answer = format!("Stopped after {rounds} rounds, before the model said it was done.");
+            }
+            messages.push(json!({"role":"user","content": "You have to stop here, and cannot use any more tools. In a few sentences, say what you did, what you checked and what is still left to do. Say only what the results above show."}));
+            emit(json!({"type":"model.request","round":rounds + 1,"turns":messages.len(),"tools":[]}));
+            let started = now_ms();
+            let said = closing_summary(input, &messages, offered);
+            if let Ok(response) = &said {
+                let usage = usage_of(response);
+                if let Some((prompt, predicted)) = usage {
+                    prompt_tokens += prompt;
+                    predicted_tokens += predicted;
+                }
+                let text = response.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("").trim();
+                emit(model_response_event(rounds + 1, text, 0, usage, response.pointer("/choices/0/finish_reason"), now_ms().saturating_sub(started)));
+                // In the text format, a call is written in the reply itself.
+                let text = if input.map.text_tools { crate::text_tools::prose_of(text) } else { text.to_string() };
+                if !text.trim().is_empty() {
+                    answer = format!("{answer}\n\n{}", text.trim());
+                }
+            }
+            if input.abort.load(Ordering::SeqCst) {
+                outcome = "cancelled";
             }
         }
         LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms: now_ms().saturating_sub(run_started) }
+}
+
+/// Ask a run that was stopped what it did. The tools stay in the request, so
+/// the server does not read the whole run again, but none can be called.
+fn closing_summary(input: &LoopInput, messages: &[Value], tools: &[Value]) -> Result<Value, String> {
+    let mut body = json!({
+        "model": input.model,
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": SUMMARY_TOKENS
+    });
+    if !tools.is_empty() {
+        body["tools"] = json!(tools);
+        body["tool_choice"] = json!("none");
+    }
+    post_chat(input.base_url, input.api_key, input.abort, &body)
 }
 
 /// What a run gets besides the tools: the repo map with its task or as a
@@ -3272,6 +3343,7 @@ mod tests {
                     memory: "",
                     history: &[],
                     context_window: None,
+                    see_through: true,
                 },
                 &mut |event| {
                     events.push(event.clone());
@@ -3288,6 +3360,81 @@ mod tests {
             let _ = fs::remove_file(base.join("one.txt"));
         }
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Runs `call(n)` for the n-th request until `last`, then answers. Asked to
+    /// close, it sums up. Gives the result, and whether it was asked to close.
+    fn run_through(see_through: bool, window: Option<i64>, last: usize, call: fn(usize) -> Value) -> (LoopResult, bool) {
+        let base = scratch("through");
+        fs::write(base.join("a.txt"), "one\n".repeat(300)).unwrap();
+        fs::write(base.join("b.txt"), "left\n").unwrap();
+        let grant = Grant::open(&base, "edit", &[]).unwrap();
+        let (asked, closed) = (Arc::new(Mutex::new(0usize)), Arc::new(AtomicBool::new(false)));
+        let (count, close) = (asked.clone(), closed.clone());
+        let (url, done) = scripted_model(Arc::new(move |_, body| {
+            if body["tool_choice"] == "none" {
+                assert!(body["tools"].as_array().is_some_and(|tools| !tools.is_empty()), "the tools stay, or the server reads the run again");
+                close.store(true, Ordering::SeqCst);
+                return (200, json!({ "choices": [{ "message": { "role": "assistant", "content": "Did half." }, "finish_reason": "stop" }] }));
+            }
+            let mut count = count.lock().unwrap();
+            *count += 1;
+            if *count > last { (200, answer_reply()) } else { (200, tool_reply(call(*count), 3000)) }
+        }));
+        let result = run_loop(
+            &LoopInput {
+                grant: &grant,
+                grant_root: &base.to_string_lossy(),
+                project_root: &base,
+                task: "work",
+                mode: "edit",
+                terms: &GrantTerms::default(),
+                map: &Harness { map_with_task: false, map_tool: false, snapshot: None, text_tools: false },
+                base_url: &url,
+                api_key: None,
+                abort: &AtomicBool::new(false),
+                model: "mock",
+                artifact: &|k| base.join(format!("cmd-{k}")),
+                observe: None,
+                memory: "",
+                history: &[],
+                context_window: window,
+                see_through,
+            },
+            &mut |event| event,
+        );
+        done.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
+        let _ = fs::remove_dir_all(&base);
+        (result, closed.load(Ordering::SeqCst))
+    }
+
+    /// The model did the whole of a rename in twelve rounds and was ended before it could say so.
+    #[test]
+    fn a_run_that_gets_somewhere_is_seen_through() {
+        fn read_on(n: usize) -> Value {
+            json!({ "id": format!("c{n}"), "type": "function", "function": { "name": "read", "arguments": json!({ "path": "a.txt", "start": n }).to_string() } })
+        }
+        // The same two edits over and over: each works, and nothing is new.
+        fn back_and_forth(n: usize) -> Value {
+            let (find, replace) = if n % 2 == 1 { ("left", "right") } else { ("right", "left") };
+            json!({ "id": format!("c{n}"), "type": "function", "function": { "name": "edit_file", "arguments": json!({ "path": "b.txt", "find": find, "replace": replace }).to_string() } })
+        }
+        let (run, closed) = run_through(true, None, 17, read_on);
+        assert_eq!((run.outcome, run.answer.as_str(), run.rounds, closed), ("answered", "done", 18, false));
+
+        let (run, closed) = run_through(true, None, usize::MAX, read_on);
+        assert_eq!((run.outcome, run.rounds, closed), ("rounds", MOST_ROUNDS, true));
+        assert_eq!(run.answer, "Stopped after 40 rounds, before the model said it was done.\n\nDid half.");
+
+        let (run, _) = run_through(true, None, usize::MAX, back_and_forth);
+        assert_eq!((run.outcome, run.rounds), ("rounds", MAX_ROUNDS), "{}", run.answer);
+
+        let (run, closed) = run_through(true, Some(3500), usize::MAX, read_on);
+        assert_eq!((run.outcome, run.rounds, closed), ("rounds", MAX_ROUNDS, true), "no more rounds in a full window");
+
+        let (run, closed) = run_through(false, None, usize::MAX, read_on);
+        assert_eq!((run.outcome, run.rounds, run.answer.as_str(), closed), ("rounds", MAX_ROUNDS, "", false), "a measurement keeps its limit");
     }
 
     /// Before the guard a model stuck on one call burned every round, twelve of them.
