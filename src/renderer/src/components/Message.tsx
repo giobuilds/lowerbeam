@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useAutoSize } from './useAutoSize.js'
 import type { ChatMessageView } from '@shared/types.js'
 import { renderMarkdown } from '../api/markdown.js'
+import { StreamingMarkdown } from './StreamingMarkdown.js'
 import { ToolCalls } from './ToolCalls.js'
 import { FileCard, useSaveFile } from './FileCard.js'
 import { chatFile, pdfName, replyFileName, type ChatFile } from '@shared/chatFiles.js'
@@ -72,8 +73,8 @@ export function Message({
   const isUser = message.role === 'user'
 
   const html = useMemo(
-    () => (isUser ? '' : renderMarkdown(message.content)),
-    [isUser, message.content]
+    () => (isUser || streaming ? '' : renderMarkdown(message.content)),
+    [isUser, streaming, message.content]
   )
 
   // A file that was made is shown as one, under the reply. Every other call,
@@ -198,6 +199,8 @@ export function Message({
             <p className="whitespace-pre-wrap break-words text-sm text-slate-100">
               {message.content}
             </p>
+          ) : streaming ? (
+            <StreamingMarkdown source={message.content} onClick={onMarkdownClick} />
           ) : (
             <div
               className="markdown text-sm text-slate-100"

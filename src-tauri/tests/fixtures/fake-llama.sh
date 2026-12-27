@@ -196,7 +196,12 @@ class H(BaseHTTPRequestHandler):
                 chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_s", "function": {"name": "web_search", "arguments": '{"query":"from the model"}'}}]}, "finish_reason": "tool_calls"}]}]
             elif "[slowly]" in said:
                 chunks = [{"choices": [{"delta": {"content": f"word{i} "}}]} for i in range(100)]
+            if "[a page]" in said:
+                page = '# Title\n\nSome **bold** text.\n\n<img src="x" onerror="window.hacked = 1"><script>window.hacked = 1</script>\n\n- one\n- two\n\n```js\nconst a = 1\n```\n\nThe end.'
+                chunks = [{"choices": [{"delta": {"content": page[i:i + 4]}}]} for i in range(0, len(page), 4)] + [{"choices": [{"delta": {"content": " "}}]}] * 20
             for chunk in chunks:
+                if "[a page]" in said:
+                    time.sleep(0.02)
                 if "[slowly]" in said and len(chunks) > 1:
                     time.sleep(0.1)
                 self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
