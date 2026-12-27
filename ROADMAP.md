@@ -40,14 +40,14 @@ This page shows what we're working on and roughly in what order. Releases come o
 - **GPU readout.** Live power, temperature and clock speed for AMD and NVIDIA cards, so you can see when a small card is throttling and why a run got slower.
 - **Network badge and offline switch.** A badge shows when Lowerbeam is reaching the internet and why, and one switch turns all of it off. Running locally should be easy to check, not just a claim.
 
-## 0.20 "Easier for everyone" (next)
+## 0.20 "Easier for everyone" (released 23 Dec)
 
 - **Catching up after the move to Tauri.** `lowerbeam serve` and `lowerbeam run` are back in 0.19.1. Edit and run (with commands in a bubblewrap sandbox), the project map, checked snapshot compaction, saved chat slots, the capability record, the text tool format and "Measure this model" are back on `main`. Web pages open in your browser: the Electron build's in-app reader is not coming back in 0.20, because a page inside the app can still load from this computer or your network. Matching your card against the shared profiles waits for the public catalog, which is not published yet.
 - **Rust + Tauri v2 desktop app (landed on `main`).** Replaced Electron with a native Rust + Tauri v2 backend for much smaller packages, faster startup and lower idle memory, while keeping the same UI and local-first architecture.
 - **Accessibility pass (landed on `main`).** Labels for screen readers, keyboard focus you can see, and checked contrast in both themes, so the app works for more people.
 - **"Try the next quant up" (landed on `main`).** After a launch, if there's VRAM to spare, Lowerbeam suggests the next higher-quality version of the same model that would still fit. A free quality gain on a card where every gigabyte counts.
 
-## 0.21 "Codex-style Chat & Coding"
+## 0.21 "Codex-style Chat & Coding" (next)
 
 - **File creation and editing tools.** Give local models reliable tools to create, read and edit files in a workspace, with clear diffs and tool-call feedback, so Chat and Coding mode feel like a focused coding agent rather than plain text chat.
 - **Better tool and MCP reliability for small models.** Stricter tool-call handling and recovery when a smaller model mangles a tool call or MCP server schema, so local models actually complete multi-step tasks instead of promising to do them.
@@ -55,11 +55,13 @@ This page shows what we're working on and roughly in what order. Releases come o
 - **Redesigned Coding workspace.** A conversation sidebar, scrollable chat timeline, bottom composer, live progress and collapsible tool activity.
 - **File creation and editing.** Reliable workspace tools, reviewable diffs, sandboxed tests and explicit approval before applying changes.
 - **Small-model tool and MCP reliability.** Validate tool arguments, recover from malformed calls, prevent loops and verify completed work.
+- **Push-to-talk.** Hold a button, speak, and your words appear in the message box to check before you send them. It runs fully on your machine, starting with models that can already listen, such as Gemma 4 E4B.
+- **Windows trial.** Alongside the rest: get Lowerbeam to build and chat on Windows, and list what does not work. It decides how the full port is done, and is not a release.
 
 ## Later
 
-- **Windows support.** First a trial run to check what works, then a proper port. Running code from Coding mode stays off on Windows until it has a safe sandbox.
-- **Voice.** Local speech-to-text and text-to-speech for Chat and Coding mode, starting with push-to-talk input and spoken replies running fully on your machine.
+- **Windows support.** A proper port, once the trial in 0.21 has shown what it takes. Running code from Coding mode stays off on Windows until it has a safe sandbox.
+- **Voice.** Spoken replies, push-to-talk in Coding mode, and speech-to-text for models that cannot listen themselves, all running fully on your machine.
 - **Compaction research.** Keep long chats useful on small cards by keeping facts rather than a vague summary, and publish the results with their limits.
 - **Memory across chats.** Keep the important facts outside the context window so small models stop losing track. Built in this order, and each step has to beat plain compaction before the next one starts:
   1. **Task journal.** The goal, decisions, files changed, test results and next step, saved as records that survive compaction and restarts.
@@ -69,7 +71,7 @@ This page shows what we're working on and roughly in what order. Releases come o
   5. **Through `lowerbeam serve`.** Let apps like Chevron use the same memory.
 
   Saved only after a chat ends, kept on your machine, and you can see, correct, turn off and delete everything. Secrets are never kept. Measured against compaction for task completion, repeated failures, tokens and speed, including a forced compaction partway through a task.
-- **iOS companion app.** A lightweight iOS client that connects remotely to your home PC running `lowerbeam serve` (for example over Tailscale), so you can pick or start a model, send prompts or tasks, and watch responses and tool calls stream live while away from home.
+- **Mobile companion app.** Lightweight native apps for Android and iOS that connect remotely to your home PC running `lowerbeam serve` (for example over Tailscale), so you can pick or start a model, send prompts or tasks, and watch responses and tool calls stream live while away from home.
 
 ## Ideas
 
