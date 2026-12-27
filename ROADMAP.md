@@ -37,6 +37,7 @@ This page shows what we're working on and roughly in what order. Releases come o
 - When there's a match for your GPU and model, Lowerbeam uses it as a starting point, then confirms it with a quick run on your machine.
 - Your own measured settings always win over the shared ones.
 - Share your numbers through a pre-filled issue form. Nothing is sent automatically.
+- The shared database and the matching are not in the app since the move to Tauri. See *Shared GPU profiles* under Later.
 - **GPU readout.** Live power, temperature and clock speed for AMD and NVIDIA cards, so you can see when a small card is throttling and why a run got slower.
 - **Network badge and offline switch.** A badge shows when Lowerbeam is reaching the internet and why, and one switch turns all of it off. Running locally should be easy to check, not just a claim.
 
@@ -55,13 +56,12 @@ This page shows what we're working on and roughly in what order. Releases come o
 - **Redesigned Coding workspace.** A conversation sidebar, scrollable chat timeline, bottom composer, live progress and collapsible tool activity.
 - **File creation and editing.** Reliable workspace tools, reviewable diffs, sandboxed tests and explicit approval before applying changes.
 - **Small-model tool and MCP reliability.** Validate tool arguments, recover from malformed calls, prevent loops and verify completed work.
-- **Push-to-talk.** Hold a button, speak, and your words appear in the message box to check before you send them. It runs fully on your machine, starting with models that can already listen, such as Gemma 4 E4B.
-- **Windows trial.** Alongside the rest: get Lowerbeam to build and chat on Windows, and list what does not work. It decides how the full port is done, and is not a release.
 
 ## Later
 
-- **Windows support.** A proper port, once the trial in 0.21 has shown what it takes. Running code from Coding mode stays off on Windows until it has a safe sandbox.
-- **Voice.** Spoken replies, push-to-talk in Coding mode, and speech-to-text for models that cannot listen themselves, all running fully on your machine.
+- **Shared GPU profiles.** Publish the catalog planned for 0.19, and have Lowerbeam match your card and model against it. The app does not look anything up yet.
+- **Windows support.** First a trial run to check what works, then a proper port. Running code from Coding mode stays off on Windows until it has a safe sandbox.
+- **Voice.** Push-to-talk first: hold a button, speak, and your words appear in the message box to check before you send them, starting with models that can already listen, such as Gemma 4 E4B. Then spoken replies, push-to-talk in Coding mode, and speech-to-text for models that cannot listen themselves. All of it runs fully on your machine.
 - **Compaction research.** Keep long chats useful on small cards by keeping facts rather than a vague summary, and publish the results with their limits.
 - **Memory across chats.** Keep the important facts outside the context window so small models stop losing track. Built in this order, and each step has to beat plain compaction before the next one starts:
   1. **Task journal.** The goal, decisions, files changed, test results and next step, saved as records that survive compaction and restarts.
