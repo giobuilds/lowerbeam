@@ -34,7 +34,7 @@ chmod +x Lowerbeam.AppImage
 ./Lowerbeam.AppImage
 ```
 
-Or install the RPM on Fedora and its relatives, or the `.deb` on Debian and Ubuntu. 
+Or install the RPM on Fedora, openSUSE and their relatives, or the `.deb` on Debian and Ubuntu.
 
 On first run, if no llama.cpp is found, Lowerbeam offers to download the official Vulkan build (about 30 MB) or the CPU build into its own data folder. That build needs glibc 2.34 or newer. You can point it at a build of your own instead. Checking for a newer official build is off until you turn it on.
 
@@ -57,8 +57,8 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 
 | | Needed |
 | --- | --- |
-| Distro | Any x86_64 Linux the AppImage runs on; RPM for Fedora and relatives; deb for Debian and Ubuntu |
-| glibc | Whatever the Tauri AppImage needs on that distro; official llama.cpp download needs 2.34+ |
+| Distro | Ubuntu 24.04, Debian 13, openSUSE Leap 16, or newer; or a current Fedora or Arch. Each release is started on Ubuntu, Debian, Fedora, openSUSE and Arch before it is published |
+| glibc | 2.39 or newer, for every package |
 | llama.cpp | Unified `llama` CLI or `llama-server`, or let Lowerbeam download one |
 | GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU) |
 | Memory | Enough for the model you launch; the Server tab says what fits first |

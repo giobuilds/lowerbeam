@@ -45,6 +45,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The AppImage starts on Ubuntu 24.04, Debian 13 and openSUSE Leap 16. The one for 0.20.0 needed a newer system. Every package is now started on five distributions before a release is published.
 - *Save as PDF* no longer closes the app on a Wayland desktop.
 - After saving a file from a chat, Lowerbeam names the folder it went to instead of the full path, which squeezed the buttons beside it. Hover over it for the path.
 - The *You* and *Model* labels in a chat no longer stretch down the whole message.
