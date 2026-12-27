@@ -139,7 +139,7 @@ pub fn same_command(a: &str, b: &str) -> bool {
     normalise_command(a) == normalise_command(b)
 }
 
-fn normalise_command(command: &str) -> String {
+pub(crate) fn normalise_command(command: &str) -> String {
     let mut text = command.trim_end().to_string();
     if let Some(pipe) = text.rfind('|') {
         let tail = text[pipe + 1..].trim_start();

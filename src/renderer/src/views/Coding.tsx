@@ -1044,6 +1044,12 @@ function Line({ event }: { event: JournalEvent }): React.JSX.Element | null {
           {event.action === 'stop' ? 'stopped' : 'nudged'} · {event.rule} · {event.count}
         </li>
       )
+    case 'work_check':
+      return (
+        <li className="text-amber-200/80">
+          {event.told ? 'told it is not done' : 'not confirmed'} · {event.problem}
+        </li>
+      )
     case 'snapshot.started':
       return <li className="text-amber-200">compacting · {event.trigger === 'overflow' ? 'context overflow' : 'context filling'}</li>
     case 'snapshot':

@@ -168,6 +168,15 @@ export type JournalEvent =
       count: number
     })
   | (Base & {
+      /**
+       * The model said it was done, and the commands it ran do not show it.
+       * It was told and went on, or the answer says so.
+       */
+      type: 'work_check'
+      problem: string
+      told: boolean
+    })
+  | (Base & {
       /** The model is currently being asked to produce a checked snapshot. */
       type: 'snapshot.started'
       trigger: 'occupancy' | 'overflow'
