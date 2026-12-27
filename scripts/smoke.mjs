@@ -650,6 +650,28 @@ async function chat(session, check, web) {
     must(web.served === 0, 'the page loaded an image')
     must(!(await readdir(session.data)).some((name) => name.endsWith('.tmp')), 'the draft was left behind')
   })
+  await check('shows a reply being written as it will look when finished', async () => {
+    const shown = () => page.run(() => ({
+      html: [...document.querySelectorAll('.markdown')].at(-1)?.innerHTML ?? '',
+      writing: [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Stop')
+    }))
+    await page.type('[a page]')
+    await page.click('Send')
+    const during = await waitFor('the last words', async () => {
+      const now = await shown()
+      return now.html.includes('The end.') && now
+    })
+    must(during.writing, 'the reply had finished already')
+    const after = await waitFor('the end of the reply', async () => {
+      const now = await shown()
+      return !now.writing && now
+    })
+    // The stand-in ends with spaces, to be caught still writing. They do not show.
+    const flat = (html) => html.replace(/\s+/g, ' ').replace(/ ?(<[^>]*>) ?/g, '$1')
+    must(flat(during.html) === flat(after.html), { during: during.html, after: after.html })
+    must(after.html.includes('hljs-') && !/onerror|<script/.test(during.html + after.html), after.html)
+    must(!(await page.evaluate('window.hacked')), 'the reply ran a script')
+  })
   await check('stops a reply and keeps what it said', async () => {
     await page.type('[slowly] count')
     await page.click('Send')

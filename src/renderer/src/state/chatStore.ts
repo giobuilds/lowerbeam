@@ -8,6 +8,7 @@ import type {
 } from '@shared/types.js'
 import { windowUsed, streamChat, type ChatTurn, type StreamedToolCall } from '@shared/chatClient.js'
 import type { ServedModel, ToolCallView, ToolDefinition } from '@shared/types.js'
+import { paced } from './paced.js'
 import { currentServed, useServerStore } from './serverStore.js'
 import {
   compactableMessages,
@@ -874,6 +875,9 @@ async function runCompletion(
     })
   }
 
+  // What has arrived in this round. The last round's words stay until this one has its own.
+  const show = paced(() => apply({ ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}) }))
+
   const toolSpec = enabled.map((t) => ({
     type: 'function',
     function: { name: t.name, description: t.description, parameters: t.parameters }
@@ -901,18 +905,20 @@ async function runCompletion(
       {
         onDelta: (text) => {
           content += text
-          apply({ content })
+          show.soon()
         },
         onReasoning: (text) => {
           reasoning += text
-          apply({ reasoning })
+          show.soon()
         },
         // Shown from its first word: a long file is a while in the writing.
         onToolStart: (name) => {
+          show.now()
           starting.push({ id: `starting-${round}-${starting.length}`, name, argumentsJson: '' })
           apply({ toolCalls: [...toolCalls, ...starting] })
         },
         onDone: ({ tokensPerSecond, model, toolCalls: calls, usage, finishReason }) => {
+          show.now()
           requested = calls.filter((c) => c.name)
           if (starting.length) apply({ toolCalls: [...toolCalls] })
           // The first reply after a restore says whether it helped.
@@ -933,6 +939,7 @@ async function runCompletion(
           })
         },
         onError: (message) => {
+          show.now()
           failed = true
           if (starting.length) apply({ toolCalls: [...toolCalls] })
           promptTooLong = /exceed(s|_)?.{0,20}context size/i.test(message)
@@ -944,6 +951,7 @@ async function runCompletion(
       roundSpec.length > 0 ? roundSpec : undefined,
       constraint
     )
+    show.now()
 
     // It answered anyway. The person asked for a search, so one is made for it.
     const query = searchFor(conversation.messages.at(-1)?.content ?? '')
