@@ -39,6 +39,7 @@ mod pdf;
 mod probe;
 mod profiles;
 mod project_git;
+mod project_notes;
 mod recorder;
 mod repeat_guard;
 mod repo_map;

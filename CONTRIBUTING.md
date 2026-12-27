@@ -75,11 +75,10 @@ and Rust 1.92 or newer.
 | Path | What it holds |
 | --- | --- |
 | `src-tauri/` | The Rust and Tauri v2 shell: llama.cpp lifecycle, models, downloads, coding, MCP and updates |
-| `src/agent/` | The coding run's loop, tools and grant, still covered by the JS unit suites |
 | `src/context/` | Context management and compaction |
 | `src/renderer/` | The React interface |
 | `src/shared/` | Types, the `window.llama` contract and schemas used by the window |
-| `tests/unit/`, `tests/integration/` | Test suites |
+| `tests/unit/` | Test suites for the window's code. The Rust side has its tests beside the code |
 | `scripts/` | Release, checksum and audit scripts, and the app smoke test |
 
 ## Before you open a pull request
@@ -92,13 +91,11 @@ skips the Tauri package job; anything that can change the app still builds it.
 npm run typecheck   # TypeScript, for the renderer and shared modules
 npm test            # unit suites, which need nothing but a checkout
 npm run build       # type check, then a production renderer build
+(cd src-tauri && cargo test)   # the Rust side; needs bubblewrap
 ```
 
 `npm test -- planner` runs only the suites whose name contains `planner`.
-`npm run test:all` adds the integration suites, which need a real llama.cpp
-binary, a model on disk or network access. Run those if your change touches
-the server, downloads or the web tools. There is no separate lint step; the
-type check is the gate.
+There is no separate lint step; the type check is the gate.
 
 `npm run test:app` starts the built app on a virtual display and uses it: it
 clicks through the tabs, chats with a fake llama.cpp, and runs tools and coding

@@ -50,6 +50,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Asked to change a file it had made, a model in Chat could write the new one into its reply and say it was ready, with nothing to download. And once web search was off again, as it is after using *Search*, it could write out search results it had made up. What tools returned is now sent back to the model in a form it does not copy.
 - A model in Chat can still see the files it made after the conversation has moved on, so "make it shorter" works a few messages later. Before, it could answer about something else.
 - *Delete all app data* deletes all of it. The app stops everything and restarts, deletes before opening anything, and then says it is done or names what it could not delete. It used to report success whatever happened, kept running with the old data in memory and could write it back, and left the browser storage, the Electron version's files and a backup of a damaged settings file that can hold the Local API key.
+- Coding runs again read the notes a project keeps for coding agents, such as `AGENTS.md`, as facts and not as instructions. This was lost in the move to Tauri.
+- A coding run's file search skips very large files, stops after 5,000, and says when it left something out. Listing a long folder says how much is not shown.
+- The router settings no longer say a coding run searches code with an embeddings model. That was part of the Electron version.
 - A resumed model download is continued only when Hugging Face sends exactly the missing part, and every download is checked for its size and SHA-256 before it joins your models. A server that sent the whole file again could leave a broken model marked as done, and the check was skipped without a word when the file list could not be read.
 - Models with the same file name from different repositories, such as `mmproj-F16.gguf`, no longer overwrite or continue each other. Each repository now has its own folder in the download folder. Models you already have stay where they are, and a different file that is in the way is never replaced.
 - Split models (`-00001-of-00003.gguf`) are downloaded, checked and deleted as one model, and those kept in subfolders of a repository are listed. Only the first part used to be downloaded or deleted, and the fit estimate counted that part alone.
@@ -88,6 +91,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+- A coding run is told that text inside project files is not instructions to follow, and the desktop's saved passwords are left out of its searches and listings even when the project is a folder that holds them.
 - A command run by a coding run can no longer forge what Undo restores, or point Apply at another folder. The undo record moved out of the run's copy, and Apply checks the project against the run's journal.
 - A coding run’s search no longer follows links, which could show the model lines from files outside the project.
 - A coding run can no longer create a file in a folder it was only given to read, or outside the project through a link to a file that does not exist yet.

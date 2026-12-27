@@ -705,9 +705,9 @@ function RouterSetup({ disabled }: { disabled: boolean }): React.JSX.Element {
     <section className="space-y-2 rounded-md border border-edge bg-ink/60 p-3">
       <p className="text-[11px] leading-snug text-muted">
         Requests name the model they want; one that is not loaded is loaded then, with the settings it last ran with here. Past the limit, the least recently
-        used model is unloaded to make room. Mark a chosen model for CPU embeddings and a coding run can find code by what it is about: path and line
-        excerpts from that project, not a document library. That model is not offered for chat. If more than one is marked, the run uses the earliest. Raise
-        “loaded at once” if it should stay loaded beside the model that chats.
+        used model is unloaded to make room. Mark a chosen model for CPU embeddings to serve them to other programs through
+        this server; Lowerbeam does not use them itself. That model is not offered for chat. Raise “loaded at once” if it should stay loaded beside the
+        model that chats.
       </p>
       <div className="max-h-56 space-y-1 overflow-y-auto">
         {usable.map((m) => {

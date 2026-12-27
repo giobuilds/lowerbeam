@@ -18,5 +18,5 @@
     "baseUrl": ".",
     "paths": { "@shared/*": ["src/shared/*"], "@context/*": ["src/context/*"] }
   },
-  "include": ["src/shared/**/*", "src/context/**/*", "src/agent/**/*", "vite.tauri.config.ts"]
+  "include": ["src/shared/**/*", "src/context/**/*", "vite.tauri.config.ts"]
 }

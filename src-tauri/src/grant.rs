@@ -15,6 +15,8 @@ const SECRET_NESTED: &[&str] = &[".config/gh", ".config/gcloud"];
 const SECRET_DATA: &[&str] = &["json", "yaml", "yml", "toml", "ini", "env", "txt", "conf", "cfg", "properties", "xml"];
 const SECRET_FILES: &[&str] = &[".npmrc", ".yarnrc.yml", ".netrc", ".git-credentials", ".pypirc"];
 
+const KEYRINGS: &str = ".local/share/keyrings";
+
 #[derive(Clone, Debug)]
 pub struct Grant {
     pub root: PathBuf,
@@ -203,7 +205,7 @@ pub fn visible_at(abs: &Path) -> bool {
         .parent()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str());
-    visible(name) && secret_name(name, parent).is_none()
+    visible(name) && secret_name(name, parent).is_none() && !in_keyrings(abs)
 }
 
 pub fn secret_reason(abs: &Path, rel: &str) -> Option<String> {
@@ -217,15 +219,14 @@ pub fn secret_reason(abs: &Path, rel: &str) -> Option<String> {
             return Some(format!("Not part of the grant: {why}."));
         }
     }
-    if let Some(home) = std::env::var_os("HOME") {
-        // Paths arrive resolved, and the home folder can itself be a link.
-        let home = PathBuf::from(home);
-        let real = fs::canonicalize(&home).unwrap_or_else(|_| home.clone());
-        if [home, real].iter().any(|home| abs.starts_with(home.join(".local/share/keyrings"))) {
-            return Some(format!("Not part of the grant: {} holds credentials.", abs.display()));
-        }
-    }
-    None
+    in_keyrings(abs).then(|| format!("Not part of the grant: {} holds credentials.", abs.display()))
+}
+
+/// Where the desktop keeps its passwords.
+fn in_keyrings(abs: &Path) -> bool {
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return false };
+    // Paths arrive resolved, and the home folder can itself be a link.
+    abs.ancestors().any(|dir| dir.ends_with(KEYRINGS)) && [fs::canonicalize(&home).unwrap_or_default(), home].iter().any(|home| abs.starts_with(home.join(KEYRINGS)))
 }
 
 fn secret_name(name: &str, parent: Option<&str>) -> Option<String> {
@@ -497,5 +498,14 @@ mod tests {
             denied(grant.resolve_for_write(&also.join(rel).display().to_string()), rel);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_desktops_passwords_are_not_listed_or_searched() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert!(!visible_at(&home.join(".local/share/keyrings")));
+        assert!(!visible_at(&home.join(".local/share/keyrings/login.keyring")));
+        assert!(visible_at(Path::new("/srv/project/keyrings")));
+        assert!(visible_at(Path::new("/srv/project/.local/share/keyrings")));
     }
 }

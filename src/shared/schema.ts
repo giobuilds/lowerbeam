@@ -58,7 +58,7 @@ export const launchConfigSchema = z.object({
   draftModelPath: z.string().min(1).nullable().optional(),
   mmprojOffload: z.boolean().optional(),
   /**
-   * CPU embeddings for the coding find tool. Off when a saved launch predates
+   * CPU embeddings, served to other programs. Off when a saved launch predates
    * it, so an old profile still parses and still chats.
    */
   embed: z.boolean().default(false)
