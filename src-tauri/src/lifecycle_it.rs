@@ -94,3 +94,90 @@ fn spawn_probe_stop_leaves_no_orphan() {
     assert!(!is_alive(pid), "llama-server pid {pid} is still alive");
     let _ = fs::remove_dir_all(dir);
 }
+
+fn supervisor(name: &str, on_status: crate::supervisor::StatusHook) -> (Supervisor, PathBuf) {
+    let dir = std::env::temp_dir().join(format!("lb-{name}-{}", std::process::id()));
+    let _ = fs::create_dir_all(&dir);
+    (Supervisor::new(binary(&fixture().to_string_lossy()), dir.join("server.json"), on_status, Arc::new(|| {})), dir)
+}
+
+fn wait_ready(supervisor: &Supervisor) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while supervisor.status().phase != "ready" {
+        assert!(Instant::now() < deadline, "not ready: {:?}", supervisor.status());
+        thread::sleep(Duration::from_millis(30));
+    }
+}
+
+/// Stop found no process yet and said stopped, and then the process appeared.
+#[test]
+fn stop_pressed_before_the_process_exists_holds() {
+    let slot: Arc<std::sync::OnceLock<Arc<Supervisor>>> = Default::default();
+    let seen = slot.clone();
+    let (server, dir) = supervisor(
+        "stop-early",
+        Arc::new(move |status| {
+            if status.phase == "starting" && status.pid.is_none() {
+                seen.get().unwrap().stop().unwrap();
+            }
+        }),
+    );
+    let server = Arc::new(server);
+    let _ = slot.set(server.clone());
+    let status = server.start(launch("/fake/model.gguf"), Default::default()).unwrap();
+    assert_eq!((status.phase.as_str(), status.pid), ("stopped", None));
+    // Pressed while the launch was still being planned.
+    let since = server.stops();
+    server.stop().unwrap();
+    assert_eq!(server.start_since(launch("/fake/model.gguf"), Default::default(), since).unwrap().phase, "stopped");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(server.status().phase, "stopped");
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn two_starts_at_once_make_one_server() {
+    let slot: Arc<std::sync::OnceLock<Arc<Supervisor>>> = Default::default();
+    let seen = slot.clone();
+    let refused = Arc::new(std::sync::Mutex::new(None));
+    let second = refused.clone();
+    let (server, dir) = supervisor(
+        "start-twice",
+        Arc::new(move |status| {
+            if status.phase == "starting" && second.lock().unwrap().is_none() {
+                *second.lock().unwrap() = Some(Err("asking".into()));
+                let answer = seen.get().unwrap().start(launch("/fake/model.gguf"), Default::default());
+                *second.lock().unwrap() = Some(answer.map(|_| ()));
+            }
+        }),
+    );
+    let server = Arc::new(server);
+    let _ = slot.set(server.clone());
+    server.start(launch("/fake/model.gguf"), Default::default()).unwrap();
+    assert_eq!(*refused.lock().unwrap(), Some(Err("A server is already running. Stop it first.".to_string())));
+    wait_ready(&server);
+    server.shutdown();
+    // Nothing starts once the app is quitting.
+    assert!(server.start(launch("/fake/model.gguf"), Default::default()).unwrap().pid.is_none());
+    let _ = fs::remove_dir_all(dir);
+}
+
+/// Every model used to be reported unloaded, with no window and no tools.
+#[test]
+fn a_router_loads_the_model_asked_for_and_reads_it() {
+    let (server, dir) = supervisor("router", Arc::new(|_| {}));
+    let models = ["/m/tools.gguf", "/m/plain model.gguf", "/m/bad.gguf"].map(launch).to_vec();
+    server.start_router(crate::types::RouterLaunch { models, models_max: 1 }, Default::default(), 0).unwrap();
+    wait_ready(&server);
+    let got = server.ensure_loaded(Some("tools".into())).unwrap();
+    assert_eq!((got.state.as_str(), got.context_per_slot, got.supports_tools), ("loaded", Some(1005), true));
+    let got = server.ensure_loaded(Some("plain model".into())).unwrap();
+    assert_eq!((got.state.as_str(), got.context_per_slot, got.supports_tools), ("loaded", Some(1011), false));
+    // The first was pushed out, and is loaded again rather than taken as it was.
+    assert_eq!(server.status().router.unwrap().models[0].state, "unloaded");
+    assert_eq!(server.ensure_loaded(Some("tools".into())).unwrap().state, "loaded");
+    assert!(server.ensure_loaded(Some("bad".into())).unwrap_err().contains("failed to load"));
+    assert!(server.ensure_loaded(Some("gone".into())).is_err());
+    server.stop().unwrap();
+    let _ = fs::remove_dir_all(dir);
+}

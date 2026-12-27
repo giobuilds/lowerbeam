@@ -4,8 +4,38 @@ use crate::local::{http_post_json, probe_health};
 use crate::logs::now_ms;
 use crate::supervisor::{is_alive, kill_group, pick_free_port};
 use crate::types::{BinaryInfo, HealthCheckResult, HealthStep};
+use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// The end of what the server printed, for a failure's reason.
+const TAIL: usize = 4096;
+
+/// Read a pipe until it closes. One nobody reads fills up, and the server
+/// then stops at its next line of log, so a model that prints a lot on loading
+/// never became ready.
+fn drain(mut pipe: impl Read + Send + 'static, tail: Arc<Mutex<Vec<u8>>>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = pipe.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let mut tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+            tail.extend_from_slice(&buf[..n]);
+            let extra = tail.len().saturating_sub(TAIL);
+            tail.drain(..extra);
+        }
+    })
+}
+
+fn last_lines(tail: &Mutex<Vec<u8>>) -> String {
+    let tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+    let text = String::from_utf8_lossy(&tail);
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines[lines.len().saturating_sub(4)..].join(" | ")
+}
 
 pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) -> HealthCheckResult {
     let started = Instant::now();
@@ -67,6 +97,14 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
         Err(err) => return fail(steps, err.to_string()),
     };
     let pid = child.id();
+    let printed = Arc::new(Mutex::new(Vec::new()));
+    let readers: Vec<_> = [
+        child.stdout.take().map(|pipe| drain(pipe, printed.clone())),
+        child.stderr.take().map(|pipe| drain(pipe, printed.clone())),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     record("spawn", true, format!("pid {pid} on port {port}"), &mut steps, &mut mark);
 
     let stop = |pid: u32| {
@@ -76,9 +114,15 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut ready = false;
     while Instant::now() < deadline {
-        if let Ok(Some(_)) = child.try_wait() {
-            record("load", false, "exited during load".into(), &mut steps, &mut mark);
-            return fail(steps, "The binary exited during load.".into());
+        if let Ok(Some(status)) = child.try_wait() {
+            // Anything it left running keeps the pipes open.
+            stop(pid);
+            for reader in readers {
+                let _ = reader.join();
+            }
+            let said = last_lines(&printed);
+            record("load", false, if said.is_empty() { "exited during load".into() } else { said }, &mut steps, &mut mark);
+            return fail(steps, format!("The binary exited during load ({status})."));
         }
         if probe_health(&format!("http://127.0.0.1:{port}")) {
             ready = true;
@@ -89,7 +133,7 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
     if !ready {
         stop(pid);
         let _ = child.wait();
-        record("ready", false, "timeout".into(), &mut steps, &mut mark);
+        record("ready", false, last_lines(&printed), &mut steps, &mut mark);
         return fail(steps, "The server never became healthy within the timeout.".into());
     }
     record("load", true, "model loaded".into(), &mut steps, &mut mark);
@@ -145,5 +189,48 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
             record("inference", false, err.clone(), &mut steps, &mut mark);
             fail(steps, format!("Inference failed: {err}"))
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn check(name: &str, before: &str) -> HealthCheckResult {
+        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-llama.sh");
+        let path = std::env::temp_dir().join(format!("lb-health-{name}-{}.sh", std::process::id()));
+        std::fs::write(&path, format!("#!/bin/sh\n{before}\nexec sh {fake} \"$@\"\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let binary = BinaryInfo {
+            path: path.to_string_lossy().into_owned(),
+            kind: "llama-server".into(),
+            argv_prefix: vec![],
+            version: "test".into(),
+            flags: vec![],
+            flag_docs: vec![],
+            flash_attn_style: "bare".into(),
+            devices: vec![],
+            label: "test".into(),
+        };
+        let result = run_health_check(&binary, "/fake/model.gguf", 0);
+        let _ = std::fs::remove_file(path);
+        result
+    }
+
+    /// 512 KiB on each pipe, many times what one holds.
+    #[test]
+    fn a_server_that_prints_a_lot_still_starts() {
+        let noise = "head -c 524288 /dev/zero | tr '\\0' x; head -c 524288 /dev/zero | tr '\\0' x >&2";
+        let result = check("noisy", noise);
+        assert!(result.steps.iter().any(|s| s.step == "ready" && s.ok), "{:?}", result.error);
+    }
+
+    #[test]
+    fn a_server_that_exits_says_what_it_printed() {
+        let result = check("exits", "echo 'unknown model architecture' >&2; exit 3");
+        assert!(!result.ok);
+        assert!(result.steps.iter().any(|s| s.step == "load" && s.detail.contains("unknown model architecture")));
+        assert!(result.error.unwrap().contains('3'));
     }
 }

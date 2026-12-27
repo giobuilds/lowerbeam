@@ -370,7 +370,7 @@ fn take_all(buf: &mut Vec<u8>) -> Vec<u8> {
     std::mem::take(buf)
 }
 
-fn decode_chunked(buf: &mut Vec<u8>) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_chunked(buf: &mut Vec<u8>) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     loop {
         let Some(line_end) = buf.windows(2).position(|window| window == b"\r\n") else {

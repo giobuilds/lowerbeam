@@ -465,7 +465,8 @@ impl Runtime {
 
     pub fn start(&self, settings: &SettingsStore, config: LaunchConfig) -> Result<ServerStatus, String> {
         *self.speculation_task.lock().unwrap_or_else(|e| e.into_inner()) = crate::speculation::Task::Chat;
-        self.start_for_task(settings, config, crate::speculation::Task::Chat)
+        let since = self.supervisor.stops();
+        self.start_for_task(settings, config, crate::speculation::Task::Chat, since)
     }
 
     fn start_for_task(
@@ -473,11 +474,12 @@ impl Runtime {
         settings: &SettingsStore,
         config: LaunchConfig,
         task: crate::speculation::Task,
+        since: u64,
     ) -> Result<ServerStatus, String> {
         let config = self.with_planned_kv(settings, config);
         let resolved = self.resolve_speculation(settings, &config, task);
         self.supervisor.set_launch_speculation(resolved);
-        self.supervisor.start(config, local_api_from_settings(&settings.current()))
+        self.supervisor.start_since(config, local_api_from_settings(&settings.current()), since)
     }
 
     fn resolve_speculation(
@@ -550,8 +552,10 @@ impl Runtime {
         if wanted == current {
             return Ok(());
         }
+        // This stop is ours. Another one meanwhile is the person's, and holds.
+        let since = self.supervisor.stops() + 1;
         self.supervisor.stop()?;
-        self.start_for_task(settings, config, task)?;
+        self.start_for_task(settings, config, task, since)?;
         self.wait_until_ready()
     }
 
@@ -574,10 +578,11 @@ impl Runtime {
     }
 
     pub fn start_router(&self, settings: &SettingsStore, mut launch: RouterLaunch) -> Result<ServerStatus, String> {
+        let since = self.supervisor.stops();
         for config in &mut launch.models {
             *config = self.with_planned_kv(settings, config.clone());
         }
-        self.supervisor.start_router(launch, local_api_from_settings(&settings.current()))
+        self.supervisor.start_router(launch, local_api_from_settings(&settings.current()), since)
     }
 
     /// Keep f16 when it fits; otherwise launch with q8_0 on K and V.
