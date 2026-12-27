@@ -8,8 +8,6 @@
 # virtual display and used (scripts/smoke.mjs). Cargo's registry and dependency artifacts are
 # cached between runs. A pull request that touches only docs or tests skips
 # the Tauri job: those files cannot change the shell or the packages.
-# Integration suites need a llama.cpp binary, a model or the network, and
-# stay manual (`npm run test:all`).
 name: CI
 
 on:

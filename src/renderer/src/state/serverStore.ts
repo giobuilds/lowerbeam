@@ -59,7 +59,7 @@ interface ServerState {
   launchMode: 'single' | 'router'
   /**
    * The router's models, by file, how many may be resident at once, and which
-   * of those files embed project text for the coding find tool. The embedding
+   * of those files are served for embeddings, on the CPU. The embedding
    * choice is not saved onto the model's launch profile.
    */
   routerDraft: { models: string[]; modelsMax: number; embed: string[] }

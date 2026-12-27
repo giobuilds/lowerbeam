@@ -1,11 +1,10 @@
 Third-party notices
 
 tree-sitter grammars
-The grammar WebAssembly files shipped with this app, TypeScript, TSX,
-JavaScript, Python, C, Rust and Go, are built from the upstream tree-sitter
-language grammars. Those grammars are licensed under the MIT License by their
-authors. The compiled copies are taken from the tree-sitter-wasms package,
-which is Unlicense. This app does not include the grammar source.
+The parsers built into this app, for TypeScript, TSX, JavaScript, Python, C,
+Rust and Go, are the upstream tree-sitter language grammars, compiled from the
+source in their Rust packages. They are licensed under the MIT License by
+their authors.
 
 The TSX grammar is part of tree-sitter-typescript and uses that copyright.
 
@@ -27,8 +26,8 @@ Copyright (c) 2017 Maxim Sokolov
 tree-sitter-go
 Copyright (c) 2014 Max Brunsfeld
 
-web-tree-sitter
-The tree-sitter.wasm runtime shipped with this app.
+tree-sitter
+The parsing library itself, built into this app the same way.
 Copyright (c) 2018-2024 Max Brunsfeld
 
 The MIT License (MIT)
