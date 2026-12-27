@@ -38,6 +38,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Coding keeps only the mode and active extra permissions beside the composer. Optional project maps, compaction, permissions and model measurements are under Settings; Help now includes an offline Coding guide.
+- A coding run that is still getting somewhere is no longer ended after 12 rounds: it can go on to 40, as long as there is room in the context window. A run that does have to stop, because it ran out of rounds or kept repeating itself, now ends with the model's summary of what it did and what is left.
 - Pull request CI skips the desktop package build when only docs or tests change, caches Cargo between runs, and no longer rebuilds the release packages a second time unless packaging files changed.
 - Links in chats and pages open in your browser, without an empty reading pane beside them. A link to this computer or your local network still asks first.
 - Updates say what really happens: Lowerbeam tells you when a new version is out and links to it, and you install it. The check now also runs by itself after start and every six hours, as the privacy page says.
