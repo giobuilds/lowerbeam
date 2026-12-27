@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
 use std::time::Duration;
 
 pub fn lan_addresses() -> Vec<String> {
@@ -166,84 +165,6 @@ fn size_of(path: &Path) -> u64 {
     list_names(path).iter().map(|name| size_of(&path.join(name))).sum()
 }
 
-pub struct Reader {
-    state: Mutex<Value>,
-}
-
-impl Reader {
-    pub fn new() -> Self {
-        Self {
-            state: Mutex::new(closed_reader()),
-        }
-    }
-
-    pub fn open(&self, url: &str) -> Value {
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return self.state();
-        }
-        if let Some(why) = crate::web::private_host_reason(url) {
-            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            *state = json!({
-                "open": true,
-                "url": url,
-                "title": "",
-                "loading": false,
-                "canGoBack": false,
-                "error": "",
-                "held": { "url": url, "why": why }
-            });
-            return state.clone();
-        }
-        let _ = open_external(url);
-        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        *state = json!({
-            "open": true,
-            "url": url,
-            "title": url,
-            "loading": false,
-            "canGoBack": false,
-            "error": "",
-            "held": null
-        });
-        state.clone()
-    }
-
-    pub fn close(&self) -> Value {
-        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = closed_reader();
-        self.state()
-    }
-
-    pub fn back(&self) {}
-
-    pub fn set_bounds(&self, _bounds: Option<Value>) {}
-
-    pub fn decide_held(&self, open: bool) -> Value {
-        let held = self.state.lock().unwrap_or_else(|e| e.into_inner()).get("held").cloned();
-        if open {
-            if let Some(url) = held.as_ref().and_then(|h| h.get("url")).and_then(Value::as_str) {
-                let _ = open_external(url);
-            }
-        }
-        self.close()
-    }
-
-    pub fn state(&self) -> Value {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-}
-
-fn closed_reader() -> Value {
-    json!({
-        "open": false,
-        "url": "",
-        "title": "",
-        "loading": false,
-        "canGoBack": false,
-        "error": "",
-        "held": null
-    })
-}
-
 pub fn confirm_local_speed(supervisor: &Supervisor) -> Option<f64> {
     let status = supervisor.status();
     if status.adopted || status.phase != "ready" {
@@ -263,19 +184,6 @@ pub fn confirm_local_speed(supervisor: &Supervisor) -> Option<f64> {
         Some(speed)
     } else {
         None
-    }
-}
-
-pub fn context_menu_send(command: &Value) {
-    if command.get("type").and_then(Value::as_str) == Some("open-external") {
-        if let Some(url) = command.get("url").and_then(Value::as_str) {
-            let _ = open_external(url);
-        }
-    }
-    if command.get("type").and_then(Value::as_str) == Some("copy-text") {
-        if let Some(text) = command.get("text").and_then(Value::as_str) {
-            let _ = Command::new("wl-copy").arg(text).spawn();
-        }
     }
 }
 

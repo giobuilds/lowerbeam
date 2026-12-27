@@ -54,7 +54,6 @@ for (const off of [
   api.official.onProgress(() => {}),
   api.official.onUpdate(() => {}),
   api.downloads.onChanged(() => {}),
-  api.contextMenu.onShow(() => {}),
   api.menu.onAction(() => {}),
   api.models.onMeasureSpeculationProgress(() => {}),
   api.bench.onChanged(() => {}),
@@ -62,7 +61,6 @@ for (const off of [
   api.coding.onMeasure(() => {}),
   api.coding.onEvent(() => {}),
   api.coding.onRunsChanged(() => {}),
-  api.reader.onChanged(() => {}),
   api.mcp.onChanged(() => {}),
   api.network.onChanged(() => {})
 ]) {

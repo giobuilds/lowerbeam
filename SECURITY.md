@@ -1,13 +1,13 @@
 # Security policy
 
 Lowerbeam runs commands a model chooses, opens an API on your machine, reads
-web pages for a model and updates itself. A flaw in any of that matters, so
+web pages for a model and downloads llama.cpp. A flaw in any of that matters, so
 there is a private way to report one.
 
 ## Supported versions
 
 Only the latest release gets security fixes. Fixes ship as a new patch or
-minor release, and the AppImage updates itself to it.
+minor release. Lowerbeam tells you when one is out; you install it.
 
 | Version | Supported |
 | --- | --- |
@@ -43,14 +43,14 @@ to be.
   reading a file the grant masks (credentials, `.env`, `.ssh`, …).
 - **Untrusted content reaching the app**: a web page, a model's output, a
   project file or an MCP server invoking the app's IPC, running code in the
-  main process or the renderer, or reaching the reading pane's privileges.
+  main process or the renderer.
 - **Fetching what should not be fetched (SSRF)**: a page fetch or search
   reaching localhost, the local network or other private addresses.
 - **Local API authentication**: reaching the API without its key, the key
   leaking to other accounts on the machine, or the API listening on the
   network when that was not turned on.
-- **Update integrity**: getting the app to install something that is not a
-  Lowerbeam release. A download can be checked against the signed checksums
+- **Update integrity**: getting the app to announce or link to something that
+  is not a Lowerbeam release. A download can be checked against the signed checksums
   published with the AppImage, RPM and deb.
 - **Official llama.cpp download**: an archive that is not the GitHub release
   asset it claims to be, or that writes outside the app's data folder. The

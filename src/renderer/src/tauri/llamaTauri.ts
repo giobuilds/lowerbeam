@@ -145,12 +145,6 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       list: () => cmd('downloads', 'list', {}),
       onChanged: (cb) => on('downloads', 'onChanged', cb)
     },
-    contextMenu: {
-      onShow: (cb) => on('contextMenu', 'onShow', cb),
-      send: (command) => {
-        void cmd('contextMenu', 'send', { command }).catch(() => {})
-      }
-    },
     menu: {
       onAction: (cb) => on('menu', 'onAction', cb)
     },
@@ -168,8 +162,6 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       list: () => cmd('profiles', 'list', {}),
       forget: (modelPath) => cmd('profiles', 'forget', { modelPath }),
       shared: (modelPath) => cmd('profiles', 'shared', { modelPath }),
-      share: (modelPath, tokPerSec) =>
-        cmd('profiles', 'share', { modelPath, tokPerSec }),
       confirm: () => cmd('profiles', 'confirm', {})
     },
     app: {
@@ -182,7 +174,6 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     update: {
       state: () => cmd('update', 'state', {}),
       check: () => cmd('update', 'check', {}),
-      restart: () => cmd('update', 'restart', {}),
       setEnabled: (on) => cmd('update', 'setEnabled', { on }),
       onChanged: (cb) => on('update', 'onChanged', cb)
     },
@@ -269,12 +260,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     },
     reader: {
       open: (url) => cmd('reader', 'open', { url }),
-      close: () => cmd('reader', 'close', {}),
-      back: () => cmd('reader', 'back', {}),
-      setBounds: (bounds) => cmd('reader', 'setBounds', { bounds }),
-      openExternal: (url) => cmd('reader', 'openExternal', { url }),
-      decideHeld: (open) => cmd('reader', 'decideHeld', { open }),
-      onChanged: (cb) => on('reader', 'onChanged', cb)
+      openExternal: (url) => cmd('reader', 'openExternal', { url })
     },
     mcp: {
       list: () => cmd('mcp', 'list', {}),

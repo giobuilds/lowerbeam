@@ -128,11 +128,7 @@ function UpdateRow({ state, onChange }: { state: UpdateState | null; onChange: (
   const status =
     state.phase === 'checking'
       ? 'Checking…'
-      : state.phase === 'downloading'
-        ? `Downloading ${state.version}${state.percent !== null ? ` · ${state.percent}%` : ''}`
-        : state.phase === 'ready'
-          ? `${state.version} is downloaded and goes in on the next restart.`
-          : state.phase === 'available'
+      : state.phase === 'available'
             ? `${state.version} is available.`
             : state.phase === 'error'
               ? `Could not check: ${state.error}`
@@ -154,9 +150,7 @@ function UpdateRow({ state, onChange }: { state: UpdateState | null; onChange: (
         </span>
       )}
       <span className="mt-0.5 block text-[11px] text-muted">
-        {state.selfUpdating
-          ? 'This AppImage downloads a new version in the background and installs it when you restart.'
-          : 'Installed as a package, so a new version is announced here and installed by your package manager.'}
+        A new version is announced here. Download it from its release page, or let your package manager install it.
       </span>
     </>
   )

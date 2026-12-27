@@ -10,15 +10,14 @@ import { useChatStore } from './state/chatStore.js'
 import { subscribeToDownloads, useDownloadStore } from './state/downloadStore.js'
 import { subscribeToBench } from './state/benchStore.js'
 import { FlagReference } from './components/FlagReference.js'
-import { ContextMenu } from './components/ContextMenu.js'
+import type { HeldLink } from '@shared/types.js'
+import { HeldLinkDialog } from './components/HeldLinkDialog.js'
 import { ToolSettings } from './components/ToolSettings.js'
 import { AppSettings } from './components/AppSettings.js'
 import { About } from './components/About.js'
 import { CodingHelp } from './components/CodingHelp.js'
 import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
-import { ReaderPanel } from './components/ReaderPanel.js'
-import { subscribeToReader, useReaderStore } from './state/readerStore.js'
 import { subscribeToCoding } from './state/codingStore.js'
 import { isWebUrl } from '@shared/url.js'
 import { servedModel } from '@shared/served.js'
@@ -38,6 +37,7 @@ export default function App(): React.JSX.Element {
   const [showSettings, setShowSettings] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [showCodingHelp, setShowCodingHelp] = useState(false)
+  const [heldLink, setHeldLink] = useState<HeldLink | null>(null)
 
   const activeDownloads = useDownloadStore(
     (s) => s.jobs.filter((j) => j.state === 'running' || j.state === 'queued').length
@@ -48,7 +48,6 @@ export default function App(): React.JSX.Element {
     const offServer = subscribeToMain()
     const offDownloads = subscribeToDownloads()
     const offBench = subscribeToBench()
-    const offReader = subscribeToReader()
     const offCoding = subscribeToCoding()
 
     // The menu does not act on the app directly; it asks the UI to do the same
@@ -84,7 +83,6 @@ export default function App(): React.JSX.Element {
       offServer()
       offDownloads()
       offBench()
-      offReader()
       offCoding()
       offMenu()
     }
@@ -103,20 +101,11 @@ export default function App(): React.JSX.Element {
       // the main process would then have to be the only thing saying no.
       event.preventDefault()
       if (!isWebUrl(href)) return
-      // Holding a modifier means "not here", the same as it does in a browser.
-      // Some links say so themselves: a repo or an issue tracker is worth
-      // opening where you are signed in, not in a pane with an empty session.
-      if (
-        link.getAttribute('data-external') === 'true' ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.button === 1
-      ) {
-        void window.llama.reader.openExternal(href)
-      } else {
-        void useReaderStore.getState().openUrl(href)
-      }
+      // The app's own links go where they say. Any other may be a model's.
+      if (link.getAttribute('data-external') === 'true') void window.llama.reader.openExternal(new URL(href).href).catch(couldNot)
+      else void window.llama.reader.open(new URL(href).href).then(setHeldLink, couldNot)
     }
+    const couldNot = (err: Error): void => useServerStore.setState({ error: `The link could not be opened: ${err.message}` })
     // Capture, not bubble: a modal stops propagation on its own clicks before
     // they reach the document, so a link inside one would otherwise fall
     // through to the main process's refusal instead of being handled here.
@@ -127,11 +116,6 @@ export default function App(): React.JSX.Element {
       document.removeEventListener('auxclick', onClick, true)
     }
   }, [])
-
-  // The pane draws over the window, so it has to stand down for a modal.
-  useEffect(() => {
-    useReaderStore.getState().setHidden(showFlags || showTools || showSettings || showAbout || showCodingHelp)
-  }, [showFlags, showTools, showSettings, showAbout, showCodingHelp])
 
   // A reply is persisted when it finishes, so closing mid-generation would drop
   // whatever had streamed. Flush what is in flight before the window goes.
@@ -226,7 +210,6 @@ export default function App(): React.JSX.Element {
           </div>
         )}
         </div>
-        <ReaderPanel />
       </main>
 
       {showFlags && <FlagReference onClose={() => setShowFlags(false)} />}
@@ -234,7 +217,7 @@ export default function App(): React.JSX.Element {
       {showSettings && <AppSettings onClose={() => setShowSettings(false)} />}
       {showAbout && <About onClose={() => setShowAbout(false)} />}
       {showCodingHelp && <CodingHelp onClose={() => setShowCodingHelp(false)} />}
-      <ContextMenu />
+      {heldLink && <HeldLinkDialog link={heldLink} onClose={() => setHeldLink(null)} />}
     </div>
   )
 }

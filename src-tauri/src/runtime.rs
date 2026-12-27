@@ -75,7 +75,6 @@ pub struct Runtime {
     pub updater: Arc<crate::updater::Updater>,
     pub slots: crate::slots::SlotCache,
     pub bench: crate::bench::BenchRunner,
-    pub reader: crate::phase5::Reader,
     /// Chat or coding-edit: Auto speculation follows this until the next task.
     pub speculation_task: Mutex<crate::speculation::Task>,
 }
@@ -174,7 +173,6 @@ impl Runtime {
             updater,
             slots: crate::slots::SlotCache::open(data_dir.join("slots")),
             bench: crate::bench::BenchRunner::new(),
-            reader: crate::phase5::Reader::new(),
             speculation_task: Mutex::new(crate::speculation::Task::Chat),
         };
         runtime.slots.sweep(|id| runtime.conversations.get(id).is_some());
@@ -684,6 +682,16 @@ impl Runtime {
         }
         drop(discovered);
         Ok(self.selection())
+    }
+
+    /// Look for a new release, if checks are on. The badge says so meanwhile.
+    pub fn check_app_update(&self, network: &NetworkGate) -> crate::updater::UpdateState {
+        self.updater.set_offline(network.is_offline());
+        if !self.updater.may_check() {
+            return self.updater.state();
+        }
+        let Ok(_asking) = network.hold(crate::network::NetReason::Update) else { return self.updater.state() };
+        self.updater.check()
     }
 
     pub fn llama_update_view(&self, settings: &SettingsStore) -> Value {

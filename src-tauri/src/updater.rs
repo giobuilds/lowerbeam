@@ -2,8 +2,8 @@
 //!
 //! Offline mode and a disabled updateChecks setting refuse every outbound
 //! request. A development build never checks unless LOWERBEAM_UPDATE_URL
-//! points at loopback. An AppImage can replace itself; other packages are
-//! only told that a release exists.
+//! points at loopback. A new release is announced, never downloaded: the
+//! person gets it from its page, or from their package manager.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -19,23 +19,17 @@ const LATEST_API: &str = "https://api.github.com/repos/giobuilds/lowerbeam/relea
 pub struct UpdateState {
     pub phase: String,
     pub version: Option<String>,
-    pub percent: Option<u32>,
     pub url: Option<String>,
     pub error: Option<String>,
-    pub self_updating: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
 }
 
-pub fn update_mode(packaged: bool) -> &'static str {
-    if !packaged && test_feed().is_none() {
-        return "off";
-    }
-    if std::env::var_os("APPIMAGE").is_some() {
-        "self"
-    } else {
-        "notify"
-    }
+/// How often a running app looks for a new release.
+pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
+fn can_check(packaged: bool) -> bool {
+    packaged || test_feed().is_some()
 }
 
 pub fn test_feed() -> Option<String> {
@@ -85,15 +79,12 @@ pub struct Updater {
 
 impl Updater {
     pub fn new(enabled: bool, offline: Arc<AtomicBool>, packaged: bool) -> Self {
-        let mode = update_mode(packaged);
         Self {
             state: Mutex::new(UpdateState {
-                phase: if mode == "off" { "unsupported".into() } else { "idle".into() },
+                phase: if can_check(packaged) { "idle".into() } else { "unsupported".into() },
                 version: None,
-                percent: None,
                 url: None,
                 error: None,
-                self_updating: mode == "self",
                 enabled: Some(enabled),
             }),
             enabled: AtomicBool::new(enabled),
@@ -132,18 +123,19 @@ impl Updater {
         state
     }
 
+    /// Whether a check would ask: a packaged build, switched on, and online.
+    pub fn may_check(&self) -> bool {
+        can_check(self.packaged) && self.enabled.load(Ordering::SeqCst) && !self.offline.load(Ordering::SeqCst)
+    }
+
     pub fn check(&self) -> UpdateState {
-        let mode = update_mode(self.packaged || test_feed().is_some());
-        if mode == "off" || !self.enabled.load(Ordering::SeqCst) {
-            return self.state();
-        }
-        if self.offline.load(Ordering::SeqCst) {
+        if !self.may_check() {
             return self.state();
         }
         {
             // One lock for the look and the change, so two checks cannot both start.
             let mut current = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if matches!(current.phase.as_str(), "checking" | "downloading" | "ready") {
+            if current.phase == "checking" {
                 return current.clone();
             }
             current.phase = "checking".into();
@@ -170,24 +162,13 @@ impl Updater {
                     });
                 } else {
                     let url = format!("{RELEASES}/tag/v{latest}");
-                    if mode == "self" {
-                        self.set(UpdateState {
-                            phase: "available".into(),
-                            version: Some(latest),
-                            url: Some(url),
-                            percent: None,
-                            error: None,
-                            ..self.state()
-                        });
-                    } else {
-                        self.set(UpdateState {
-                            phase: "available".into(),
-                            version: Some(latest),
-                            url: Some(url),
-                            error: None,
-                            ..self.state()
-                        });
-                    }
+                    self.set(UpdateState {
+                        phase: "available".into(),
+                        version: Some(latest),
+                        url: Some(url),
+                        error: None,
+                        ..self.state()
+                    });
                 }
             }
             Err(err) => {
@@ -199,13 +180,6 @@ impl Updater {
             }
         }
         self.state()
-    }
-
-    pub fn restart(&self) -> Result<(), String> {
-        if self.state().phase != "ready" {
-            return Err("No update has been downloaded.".into());
-        }
-        Ok(())
     }
 
     fn set(&self, next: UpdateState) {
@@ -276,6 +250,14 @@ mod tests {
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| updater.check())).is_err());
         assert_eq!(updater.state().phase, "error");
         assert_eq!(updater.check().phase, "available");
+    }
+
+    #[test]
+    fn a_check_is_only_due_when_it_could_ask() {
+        let updater = |packaged, offline, enabled| Updater::with_fetch(packaged, Arc::new(AtomicBool::new(offline)), enabled, |_| Err("asked".into()));
+        assert!(updater(true, false, true).may_check());
+        assert!(!updater(true, true, true).may_check(), "offline");
+        assert!(!updater(true, false, false).may_check(), "switched off");
     }
 
     #[test]
