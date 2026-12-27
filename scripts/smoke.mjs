@@ -839,6 +839,18 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('mcp.save', [http, { ...mock, enabled: true }])
   })
 
+  await check('says so when an MCP server crashes, and starts it again', async () => {
+    const { configs } = await page.call('mcp.list')
+    const crashed = await page.call('tools.run', 'mock__echo', { text: 'crash' }, true)
+    must(!crashed.ok && crashed.content.includes('stopped by itself (exit code 3)'), crashed)
+    const state = (await page.call('mcp.list')).states.find((s) => s.id === 'mock')
+    must(state.status === 'failed' && state.log.includes('out of luck'), state)
+    must(!(await page.call('tools.list')).some((tool) => tool.name === 'mock__echo'), 'its tools are still offered')
+    await page.call('mcp.save', configs.map((c) => (c.id === 'mock' ? { ...c, enabled: false } : c)))
+    await page.call('mcp.save', configs)
+    must((await page.call('tools.run', 'mock__echo', { text: 'back' }, true)).ok, 'it did not come back')
+  })
+
   await check('lets go of a web MCP server while offline', async () => {
     const online = async () => (await page.call('tools.list')).some((tool) => tool.name === 'web__say')
     must(await online(), 'it was not connected')

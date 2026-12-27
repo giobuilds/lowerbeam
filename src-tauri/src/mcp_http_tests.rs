@@ -124,7 +124,7 @@ fn older(sessions: Arc<AtomicU64>) -> impl Fn(&Asked) -> String {
 fn an_older_server_gets_its_greeting_session_and_goodbye() {
     let sessions = Arc::new(AtomicU64::new(0));
     let (url, log) = serve(older(sessions.clone()));
-    let server = McpServer::new(config(&url, &[("Authorization", "Bearer secret")]));
+    let server = Arc::new(McpServer::new(config(&url, &[("Authorization", "Bearer secret")])));
     server.start(false).unwrap();
     let state = server.state();
     assert_eq!((state.status.as_str(), state.server_name.as_deref()), ("ready", Some("older")));
@@ -167,7 +167,7 @@ fn a_current_server_gets_no_greeting_and_is_told_who_asks_each_time() {
         "tools/call" => result(asked, text("done")),
         _ => http("404 Not Found", "", "{\"error\":{\"code\":-32601,\"message\":\"no\"}}"),
     });
-    let server = McpServer::new(config(&url, &[]));
+    let server = Arc::new(McpServer::new(config(&url, &[])));
     server.start(false).unwrap();
     let state = server.state();
     assert_eq!(state.server_name.as_deref(), Some("current"));
@@ -206,7 +206,7 @@ fn a_stream_cut_short_is_taken_up_again_and_a_ping_is_answered() {
         (_, "server/discover") => http("400 Bad Request", "", ""),
         _ => http("202 Accepted", "", ""),
     });
-    let server = McpServer::new(config(&url, &[]));
+    let server = Arc::new(McpServer::new(config(&url, &[])));
     server.start(false).unwrap();
     assert_eq!(server.call("web__slow", &json!({})).content, "the rest");
     assert!(log.lock().unwrap().iter().any(|asked| asked.body == json!({ "jsonrpc": "2.0", "id": "p", "result": {} })));
@@ -225,16 +225,16 @@ fn a_refusal_says_what_to_do_and_a_key_goes_nowhere_else() {
         (http("400 Bad Request", "", "{\"error\":{\"code\":-32022,\"message\":\"no\",\"data\":{\"supported\":[\"2031-01-01\"]}}}"), "2031-01-01"),
     ] {
         let (url, _) = serve(move |_| answer.clone());
-        let server = McpServer::new(config(&url, &[("X-Api-Key", "secret")]));
+        let server = Arc::new(McpServer::new(config(&url, &[("X-Api-Key", "secret")])));
         let why = server.start(false).unwrap_err();
         assert!(why.contains(says), "{why}");
         assert_eq!((server.state().status, server.state().error), ("failed".to_string(), Some(why)));
     }
     assert!(reached.lock().unwrap().is_empty(), "the redirect was followed to another address");
 
-    let closed = McpServer::new(config("http://127.0.0.1:1/mcp", &[]));
+    let closed = Arc::new(McpServer::new(config("http://127.0.0.1:1/mcp", &[])));
     assert!(closed.start(false).unwrap_err().contains("could not be reached"));
-    assert!(McpServer::new(config(&elsewhere, &[("Not a header", "x")])).start(false).is_err());
+    assert!(Arc::new(McpServer::new(config(&elsewhere, &[("Not a header", "x")]))).start(false).is_err());
 }
 
 #[test]
@@ -244,7 +244,7 @@ fn a_redirect_on_the_same_server_is_followed() {
         (_, "server/discover") => result(asked, json!({ "supportedVersions": ["2026-07-28"] })),
         _ => result(asked, json!({ "tools": [{ "name": "one" }] })),
     });
-    let server = McpServer::new(config(&url, &[("Authorization", "Bearer secret")]));
+    let server = Arc::new(McpServer::new(config(&url, &[("Authorization", "Bearer secret")])));
     server.start(false).unwrap();
     assert_eq!(server.state().tools.len(), 1);
 }

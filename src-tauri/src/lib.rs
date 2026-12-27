@@ -502,7 +502,7 @@ mod threading_tests {
         let mcp = json_server(r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"say","inputSchema":{}}],"content":[{"type":"text","text":"hello"}]}}"#);
         let called = as_a_command_does(move || {
             let config = serde_json::from_value(serde_json::json!({ "id": "m", "name": "M", "command": mcp, "enabled": true })).unwrap();
-            let server = crate::mcp::McpServer::new(config);
+            let server = std::sync::Arc::new(crate::mcp::McpServer::new(config));
             server.start(false)?;
             Ok(server.call("m__say", &serde_json::json!({})))
         });

@@ -44,6 +44,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An MCP server on this computer that crashes is shown as failed at once, with what it last said, and a call to it no longer waits 30 seconds. One that cannot start shows its error output too, and gets a full minute to start, for those that download themselves first.
 - With several models behind one server, Chat now knows what each can do: the model you pick is loaded first, and its context size, tools and image support are read. Before, every one of them was shown as not loaded and unable to use tools. Coding runs work there too, on the model picked at the top; they used to fail with "model name is missing".
 - *Stop* pressed while a model is about to start now holds. It could say stopped and the model then loaded anyway. Two starts at once no longer make two servers.
 - The health check no longer hangs on a llama.cpp build that prints a lot while loading, and shows what the server said when it fails.

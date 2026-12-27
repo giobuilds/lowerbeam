@@ -10,10 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -106,6 +106,8 @@ struct LiveStdio {
     next_id: u64,
     pending: Arc<Mutex<HashMap<u64, Pending>>>,
     stop: Arc<AtomicBool>,
+    /// Reads what the server says on stderr.
+    listening: thread::JoinHandle<()>,
 }
 
 pub struct McpServer {
@@ -114,7 +116,7 @@ pub struct McpServer {
     error: Mutex<Option<String>>,
     tools: Mutex<Vec<ToolDefinition>>,
     server_name: Mutex<Option<String>>,
-    log: Mutex<Vec<String>>,
+    log: Arc<Mutex<Vec<String>>>,
     stdio: Mutex<Option<LiveStdio>>,
     http: Mutex<Option<Arc<HttpServer>>>,
     offline: AtomicBool,
@@ -129,7 +131,7 @@ impl McpServer {
             error: Mutex::new(None),
             tools: Mutex::new(Vec::new()),
             server_name: Mutex::new(None),
-            log: Mutex::new(Vec::new()),
+            log: Arc::new(Mutex::new(Vec::new())),
             stdio: Mutex::new(None),
             http: Mutex::new(None),
             offline: AtomicBool::new(false),
@@ -163,7 +165,7 @@ impl McpServer {
             .map(|live| live.child.id())
     }
 
-    pub fn start(&self, offline: bool) -> Result<(), String> {
+    pub fn start(self: &Arc<Self>, offline: bool) -> Result<(), String> {
         if self.stdio.lock().unwrap_or_else(|e| e.into_inner()).is_some()
             || self.http.lock().unwrap_or_else(|e| e.into_inner()).is_some()
         {
@@ -176,16 +178,27 @@ impl McpServer {
             return self.start_http();
         }
         self.set_status("starting", None);
-        let result = self.start_stdio();
-        if let Err(err) = result {
-            self.stop();
-            self.set_status("failed", Some(err.clone()));
-            return Err(err);
+        let failed = |why: String| {
+            self.set_status("failed", Some(why.clone()));
+            Err(why)
+        };
+        let stop = match self.spawn_stdio() {
+            Ok(stop) => stop,
+            Err(why) => return failed(why),
+        };
+        match self.greet_stdio(&stop) {
+            Ok(()) => Ok(()),
+            // It ended or was stopped meanwhile, and that has been said.
+            Err(why) if !self.holds(&stop) => Err(why),
+            Err(why) => {
+                self.stop();
+                failed(why)
+            }
         }
-        Ok(())
     }
 
-    fn start_stdio(&self) -> Result<(), String> {
+    /// Start the program. What comes back tells it from one started later.
+    fn spawn_stdio(self: &Arc<Self>) -> Result<Arc<AtomicBool>, String> {
         let env = server_env(self.config.env.as_ref().unwrap_or(&HashMap::new()));
         let mut cmd = Command::new(&self.config.command);
         cmd.args(&self.config.args)
@@ -195,7 +208,10 @@ impl McpServer {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
-        let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+        let mut child = cmd.spawn().map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("There is no program called {} on this computer.", self.config.command),
+            _ => format!("{} could not be started: {e}.", self.config.command),
+        })?;
         let stdin = child.stdin.take().ok_or("The server has no stdin.")?;
         let stdout = child.stdout.take().ok_or("The server has no stdout.")?;
         let stderr = child.stderr.take().ok_or("The server has no stderr.")?;
@@ -203,6 +219,7 @@ impl McpServer {
         let stop = Arc::new(AtomicBool::new(false));
         let pending_r = pending.clone();
         let stop_r = stop.clone();
+        let server: Weak<Self> = Arc::downgrade(self);
         thread::spawn(move || {
             let reader = BufReader::new(stdout);
             for line in reader.lines() {
@@ -230,14 +247,17 @@ impl McpServer {
                     }
                 }
             }
+            if let Some(server) = server.upgrade() {
+                server.ended(&stop_r);
+            }
         });
-        let log = Arc::new(Mutex::new(Vec::<String>::new()));
-        // stderr is collected on the server itself after start; keep a local copy during handshake.
-        let log_r = log.clone();
-        thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().flatten() {
-                let line = line.trim().to_string();
+        // Kept as it arrives: a server that fails to start says why here.
+        let log_r = self.log.clone();
+        log_r.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let listening = thread::spawn(move || {
+            for line in BufReader::new(stderr).split(b'\n') {
+                let Ok(line) = line else { break };
+                let line = String::from_utf8_lossy(&line).trim().to_string();
                 if line.is_empty() {
                     continue;
                 }
@@ -254,10 +274,47 @@ impl McpServer {
             stdin,
             next_id: 1,
             pending,
-            stop,
+            stop: stop.clone(),
+            listening,
         });
-        let started = Instant::now();
-        let init = self.request_stdio(
+        Ok(stop)
+    }
+
+    fn holds(&self, stop: &Arc<AtomicBool>) -> bool {
+        self.stdio.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|live| Arc::ptr_eq(&live.stop, stop))
+    }
+
+    /// The program closed its output, so it can answer nothing more.
+    fn ended(&self, stop: &Arc<AtomicBool>) {
+        let mut held = self.stdio.lock().unwrap_or_else(|e| e.into_inner());
+        if !held.as_ref().is_some_and(|live| Arc::ptr_eq(&live.stop, stop)) {
+            // Stopped on purpose.
+            return;
+        }
+        let Some(mut live) = held.take() else { return };
+        let how = match finish(&mut live) {
+            Some(status) => match (status.code(), status.signal()) {
+                (Some(code), _) => format!(" (exit code {code})"),
+                (_, Some(signal)) => format!(" (signal {signal})"),
+                _ => String::new(),
+            },
+            None => String::new(),
+        };
+        let why = format!("{} stopped by itself{how}. Switch it off and on to start it again.", self.config.name);
+        // Marked while the place is held, so that a stop or a start that comes
+        // now has the last word.
+        self.tools.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.mark("failed", Some(why.clone()));
+        drop(held);
+        self.notify();
+        for (_, waiting) in live.pending.lock().unwrap_or_else(|e| e.into_inner()).drain() {
+            let _ = waiting.tx.send(Err(why.clone()));
+        }
+    }
+
+    fn greet_stdio(&self, stop: &Arc<AtomicBool>) -> Result<(), String> {
+        let init = self.request_within(
+            START_TIMEOUT,
             "initialize",
             json!({
                 "protocolVersion": PROTOCOL_VERSION,
@@ -265,9 +322,6 @@ impl McpServer {
                 "clientInfo": { "name": "Lowerbeam", "version": VERSION }
             }),
         )?;
-        if started.elapsed() > START_TIMEOUT {
-            return Err("The server did not start in time.".into());
-        }
         *self.server_name.lock().unwrap_or_else(|e| e.into_inner()) = init
             .get("serverInfo")
             .and_then(|info| info.get("name"))
@@ -286,12 +340,15 @@ impl McpServer {
             }
             cursor = next;
         }
-        *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, listed);
         {
-            let collected = log.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            *self.log.lock().unwrap_or_else(|e| e.into_inner()) = collected;
+            let held = self.stdio.lock().unwrap_or_else(|e| e.into_inner());
+            if !held.as_ref().is_some_and(|live| Arc::ptr_eq(&live.stop, stop)) {
+                return Err("The server is not running.".into());
+            }
+            *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, listed);
+            self.mark("ready", None);
         }
-        self.set_status("ready", None);
+        self.notify();
         Ok(())
     }
 
@@ -363,11 +420,12 @@ impl McpServer {
     }
 
     pub fn call(&self, tool_name: &str, args: &Value) -> ToolResult {
-        if self.state().status != "ready" {
+        let state = self.state();
+        if state.status != "ready" {
             return ToolResult {
                 ok: false,
                 summary: format!("{} is not running", self.config.name),
-                content: "The server is not available.".into(),
+                content: state.error.unwrap_or_else(|| "The server is not available.".into()),
             };
         }
         let prefix = format!("{}__", self.config.id);
@@ -417,11 +475,15 @@ impl McpServer {
     }
 
     pub fn stop(&self) {
-        self.set_status("stopped", None);
+        let live = {
+            let mut held = self.stdio.lock().unwrap_or_else(|e| e.into_inner());
+            self.mark("stopped", None);
+            held.take()
+        };
+        self.notify();
         if let Some(server) = self.http.lock().unwrap_or_else(|e| e.into_inner()).take() {
             server.close(!self.offline.load(Ordering::SeqCst));
         }
-        let live = self.stdio.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut live) = live {
             live.stop.store(true, Ordering::SeqCst);
             let pid = live.child.id() as i32;
@@ -439,8 +501,12 @@ impl McpServer {
     }
 
     fn request_stdio(&self, method: &str, params: Value) -> Result<Value, String> {
+        self.request_within(REQUEST_TIMEOUT, method, params)
+    }
+
+    fn request_within(&self, limit: Duration, method: &str, params: Value) -> Result<Value, String> {
         let (tx, rx) = std::sync::mpsc::channel();
-        {
+        let (id, pending) = {
             let mut held = self.stdio.lock().unwrap_or_else(|e| e.into_inner());
             let live = held.as_mut().ok_or("The server is not running.")?;
             let id = live.next_id;
@@ -450,11 +516,20 @@ impl McpServer {
                 .unwrap_or_else(|e| e.into_inner())
                 .insert(id, Pending { tx });
             let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
-            writeln!(live.stdin, "{line}").map_err(|e| e.to_string())?;
-            live.stdin.flush().map_err(|e| e.to_string())?;
-        }
-        rx.recv_timeout(REQUEST_TIMEOUT)
-            .map_err(|_| format!("{method} timed out."))?
+            // One that has ended refuses this, and the answer says so: its
+            // reader is about to tell everyone who waits.
+            if let Err(e) = writeln!(live.stdin, "{line}").and_then(|()| live.stdin.flush()) {
+                if e.kind() != std::io::ErrorKind::BrokenPipe {
+                    live.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                    return Err(e.to_string());
+                }
+            }
+            (id, live.pending.clone())
+        };
+        rx.recv_timeout(limit).unwrap_or_else(|_| {
+            pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            Err(format!("The server did not answer {method} within {} seconds.", limit.as_secs()))
+        })
     }
 
     fn notify_stdio(&self, method: &str, params: Value) -> Result<(), String> {
@@ -466,8 +541,16 @@ impl McpServer {
     }
 
     fn set_status(&self, status: &str, error: Option<String>) {
+        self.mark(status, error);
+        self.notify();
+    }
+
+    fn mark(&self, status: &str, error: Option<String>) {
         *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status.to_string();
         *self.error.lock().unwrap_or_else(|e| e.into_inner()) = error;
+    }
+
+    fn notify(&self) {
         if let Some(listener) = self.on_state.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             listener();
         }
@@ -478,6 +561,34 @@ impl Drop for McpServer {
     fn drop(&mut self) {
         self.stop();
     }
+}
+
+/// See a program out that has closed its output, with whatever it started, and
+/// let the last of what it said arrive.
+fn finish(live: &mut LiveStdio) -> Option<ExitStatus> {
+    let pid = live.child.id();
+    let wait_for = |done: &dyn Fn() -> bool| {
+        let until = Instant::now() + Duration::from_millis(500);
+        while !done() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        done()
+    };
+    // Looked at without collecting it, so its number stays its own until the
+    // group has been told to end.
+    let by_itself = wait_for(&|| unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 && info.si_pid() != 0
+    });
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGTERM);
+    }
+    if !by_itself {
+        let _ = live.child.kill();
+    }
+    let status = live.child.wait().ok();
+    wait_for(&|| live.listening.is_finished());
+    status.filter(|_| by_itself)
 }
 
 fn tools_from(config: &McpServerConfig, listed: Vec<Value>) -> Vec<ToolDefinition> {
@@ -770,14 +881,14 @@ mod tests {
         let mut perms = fs::metadata(&script).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&script, perms).unwrap();
-        let server = McpServer::new(McpServerConfig {
+        let server = Arc::new(McpServer::new(McpServerConfig {
             id: "mock".into(),
             name: "Mock".into(),
             command: script.to_string_lossy().into_owned(),
             args: vec![],
             env: None,
             enabled: true,
-        });
+        }));
         server.start(false).expect("start");
         let state = server.state();
         assert_eq!(state.status, "ready", "{:?}", state.error);
@@ -793,16 +904,102 @@ mod tests {
         assert!(!alive, "orphan process {pid} still running");
     }
 
+    fn local(command: &str, args: &[&str]) -> Arc<McpServer> {
+        Arc::new(McpServer::new(McpServerConfig {
+            id: "mock".into(),
+            name: "Mock".into(),
+            command: command.into(),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            env: None,
+            enabled: true,
+        }))
+    }
+
+    #[test]
+    fn a_server_that_ends_by_itself_says_so_and_can_be_started_again() {
+        let server = local(mock_script().to_str().unwrap(), &[]);
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let (log, seen) = (told.clone(), Arc::downgrade(&server));
+        server.set_listener(Arc::new(move || {
+            if let Some(server) = seen.upgrade() {
+                let state = server.state();
+                log.lock().unwrap().push((state.status, state.tools.len()));
+            }
+        }));
+        server.start(false).unwrap();
+        let pid = server.pid().unwrap() as i32;
+
+        let asked = Instant::now();
+        let result = server.call("mock__echo", &json!({ "text": "crash" }));
+        assert!(asked.elapsed() < Duration::from_secs(5), "the call waited {:?}", asked.elapsed());
+        assert!(!result.ok && result.content.contains("stopped by itself (exit code 3)"), "{}", result.content);
+        let state = server.state();
+        assert_eq!((state.status.as_str(), state.tools.len()), ("failed", 0));
+        assert_eq!(state.log, ["out of luck"]);
+        assert_eq!(told.lock().unwrap().last().unwrap(), &("failed".to_string(), 0));
+        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "it was left behind");
+        let next = server.call("mock__echo", &json!({ "text": "hi" }));
+        assert!(next.content.contains("stopped by itself"), "{}", next.content);
+
+        // Ended while nothing was being asked of it.
+        server.start(false).unwrap();
+        assert!(server.state().log.is_empty());
+        unsafe { libc::kill(server.pid().unwrap() as i32, libc::SIGKILL) };
+        let until = Instant::now() + Duration::from_secs(5);
+        while server.state().status == "ready" && Instant::now() < until {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(server.state().error.unwrap().contains("(signal 9)"));
+
+        server.start(false).unwrap();
+        server.stop();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!((server.state().status.as_str(), server.state().error), ("stopped", None), "a stop is not a crash");
+    }
+
+    #[test]
+    fn a_server_that_cannot_start_says_why() {
+        let server = local(mock_script().to_str().unwrap(), &["no-key"]);
+        let asked = Instant::now();
+        assert!(server.start(false).unwrap_err().contains("exit code 2"));
+        assert!(asked.elapsed() < Duration::from_secs(5));
+        let state = server.state();
+        assert_eq!((state.status.as_str(), state.log), ("failed", vec!["MOCK_KEY is not set".to_string()]));
+
+        let missing = local("no-such-mcp-program", &[]);
+        assert!(missing.start(false).unwrap_err().contains("There is no program called no-such-mcp-program"));
+        assert_eq!(missing.state().status, "failed");
+
+        // It answers nothing more, though the program is still there.
+        let silent = local("/bin/sh", &["-c", "exec >&-; sleep 60"]);
+        assert!(silent.start(false).unwrap_err().contains("stopped by itself. "));
+        assert!(silent.pid().is_none());
+    }
+
+    #[test]
+    fn stopping_a_server_while_it_starts_is_not_a_failure() {
+        let server = local("/bin/sh", &["-c", "sleep 60"]);
+        let starting = server.clone();
+        let start = thread::spawn(move || starting.start(false));
+        while server.pid().is_none() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(50));
+        server.stop();
+        assert!(start.join().unwrap().is_err());
+        assert_eq!(server.state().status, "stopped");
+    }
+
     #[test]
     fn http_mcp_is_refused_while_offline() {
-        let server = McpServer::new(McpServerConfig {
+        let server = Arc::new(McpServer::new(McpServerConfig {
             id: "remote".into(),
             name: "Remote".into(),
             command: "https://example.invalid/mcp".into(),
             args: vec![],
             env: None,
             enabled: true,
-        });
+        }));
         let err = server.start(true).unwrap_err();
         assert!(err.contains("Offline"), "{err}");
         assert_eq!(server.state().status, "failed");
