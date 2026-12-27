@@ -167,8 +167,17 @@ async function startWeb() {
     if (req.url.includes('/search')) body = { results: [{ url: 'https://example.com/a', title: 'A', content: 'found it' }] }
     if (req.url.startsWith('/mcp')) {
       const request = JSON.parse(raw || '{}')
-      if (request.method === 'tools/call') await delay(1000)
-      body = { jsonrpc: '2.0', id: request.id ?? 1, result: answer(request) }
+      // An older server: it wants a greeting, then its session named each time.
+      const greeted = req.headers['mcp-session-id'] === 'smoke' && req.headers['mcp-protocol-version'] === '2025-06-18'
+      if (request.method === 'initialize') res.setHeader('mcp-session-id', 'smoke')
+      else if (!greeted) return res.writeHead(400).end('No valid session')
+      if (request.id === undefined) return res.writeHead(202).end()
+      body = { jsonrpc: '2.0', id: request.id, result: answer(request) }
+      if (request.method === 'tools/call') {
+        await delay(1000)
+        res.setHeader('content-type', 'text/event-stream')
+        return res.end(`event: message\ndata: ${JSON.stringify(body)}\n\n`)
+      }
     }
     if (req.url.startsWith('/slow')) await delay(1000)
     web.served++
@@ -806,6 +815,16 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('mcp.save', [{ ...mock, enabled: true }])
     must((await page.call('mcp.list')).states.length === 1, 'it was not removed')
     await page.call('mcp.save', [http, { ...mock, enabled: true }])
+  })
+
+  await check('lets go of a web MCP server while offline', async () => {
+    const online = async () => (await page.call('tools.list')).some((tool) => tool.name === 'web__say')
+    must(await online(), 'it was not connected')
+    await page.call('network.setOffline', true)
+    must(!(await online()) && !(await page.call('tools.run', 'web__say', {}, true)).ok, 'it is still connected')
+    must((await page.call('tools.run', 'mock__echo', { text: 'local' }, true)).ok, 'the local one stopped too')
+    await page.call('network.setOffline', false)
+    await waitFor('it to come back', online)
   })
 
   // Calls that wait must not hold up calls that do not.

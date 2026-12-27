@@ -33,6 +33,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Ask Chat for a PDF and you get one to download. Any reply or Markdown file can also be saved with *Save as PDF*. It is made on your computer, with your own fonts, and loads nothing from the internet.
 - A **Search** button in Chat. It sends your message and has the model search the web before it answers. Press it while the model is thinking or writing and it stops, searches, and answers from what it found. *Search the web* under the last reply answers that one again. It works for that reply only, without turning web search on for the chat.
 - Web search can be set to **Auto** in a chat's settings. Lowerbeam checks each message on your computer, has the model search when the answer may be new, live or local, and shows why it did. When a message does not need it, a search the model tries is not sent. It is off until you choose it, and it will not always be right: *Search* covers what it misses.
+- MCP servers on the web can be given headers, such as a key or token, under *Tools*.
 
 ### Changed
 
@@ -80,6 +81,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A read-only coding run now tells the model it cannot write files, so it says so instead of claiming it did.
 - A coding run can no longer replace a file it has not read in full, or blank one by leaving out the new text.
 - Stop ends a coding run while the model is still replying. It could take up to two minutes.
+- MCP servers on the web now work: current ones, older ones that need a session, and ones that answer as a stream. A tool list longer than one page is read to the end, for local servers too, and a failure says what to do about it.
 - *Share* on a launch profile fills the GitHub form in with your model, graphics card, llama.cpp build, settings and measured speed. Before, it opened an empty issue.
 - The right-click menu has only what works in Lowerbeam: copy, paste, spelling and the like. *Reload* and *Back* are gone, and with them the way to lose a reply by mistake.
 - Deleting all chats or coding runs says so if something could not be deleted, instead of looking finished.
@@ -90,6 +92,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A coding run’s search no longer follows links, which could show the model lines from files outside the project.
 - A coding run can no longer create a file in a folder it was only given to read, or outside the project through a link to a file that does not exist yet.
 - `secrets.json`, `secrets.yaml` and similar files are kept from coding runs again, as they were before 0.19.1, and so are keys with names like `server.example-corp.key`.
+- Switching to Offline disconnects MCP servers on the web at once, along with any call in progress. Before, one that was already connected stayed connected.
 
 ## [0.20.0] - 2026-12-23
 
