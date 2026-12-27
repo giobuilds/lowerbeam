@@ -1,3 +1,4 @@
+import { measurementUrl } from '@shared/measurement.js'
 import { comparisonLine } from '@shared/sharedProfile.js'
 import { useServerStore } from '../state/serverStore.js'
 
@@ -20,15 +21,18 @@ export function ProfileBadge({ disabled }: { disabled: boolean }): React.JSX.Ele
   const profile = useServerStore((s) => s.profile)
   const applied = useServerStore((s) => s.profileApplied)
   const sharedCheck = useServerStore((s) => s.sharedCheck)
-  const modelPath = useServerStore((s) => s.draft.modelPath)
   const forget = useServerStore((s) => s.forgetProfile)
   if (!profile) return null
 
   const share = (): void => {
-    const got = useServerStore.getState().sharedCheck?.got ?? null
-    void window.llama.profiles.share(modelPath, got).catch((err: unknown) => {
-      useServerStore.setState({ error: err instanceof Error ? err.message : String(err) })
-    })
+    void (async () => {
+      // The speed is asked for when it is not known: only the model running now has one.
+      const { sharedCheck: check, status, binary, devices } = useServerStore.getState()
+      const running = status?.phase === 'ready' && status.config?.modelPath === profile.modelPath
+      const got = check?.got ?? (running ? await window.llama.profiles.confirm() : null)
+      const { version } = await window.llama.app.about()
+      await window.llama.reader.openExternal(measurementUrl(profile, got, { version, binary, device: devices[0] ?? null }))
+    })().catch((err: Error) => useServerStore.setState({ error: err.message }))
   }
 
   return (

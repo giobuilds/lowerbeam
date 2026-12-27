@@ -354,6 +354,10 @@ class Session {
     const bin = await folder('bin')
     await writeFile(join(bin, 'zenity'), `#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --filename) name=$2 ;; --filename=*) name=\${1#*=} ;; esac; shift; done\necho "${session.saved}/$(basename "$name")"\n`)
     await chmod(join(bin, 'zenity'), 0o755)
+    // And the browser only writes down what it was asked to open.
+    session.opened = join(session.root, 'opened')
+    await writeFile(join(bin, 'xdg-open'), `#!/bin/sh\necho "$1" >> "${session.opened}"\n`)
+    await chmod(join(bin, 'xdg-open'), 0o755)
     const runtime = await folder('runtime')
     session.llama = join(session.root, 'llama')
     session.mcp = join(session.root, 'mock-mcp.sh')
@@ -590,6 +594,19 @@ async function chat(session, check, web) {
     })
   })
   const saved = () => page.call('chat.get', id).then((c) => c.messages)
+  await check('fills in the form when a launch profile is shared', async () => {
+    // The window takes up the running model when it opens.
+    await page.run(() => void setTimeout(() => location.reload(), 0))
+    await delay(500)
+    await page.click('Server')
+    await page.shows('Share')
+    await page.click('Share')
+    const [url] = await waitFor('the browser', () => existsSync(session.opened) && readFileSync(session.opened, 'utf8').trim().split('\n'))
+    const form = new URL(url).searchParams
+    must(form.get('template') === 'measurement.yml' && form.get('model') === 'model' && /^tg [\d.]+ t\/s$/.test(form.get('speed')), url)
+    must(!url.includes('fake%2F'), `a folder is in it: ${url}`)
+    await page.click('Chat')
+  })
   await check('sends once when Enter is pressed twice', async () => {
     const before = (await saved()).length
     await page.type('Only once')
@@ -756,6 +773,24 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('update.setEnabled', true)
     const update = await page.call('update.check')
     must(update.phase === 'available' && update.version === '999.0.0', update)
+  })
+  const opened = () => (existsSync(session.opened) ? readFileSync(session.opened, 'utf8').trim().split('\n') : [])
+  await check('says by itself that an update is out, and opens links in the browser', async () => {
+    await page.shows('Lowerbeam 999.0.0 is available')
+    const follow = (href) =>
+      page.run((href) => {
+        const link = Object.assign(document.createElement('a'), { href })
+        document.body.append(link)
+        link.click()
+        link.remove()
+      }, href)
+    await follow('https://example.com/page')
+    await waitFor('the browser', () => opened().includes('https://example.com/page'))
+    await follow(`${web.url}/held`)
+    await page.shows('Don’t open')
+    must(!opened().some((url) => url.includes('/held')), 'a link to this computer was opened unasked')
+    await page.click('Open in your browser')
+    await waitFor('the browser', () => opened().includes(`${web.url}/held`))
   })
   await check('runs MCP tools over stdio and HTTP, once approved', async () => {
     await page.call('mcp.save', [

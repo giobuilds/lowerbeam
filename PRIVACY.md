@@ -9,7 +9,7 @@ what is sent, and how to turn it off. What stays on disk is listed after that.
 
 ## What goes over the network
 
-One switch turns off every request in this table except the reading pane, the links you open, and MCP servers you enable. The switch is the badge in the window, and Settings → Network is the same control. While it is off, those requests are not sent. The badge names a request while it is happening, and it says Local when nothing is leaving this machine.
+One switch turns off every request in this table except the links you open and MCP servers you enable. The switch is the badge in the window, and Settings → Network is the same control. While it is off, those requests are not sent. The badge names a request while it is happening, and it says Local when nothing is leaving this machine.
 
 | Connection | When | What is sent | How to stop it |
 | --- | --- | --- | --- |
@@ -21,6 +21,8 @@ One switch turns off every request in this table except the reading pane, the li
 | **Pages the model fetches** | Only when web tools are enabled and the model calls the page tool | A request for that URL. Local and private addresses are refused | Keep web tools off, or use the Offline switch |
 | **The reading pane and links** | When you open a link in the reading pane or in your browser | Whatever that site receives from a browser visit. The reading pane is a separate, unprivileged browser view | Don't open links |
 | **MCP servers you add** | When you enable one | Whatever that server does: they are third-party programs, run with the environment and arguments you give them, and may reach any service. A command that is an `http://` or `https://` address is a remote server. It gets the headers you give it, what the model passes to its tools once you allow the call, and `User-Agent: Lowerbeam/<version>`; its headers are not sent on to another address | Don't add or enable them; each is off until you turn it on. The Offline switch disconnects a remote HTTP MCP server at once |
+| **Links** | When you click a link, it opens in your browser. If it leads to this computer or the local network, Lowerbeam asks first. To find that out, it looks the site's name up | Whatever that site receives from a visit in your browser. *Share* on a launch profile opens a GitHub issue form with the model, graphics card, llama.cpp build, launch settings and speed in its address; folders and the values of extra flags are left out | Don't open links |
+| **MCP servers you add** | When you enable one | Whatever that server does: they are third-party programs, run with the environment and arguments you give them, and may reach any service. A command that is an `http://` or `https://` address is a remote server; Offline refuses those | Don't add or enable them; each is off until you turn it on. The Offline switch stops a remote HTTP MCP server |
 | **The Local API** | While a model is running | Nothing is sent. Programs on this computer can reach the server on the port shown, with the API key if you set one. Other machines can only if you turn on *Also listen on the local network*, which requires a key | Leave the network option off (the default) |
 
 Your models, chats, prompts and projects are never uploaded anywhere by the
@@ -49,7 +51,7 @@ tightened when the app starts.
 | `coding/workspaces/<run>/` | A full copy of the project an edit or run-mode run worked in, with its changes and the undo record | *Discard* on the run, the delete button beside its conversation, *Delete all coding runs*, or a retention period |
 | `coding/measure/` | Journals and answers from *Measure this model* (on the app's own small sample project, not yours) | *Delete all coding runs* |
 | `coding/local-capability.json`, `coding/model-hashes.json` | Results of measuring a model, and the SHA-256 of model files so they are hashed once | *Delete all app data* |
-| `~/.local/share/dev.lowerbeam.tauri/` (WebKitGTK storage), and `Local Storage`, `Cache`, `Cookies`, … in the data folder from the Electron version | Browser storage for the app's window and the reading pane: the pane's width, collapsed Coding project headings, and cookies and cache from pages opened in it | *Delete all app data* |
+| `~/.local/share/dev.lowerbeam.tauri/` (WebKitGTK storage), and `Local Storage`, `Cache`, `Cookies`, … in the data folder from the Electron version | Browser storage for the app's window: collapsed Coding project headings, and cookies and cache from pages opened in it | *Delete all app data* |
 
 ***Delete all app data*** stops everything and restarts the app, which deletes
 all of the above before it opens anything, then says so, or names what it could

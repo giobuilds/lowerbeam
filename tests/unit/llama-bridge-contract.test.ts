@@ -258,10 +258,8 @@ ok(`${called.size} window.llama calls in src/renderer are on the interface, Taur
 
 assert.equal(bridgeCommand('server', 'startRouter'), 'server_start_router')
 assert.equal(bridgeCommand('localApi', 'lanAddresses'), 'local_api_lan_addresses')
-assert.equal(bridgeCommand('contextMenu', 'send'), 'context_menu_send')
 assert.equal(bridgeEvent('server', 'onStatus'), 'server:status')
 assert.equal(bridgeEvent('models', 'onMeasureSpeculationProgress'), 'models:measure-speculation-progress')
-assert.equal(bridgeEvent('contextMenu', 'onShow'), 'context-menu:show')
 assert.equal(bridgeEvent('coding', 'onRunsChanged'), 'coding:runs-changed')
 ok('command and event names follow one rule')
 

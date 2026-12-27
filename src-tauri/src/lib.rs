@@ -5,6 +5,7 @@ mod capability;
 mod cli;
 mod chat_stream;
 mod commands;
+mod context_menu;
 mod conversations;
 mod decide;
 mod edit_match;
@@ -260,7 +261,6 @@ pub fn run() {
             commands_phase5::coding_measure_state,
             commands_phase5::update_state,
             commands_phase5::update_check,
-            commands_phase5::update_restart,
             commands_phase5::update_set_enabled,
             commands_phase5::local_api_get,
             commands_phase5::local_api_set,
@@ -282,19 +282,13 @@ pub fn run() {
             commands_phase5::bench_cancel,
             commands_phase5::bench_state,
             commands_phase5::reader_open,
-            commands_phase5::reader_close,
-            commands_phase5::reader_back,
-            commands_phase5::reader_set_bounds,
             commands_phase5::reader_open_external,
-            commands_phase5::reader_decide_held,
             commands_phase5::official_update,
             commands_phase5::official_set_update,
             commands_phase5::official_install_update,
             commands_phase5::official_restore_update,
             commands_phase5::models_measure_speculation,
-            commands_phase5::context_menu_send,
             commands_phase5::profiles_shared,
-            commands_phase5::profiles_share,
             commands_phase5::profiles_confirm,
         ])
         .setup(move |app| {
@@ -319,6 +313,7 @@ pub fn run() {
                 })
                 .build()?;
             apply_theme(&window, &theme);
+            context_menu::trim(&window);
 
             let app_network = app.handle().clone();
             app.state::<AppState>().network.set_listener(std::sync::Arc::new(move |view| {
@@ -337,7 +332,21 @@ pub fn run() {
             // The day's llama.cpp check: asks at most once a day, only while it
             // is on and the managed build is selected, and never offline.
             let schedule = app.handle().clone();
+            // Lowerbeam's own: after start, then every six hours. One that was
+            // off or offline when it came round is asked as soon as it can be.
+            let mut asked: Option<std::time::Instant> = None;
             std::thread::spawn(move || loop {
+                if asked.is_none_or(|at| at.elapsed() >= updater::CHECK_EVERY) {
+                    if let Some(state) = schedule.try_state::<AppState>() {
+                        if let Some(runtime) = state.runtime.get().cloned() {
+                            runtime.updater.set_offline(state.network.is_offline());
+                            if runtime.updater.may_check() {
+                                let _ = schedule.emit("update:changed", runtime.check_app_update(&state.network));
+                                asked = Some(std::time::Instant::now());
+                            }
+                        }
+                    }
+                }
                 if let (Some(state), Some(runtime)) = (schedule.try_state::<AppState>(), schedule.try_state::<AppState>().and_then(|s| s.runtime.get().cloned())) {
                     if runtime.check_llama_update(&state.settings, &state.network) != llama_update::Outcome::Skipped {
                         let _ = schedule.emit("official:update", runtime.llama_update_view(&state.settings));
@@ -402,14 +411,14 @@ mod threading_tests {
     const QUICK: &[&str] = &[
         "app_about", "bench_cancel", "bench_state", "binary_info", "binary_list", "chat_create", "chat_get", "chat_list",
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
-        "coding_cancel_measure", "coding_get", "coding_list", "coding_measure_state", "context_menu_send", "data_erased", "downloads_cancel",
+        "coding_cancel_measure", "coding_get", "coding_list", "coding_measure_state", "data_erased", "downloads_cancel",
         "downloads_clear_finished", "downloads_forget", "downloads_list", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
-        "profiles_list", "profiles_put", "profiles_share", "profiles_shared", "reader_back", "reader_close",
-        "reader_decide_held", "reader_open", "reader_open_external", "reader_set_bounds", "search_get_backend",
+        "profiles_list", "profiles_put", "profiles_shared",
+        "reader_open_external", "search_get_backend",
         "search_set_backend", "server_status", "settings_get", "settings_memory", "settings_patch", "settings_set_memory",
-        "settings_set_theme", "settings_theme", "shell_info", "tools_list", "update_restart", "update_state",
+        "settings_set_theme", "settings_theme", "shell_info", "tools_list", "update_state",
     ];
 
     #[test]

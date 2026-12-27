@@ -338,19 +338,10 @@ pub fn update_state(state: State<AppState>) -> Value {
 pub async fn update_check(app: AppHandle) -> Value {
     blocking(app, move |_, state| {
         from_result(runtime(&state).map(|runtime| {
-            runtime.updater.set_offline(state.network.is_offline());
-            runtime.updater.check()
+            runtime.check_app_update(&state.network)
         }))
     })
     .await
-}
-
-#[tauri::command(async)]
-pub fn update_restart(state: State<AppState>) -> Value {
-    from_result(runtime(&state).and_then(|runtime| {
-        runtime.updater.restart()?;
-        Ok(Value::Null)
-    }))
 }
 
 #[tauri::command(async)]
@@ -361,8 +352,7 @@ pub async fn update_set_enabled(app: AppHandle, on: bool) -> Value {
             state.settings.patch(&json!({ "updateChecks": on }))?;
             runtime.updater.set_enabled(on);
             if on {
-                runtime.updater.set_offline(state.network.is_offline());
-                Ok(runtime.updater.check())
+                Ok(runtime.check_app_update(&state.network))
             } else {
                 Ok(runtime.updater.state())
             }
@@ -464,12 +454,9 @@ pub async fn data_delete_runs(app: AppHandle) -> Value {
 pub async fn data_delete_conversations(app: AppHandle) -> Value {
     blocking(app, move |_, state| {
         from_result(runtime(&state).and_then(|runtime| {
-            for chat in runtime.conversations.list() {
-                if let Some(id) = chat.get("id").and_then(Value::as_str) {
-                    let _ = runtime.conversations.remove(id);
-                }
-            }
+            let removed = runtime.conversations.remove_all();
             runtime.slots.clear();
+            removed?;
             let days = state.settings.current().get("retentionDays").and_then(Value::as_u64);
             let mut usage = phase5::data_usage(&runtime.data_dir, days);
             usage["slots"] = runtime.slots.usage();
@@ -606,52 +593,26 @@ pub fn bench_state(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.bench.state()))
 }
 
+/// Open a link in the browser, or say why it is held: a page on this computer
+/// or the local network is not opened by a link a model wrote until the person
+/// says so. Finding out can take a name lookup.
 #[tauri::command(async)]
-pub fn reader_open(app: AppHandle, state: State<AppState>, url: String) -> Value {
-    from_result(runtime(&state).map(|runtime| {
-        let state = runtime.reader.open(&url);
-        let _ = app.emit("reader:changed", &state);
-        state
-    }))
-}
-
-#[tauri::command(async)]
-pub fn reader_close(app: AppHandle, state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| {
-        let state = runtime.reader.close();
-        let _ = app.emit("reader:changed", &state);
-        state
-    }))
-}
-
-#[tauri::command(async)]
-pub fn reader_back(state: State<AppState>) -> Value {
-    from_result(runtime(&state).map(|runtime| {
-        runtime.reader.back();
-        Value::Null
-    }))
-}
-
-#[tauri::command(async)]
-pub fn reader_set_bounds(state: State<AppState>, bounds: Option<Value>) -> Value {
-    from_result(runtime(&state).map(|runtime| {
-        runtime.reader.set_bounds(bounds);
-        Value::Null
-    }))
+pub async fn reader_open(app: AppHandle, url: String) -> Value {
+    blocking(app, move |_, _| {
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return ok(Value::Null);
+        }
+        if let Some(why) = crate::web::private_host_reason(&url) {
+            return ok(json!({ "url": url, "why": why }));
+        }
+        from_result(phase5::open_external(&url).map(|_| Value::Null))
+    })
+    .await
 }
 
 #[tauri::command(async)]
 pub fn reader_open_external(url: String) -> Value {
     from_result(phase5::open_external(&url).map(|_| Value::Null))
-}
-
-#[tauri::command(async)]
-pub fn reader_decide_held(app: AppHandle, state: State<AppState>, open: bool) -> Value {
-    from_result(runtime(&state).map(|runtime| {
-        let state = runtime.reader.decide_held(open);
-        let _ = app.emit("reader:changed", &state);
-        state
-    }))
 }
 
 #[tauri::command(async)]
@@ -735,12 +696,6 @@ pub async fn models_measure_speculation(app: AppHandle, config: Value) -> Value 
 }
 
 #[tauri::command(async)]
-pub fn context_menu_send(command: Value) -> Value {
-    phase5::context_menu_send(&command);
-    ok(Value::Null)
-}
-
-#[tauri::command(async)]
 pub fn profiles_shared(state: State<AppState>, model_path: String) -> Value {
     if state.profiles.get(&model_path).is_some() {
         return ok(Value::Null);
@@ -749,15 +704,6 @@ pub fn profiles_shared(state: State<AppState>, model_path: String) -> Value {
         return ok(Value::Null);
     }
     ok(Value::Null)
-}
-
-#[tauri::command(async)]
-pub fn profiles_share(state: State<AppState>, model_path: String, tok_per_sec: Option<f64>) -> Value {
-    let _ = tok_per_sec;
-    if state.profiles.get(&model_path).is_none() {
-        return err("Launch this model once so there is a measurement to share.");
-    }
-    from_result(phase5::open_external("https://github.com/giobuilds/lowerbeam/issues/new").map(|_| Value::Null))
 }
 
 #[tauri::command(async)]
