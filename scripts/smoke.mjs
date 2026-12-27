@@ -9,19 +9,20 @@
  *
  *   node scripts/smoke.mjs [--artifacts dir] [path to the binary]
  *
- * Needs Linux with Xvfb, dbus-daemon, bubblewrap, git and python3. It opens no window on
- * your desktop, uses a temporary data folder, and talks only to the stand-ins
- * it starts on this machine: a fake llama.cpp, an MCP server and a web server.
+ * Needs Linux with Xvfb, dbus-daemon, bubblewrap, git and python3. With mutter
+ * it also starts the app on a Wayland desktop. It opens no window on your
+ * desktop, uses a temporary data folder, and talks only to the stand-ins it
+ * starts on this machine: a fake llama.cpp, an MCP server and a web server.
  * On a failure, `--artifacts` keeps a screenshot and the app's stderr.
  */
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createServer as createSocket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -398,6 +399,23 @@ class Session {
     return session
   }
 
+  /**
+   * Move to a Wayland desktop with graphics acceleration, as most people have.
+   * WebKit takes other paths there. The rest runs on X11, where the window can
+   * be closed as a person would.
+   */
+  async useWayland() {
+    const name = 'lowerbeam-smoke'
+    const { DISPLAY: _x11, WEBKIT_DISABLE_DMABUF_RENDERER: _a, WEBKIT_DISABLE_COMPOSITING_MODE: _b, LIBGL_ALWAYS_SOFTWARE: _c, ...env } = this.env
+    const desktop = helper('mutter', ['--headless', '--wayland', '--no-x11', '--virtual-monitor', '1280x900', '--wayland-display', name], { env, stdio: 'ignore' })
+    await waitFor('the Wayland desktop', async () => {
+      if (desktop.exitCode !== null) throw Object.assign(new Error(`mutter ended with ${desktop.exitCode}`), { fatal: true })
+      return existsSync(join(env.XDG_RUNTIME_DIR, name))
+    })
+    this.env = { ...env, WAYLAND_DISPLAY: name, GDK_BACKEND: 'wayland' }
+    this.wayland = true
+  }
+
   async start() {
     const child = spawn(binary, [], { env: this.env, stdio: ['ignore', 'ignore', 'pipe'] })
     child.stderr.on('data', (chunk) => (this.stderr += chunk))
@@ -422,7 +440,8 @@ class Session {
     const { app } = this
     if (app.exitCode === null && app.signalCode === null) {
       const ended = new Promise((done) => app.once('exit', () => done(true)))
-      execFileSync('python3', ['-c', CLOSE_WINDOW], { env: this.env, stdio: ['ignore', 'ignore', 'inherit'] })
+      if (this.wayland) app.kill('SIGTERM')
+      else execFileSync('python3', ['-c', CLOSE_WINDOW], { env: this.env, stdio: ['ignore', 'ignore', 'inherit'] })
       if (!(await Promise.race([ended, delay(10000, false)]))) throw new Error('the app did not close within 10 s')
     }
     must(app.exitCode === 0, `the app ended with ${app.signalCode ?? app.exitCode}`)
@@ -542,6 +561,13 @@ async function scenario(name, shared, { settings, prepare, body }) {
   })
 }
 
+async function onWayland(session, check) {
+  await check('saves a PDF', async () => {
+    const path = await session.page.call('chat.savePdf', 'plan.pdf', '<h1>The plan</h1><p>Step one.</p>')
+    must(readFileSync(path).subarray(0, 5).toString() === '%PDF-', 'that is not a PDF')
+  })
+}
+
 async function firstRun(session, check) {
   const { page } = session
   const tabs = {
@@ -637,8 +663,16 @@ async function chat(session, check, web) {
     await page.shows('The plan', 'Step one.')
     must(!existsSync(join(session.data, 'plan.md')) && !existsSync(join(session.data, 'conversations', 'plan.md')), 'it was written to disk')
     await page.click('Download')
-    await page.shows(`Saved to ${join(session.saved, 'plan.md')}`)
+    await page.shows(`Saved to ${basename(session.saved)}`)
     must(readFileSync(join(session.saved, 'plan.md'), 'utf8') === '# The plan\n\nStep **one**.\n', 'the file is not what the model wrote')
+  })
+  await check('keeps the labels and buttons of a reply to one line', async () => {
+    const height = await page.run(() => {
+      const delete_ = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Delete').at(-1)
+      const label = [...document.querySelectorAll('span')].filter((s) => s.textContent === 'Model').at(-1)
+      return { row: delete_.parentElement.offsetHeight, label: label.offsetHeight }
+    })
+    must(height.row < 30 && height.label < 30, height)
   })
   await check('saves a PDF, loading nothing from the network', async () => {
     web.served = 0
@@ -1078,6 +1112,9 @@ try {
     body: (session, check, seeded) => commands(session, check, web, seeded)
   })
   await scenario('delete all app data', shared, { settings, body: deleteEverything })
+  if (spawnSync('mutter', ['--version'], { stdio: 'ignore' }).status === 0) {
+    await scenario('on Wayland', shared, { settings, prepare: (session) => session.useWayland(), body: onWayland })
+  } else console.log('\non Wayland\n  skipped: needs mutter')
 } finally {
   await cleanUp()
 }

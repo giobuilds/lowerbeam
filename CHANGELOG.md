@@ -44,6 +44,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- *Save as PDF* no longer closes the app on a Wayland desktop.
+- After saving a file from a chat, Lowerbeam names the folder it went to instead of the full path, which squeezed the buttons beside it. Hover over it for the path.
+- The *You* and *Model* labels in a chat no longer stretch down the whole message.
 - An MCP server on this computer that crashes is shown as failed at once, with what it last said, and a call to it no longer waits 30 seconds. One that cannot start shows its error output too, and gets a full minute to start, for those that download themselves first.
 - With several models behind one server, Chat now knows what each can do: the model you pick is loaded first, and its context size, tools and image support are read. Before, every one of them was shown as not loaded and unable to use tools. Coding runs work there too, on the model picked at the top; they used to fail with "model name is missing".
 - *Stop* pressed while a model is about to start now holds. It could say stopped and the model then loaded anyway. Two starts at once no longer make two servers.
