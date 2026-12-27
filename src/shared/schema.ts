@@ -116,7 +116,7 @@ export const mcpServersSchema = z.array(
   z.object({
     id: z.string().min(1).max(40).regex(new RegExp('^[a-z0-9-]+$'), 'lowercase letters, digits and dashes only'),
     name: z.string().min(1).max(80),
-    command: z.string().min(1).max(200),
+    command: z.string().min(1).max(1000),
     args: z.array(z.string().max(400)).max(40).default([]),
     env: z.record(z.string(), z.string()).optional(),
     enabled: z.boolean().default(false)

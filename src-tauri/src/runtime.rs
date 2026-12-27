@@ -823,6 +823,7 @@ impl Runtime {
     pub fn sync_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
         self.downloads.set_offline(offline);
+        self.mcp.set_offline(offline);
         if offline {
             self.cancel_download();
         }

@@ -1,4 +1,5 @@
-//! Model Context Protocol client: stdio JSON-RPC and HTTP JSON-RPC.
+//! Model Context Protocol client: programs on this computer, over stdio.
+//! Servers on the web are in `mcp_http`; the registry holds both.
 //!
 //! Stdio servers are ordinary programs, one JSON-RPC message per line.
 //! A command that is an `http://` or `https://` URL is a remote server.
@@ -16,9 +17,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::mcp_http::HttpServer;
+
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// A list longer than this is a server repeating itself.
+pub const MAX_PAGES: usize = 50;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,7 +116,8 @@ pub struct McpServer {
     server_name: Mutex<Option<String>>,
     log: Mutex<Vec<String>>,
     stdio: Mutex<Option<LiveStdio>>,
-    http_session: Mutex<Option<String>>,
+    http: Mutex<Option<Arc<HttpServer>>>,
+    offline: AtomicBool,
     on_state: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -125,7 +131,8 @@ impl McpServer {
             server_name: Mutex::new(None),
             log: Mutex::new(Vec::new()),
             stdio: Mutex::new(None),
-            http_session: Mutex::new(None),
+            http: Mutex::new(None),
+            offline: AtomicBool::new(false),
             on_state: Mutex::new(None),
         }
     }
@@ -158,20 +165,18 @@ impl McpServer {
 
     pub fn start(&self, offline: bool) -> Result<(), String> {
         if self.stdio.lock().unwrap_or_else(|e| e.into_inner()).is_some()
-            || self.http_session.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+            || self.http.lock().unwrap_or_else(|e| e.into_inner()).is_some()
         {
             return Ok(());
         }
-        if is_http_command(&self.config.command) && offline {
-            self.set_status("failed", Some(crate::network::OFFLINE_MESSAGE.into()));
-            return Err(crate::network::OFFLINE_MESSAGE.into());
+        if is_http_command(&self.config.command) {
+            if offline {
+                self.offline.store(true, Ordering::SeqCst);
+            }
+            return self.start_http();
         }
         self.set_status("starting", None);
-        let result = if is_http_command(&self.config.command) {
-            self.start_http()
-        } else {
-            self.start_stdio()
-        };
+        let result = self.start_stdio();
         if let Err(err) = result {
             self.stop();
             self.set_status("failed", Some(err.clone()));
@@ -269,8 +274,19 @@ impl McpServer {
             .and_then(Value::as_str)
             .map(str::to_string);
         self.notify_stdio("notifications/initialized", json!({}))?;
-        let listed = self.request_stdio("tools/list", json!({}))?;
-        *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, &listed);
+        let mut listed = Vec::new();
+        let mut cursor = Value::Null;
+        for _ in 0..MAX_PAGES {
+            let params = if cursor.is_null() { json!({}) } else { json!({ "cursor": cursor }) };
+            let page = self.request_stdio("tools/list", params)?;
+            listed.extend(page["tools"].as_array().cloned().unwrap_or_default());
+            let next = page["nextCursor"].clone();
+            if !next.is_string() || next == cursor {
+                break;
+            }
+            cursor = next;
+        }
+        *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, listed);
         {
             let collected = log.lock().unwrap_or_else(|e| e.into_inner()).clone();
             *self.log.lock().unwrap_or_else(|e| e.into_inner()) = collected;
@@ -280,25 +296,70 @@ impl McpServer {
     }
 
     fn start_http(&self) -> Result<(), String> {
-        let init = self.request_http(
-            "initialize",
-            json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": { "name": "Lowerbeam", "version": VERSION }
-            }),
-        )?;
-        *self.server_name.lock().unwrap_or_else(|e| e.into_inner()) = init
-            .get("serverInfo")
-            .and_then(|info| info.get("name"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        let _ = self.request_http("notifications/initialized", json!({}));
-        let listed = self.request_http("tools/list", json!({}))?;
-        *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, &listed);
-        *self.http_session.lock().unwrap_or_else(|e| e.into_inner()) = Some("http".into());
-        self.set_status("ready", None);
-        Ok(())
+        let failed = |why: String| {
+            self.set_status("failed", Some(why.clone()));
+            Err(why)
+        };
+        let server = match HttpServer::new(&self.config.command, self.config.env.as_ref().unwrap_or(&HashMap::new())) {
+            Ok(server) => Arc::new(server),
+            Err(why) => return failed(why),
+        };
+        {
+            let mut http = self.http.lock().unwrap_or_else(|e| e.into_inner());
+            // Asked with the lock held: going offline marks first and looks here second.
+            if self.offline.load(Ordering::SeqCst) {
+                drop(http);
+                return failed(crate::network::OFFLINE_MESSAGE.into());
+            }
+            if http.is_some() {
+                return Ok(());
+            }
+            *http = Some(server.clone());
+        }
+        self.set_status("starting", None);
+        let connected = server.connect();
+        let mut http = self.http.lock().unwrap_or_else(|e| e.into_inner());
+        if server.is_closed() || !http.as_ref().is_some_and(|held| Arc::ptr_eq(held, &server)) {
+            // Stopped meanwhile, and whoever did that has said so.
+            return Err(crate::mcp_http::STOPPED.into());
+        }
+        match connected {
+            Ok(connected) => {
+                *self.server_name.lock().unwrap_or_else(|e| e.into_inner()) = connected.server_name;
+                *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, connected.tools);
+                *self.log.lock().unwrap_or_else(|e| e.into_inner()) = connected.notes;
+                drop(http);
+                self.set_status("ready", None);
+                Ok(())
+            }
+            Err(why) => {
+                *http = None;
+                drop(http);
+                server.close(true);
+                failed(why)
+            }
+        }
+    }
+
+    /// The Offline switch moved. A server on the web is let go at once, with
+    /// whatever it was doing, and comes back when the network does.
+    pub fn set_offline(self: &Arc<Self>, offline: bool) {
+        self.offline.store(offline, Ordering::SeqCst);
+        if !self.config.enabled || !is_http_command(&self.config.command) {
+            return;
+        }
+        if offline {
+            if let Some(server) = self.http.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                server.close(false);
+            }
+            self.tools.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            self.set_status("failed", Some(crate::network::OFFLINE_MESSAGE.into()));
+        } else {
+            let server = self.clone();
+            thread::spawn(move || {
+                let _ = server.start(false);
+            });
+        }
     }
 
     pub fn call(&self, tool_name: &str, args: &Value) -> ToolResult {
@@ -312,7 +373,8 @@ impl McpServer {
         let prefix = format!("{}__", self.config.id);
         let bare = tool_name.strip_prefix(&prefix).unwrap_or(tool_name);
         let result = if is_http_command(&self.config.command) {
-            self.request_http("tools/call", json!({ "name": bare, "arguments": args }))
+            let server = self.http.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            server.ok_or_else(|| crate::mcp_http::STOPPED.to_string()).and_then(|server| server.call(bare, args))
         } else {
             self.request_stdio("tools/call", json!({ "name": bare, "arguments": args }))
         };
@@ -356,7 +418,9 @@ impl McpServer {
 
     pub fn stop(&self) {
         self.set_status("stopped", None);
-        *self.http_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if let Some(server) = self.http.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            server.close(!self.offline.load(Ordering::SeqCst));
+        }
         let live = self.stdio.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(mut live) = live {
             live.stop.store(true, Ordering::SeqCst);
@@ -401,37 +465,6 @@ impl McpServer {
         live.stdin.flush().map_err(|e| e.to_string())
     }
 
-    fn request_http(&self, method: &str, params: Value) -> Result<Value, String> {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|e| e.to_string())?;
-        let body = if method.starts_with("notifications/") {
-            json!({ "jsonrpc": "2.0", "method": method, "params": params })
-        } else {
-            json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })
-        };
-        let response = client
-            .post(self.config.command.trim())
-            .header("content-type", "application/json")
-            .header("accept", "application/json")
-            .json(&body)
-            .send()
-            .map_err(|e| e.to_string())?;
-        if method.starts_with("notifications/") {
-            return Ok(Value::Null);
-        }
-        let value: Value = response.json().map_err(|e| e.to_string())?;
-        if let Some(error) = value.get("error") {
-            return Err(error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("The server returned an error.")
-                .to_string());
-        }
-        Ok(value.get("result").cloned().unwrap_or(Value::Null))
-    }
-
     fn set_status(&self, status: &str, error: Option<String>) {
         *self.status.lock().unwrap_or_else(|e| e.into_inner()) = status.to_string();
         *self.error.lock().unwrap_or_else(|e| e.into_inner()) = error;
@@ -447,12 +480,8 @@ impl Drop for McpServer {
     }
 }
 
-fn tools_from(config: &McpServerConfig, listed: &Value) -> Vec<ToolDefinition> {
+fn tools_from(config: &McpServerConfig, listed: Vec<Value>) -> Vec<ToolDefinition> {
     listed
-        .get("tools")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
         .into_iter()
         .map(|tool| {
             let name = tool.get("name").and_then(Value::as_str).unwrap_or("tool").to_string();
@@ -632,6 +661,14 @@ impl McpRegistry {
         }
     }
 
+    pub fn set_offline(&self, offline: bool) {
+        // Each server reports its change, and the report reads the list.
+        let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        for server in servers {
+            server.set_offline(offline);
+        }
+    }
+
     pub fn shutdown(&self) {
         // Taken out first: each stop is reported, and the report reads the list.
         let servers = std::mem::take(&mut *self.servers.lock().unwrap_or_else(|e| e.into_inner()));
@@ -662,7 +699,7 @@ pub fn parse_configs(raw: &Value) -> Result<Vec<McpServerConfig>, String> {
         if config.id.is_empty() || config.id.len() > 40 || !config.id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
             return Err(format!("mcpServers.{index}.id: lowercase letters, digits and dashes only"));
         }
-        if config.command.is_empty() || config.command.len() > 200 {
+        if config.command.is_empty() || config.command.len() > 1000 {
             return Err(format!("mcpServers.{index}.command: length"));
         }
         out.push(config);

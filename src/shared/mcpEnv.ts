@@ -18,16 +18,22 @@ export function serverEnv(base: Record<string, string | undefined>, own: Record<
   return { ...env, ...own }
 }
 
-/** `KEY=value` lines, as typed in the settings, to an environment; or the first line that is not one. */
-export function parseEnvLines(text: string): { env: Record<string, string> } | { problem: string } {
+/** Whether a server is reached over the web. Its `env` is then sent as headers instead. */
+export const isWebServer = (command: string): boolean => /^\s*https?:\/\//i.test(command)
+
+/**
+ * `NAME=value` lines, as typed in the settings, to an environment; or the first
+ * line that is not one. Headers may have dashes, and are often pasted as `Name: value`.
+ */
+export function parseEnvLines(text: string, headers = false): { env: Record<string, string> } | { problem: string } {
   const env: Record<string, string> = {}
   for (const raw of text.split('\n')) {
     const line = raw.trim()
     if (!line || line.startsWith('#')) continue
-    const eq = line.indexOf('=')
+    const eq = headers ? line.search(/[=:]/) : line.indexOf('=')
     const name = eq > 0 ? line.slice(0, eq).trim() : ''
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return { problem: `Not NAME=value: ${line.slice(0, 40)}` }
-    env[name] = line.slice(eq + 1)
+    if (!(headers ? /^[A-Za-z0-9_-]+$/ : /^[A-Za-z_][A-Za-z0-9_]*$/).test(name)) return { problem: `Not NAME=value: ${line.slice(0, 40)}` }
+    env[name] = headers ? line.slice(eq + 1).trim() : line.slice(eq + 1)
   }
   return { env }
 }

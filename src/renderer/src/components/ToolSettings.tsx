@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import type { McpServerConfig, McpServerState, McpSnapshot } from '@shared/types.js'
 import { useChatStore } from '../state/chatStore.js'
 import { splitCommand, slug } from '@shared/command.js'
-import { INHERITED_ENV, envLines, parseEnvLines } from '@shared/mcpEnv.js'
+import { hostOf } from '@shared/url.js'
+import { INHERITED_ENV, envLines, isWebServer, parseEnvLines } from '@shared/mcpEnv.js'
 import { Field, inputClass } from './Field.js'
 import { useDialog } from './useDialog.js'
 
@@ -171,7 +172,7 @@ function McpServers({
       <div className="flex items-baseline">
         <h3 className="text-xs font-semibold text-slate-200">MCP servers</h3>
         <span className="ml-2 text-[11px] text-muted">
-          Programs that supply extra tools over the Model Context Protocol
+          Programs and online services that supply extra tools over the Model Context Protocol
         </span>
         {!adding && (
           <button
@@ -186,7 +187,7 @@ function McpServers({
 
       {error && <p className="mt-2 text-[11px] text-rose-300">{error}</p>}
 
-      {configs.length > 0 && (
+      {configs.some((c) => !isWebServer(c.command)) && (
         <p className="mt-2 text-[11px] leading-snug text-muted">
           A server gets only {INHERITED_ENV.join(', ')} from Lowerbeam, and what its own environment names. Before
           0.9.20 it got everything Lowerbeam was started with; a server that relied on a token from your shell, such
@@ -197,7 +198,8 @@ function McpServers({
       {configs.length === 0 && !adding && (
         <p className="mt-2 text-[11px] text-muted">
           None configured. A server is any command that speaks MCP over stdin and stdout, such as{' '}
-          <code className="text-slate-300">npx -y @modelcontextprotocol/server-filesystem ~/notes</code>.
+          <code className="text-slate-300">npx -y @modelcontextprotocol/server-filesystem ~/notes</code>, or the web
+          address of one that is online.
         </p>
       )}
 
@@ -247,6 +249,7 @@ function ServerRow({
   const [showLog, setShowLog] = useState(false)
   const [editingEnv, setEditingEnv] = useState(false)
   const own = Object.keys(config.env ?? {})
+  const web = isWebServer(config.command)
   const status = state?.status ?? 'stopped'
 
   return (
@@ -282,13 +285,16 @@ function ServerRow({
       </code>
 
       <p className="mt-1 text-[11px] text-muted">
-        Environment: the basics{own.length > 0 ? `, and ${own.join(', ')}` : ', nothing of its own'}.{' '}
+        {web
+          ? `Headers: ${own.join(', ') || 'none of its own'}.`
+          : `Environment: the basics${own.length > 0 ? `, and ${own.join(', ')}` : ', nothing of its own'}.`}{' '}
         <button type="button" onClick={() => setEditingEnv(!editingEnv)} aria-expanded={editingEnv} disabled={busy} className="hover:text-slate-200 disabled:opacity-50">
           {editingEnv ? 'Close' : 'Edit'}
         </button>
       </p>
       {editingEnv && (
         <EnvEditor
+          web={web}
           initial={config.env}
           onSave={async (env) => {
             await onSaveEnv(env)
@@ -340,16 +346,20 @@ function AddServer({
   const [envText, setEnvText] = useState('')
   const [problem, setProblem] = useState('')
 
+  const web = isWebServer(command)
+
   const submit = (): void => {
     const [bin, ...args] = splitCommand(command)
-    const id = slug(name || bin || '')
-    if (!bin) return setProblem('Enter the command that starts the server.')
+    // An address may have a key in it, so only its host names the server.
+    const called = name.trim() || (web && bin ? hostOf(bin) : (bin ?? ''))
+    const id = slug(called)
+    if (!bin) return setProblem('Enter the command that starts the server, or its web address.')
     if (!id) return setProblem('Give the server a name using letters or digits.')
     if (existing.some((c) => c.id === id)) return setProblem(`There is already a server called ${id}.`)
-    const parsed = parseEnvLines(envText)
+    const parsed = parseEnvLines(envText, web)
     if ('problem' in parsed) return setProblem(parsed.problem)
     const env = Object.keys(parsed.env).length ? { env: parsed.env } : {}
-    void onAdd({ id, name: name.trim() || bin, command: bin, args, ...env, enabled: true })
+    void onAdd({ id, name: called, command: bin, args, ...env, enabled: true })
   }
 
   return (
@@ -363,7 +373,7 @@ function AddServer({
           className={inputClass}
         />
       </Field>
-      <Field label="Command" hint="Run exactly as typed. Quote arguments containing spaces.">
+      <Field label="Command or web address" hint="A command is run exactly as typed. Quote arguments containing spaces. An address starts with https://.">
         <input
           value={command}
           onChange={(e) => setCommand(e.target.value)}
@@ -373,11 +383,18 @@ function AddServer({
           className={`${inputClass} font-mono text-xs`}
         />
       </Field>
-      <Field label="Environment" hint={`One NAME=value per line, for what the server needs beyond ${INHERITED_ENV.join(', ')}. Optional.`}>
+      <Field
+        label={web ? 'Headers' : 'Environment'}
+        hint={
+          web
+            ? 'One NAME=value per line, for a server that needs a key or token. They are sent only to that address. Optional.'
+            : `One NAME=value per line, for what the server needs beyond ${INHERITED_ENV.join(', ')}. Optional.`
+        }
+      >
         <textarea
           value={envText}
           onChange={(e) => setEnvText(e.target.value)}
-          placeholder="GITHUB_TOKEN=…"
+          placeholder={web ? 'Authorization=Bearer …' : 'GITHUB_TOKEN=…'}
           rows={2}
           spellCheck={false}
           className={`${inputClass} block w-full font-mono text-xs`}
@@ -404,23 +421,23 @@ function AddServer({
   )
 }
 
-/** A server's own environment as NAME=value lines; saving restarts the server with it. */
-function EnvEditor({ initial, onSave }: { initial: Record<string, string> | undefined; onSave: (env: Record<string, string>) => Promise<void> }): React.JSX.Element {
+/** A server's own environment, or headers, as NAME=value lines; saving restarts the server with it. */
+function EnvEditor({ web, initial, onSave }: { web: boolean; initial: Record<string, string> | undefined; onSave: (env: Record<string, string>) => Promise<void> }): React.JSX.Element {
   const [text, setText] = useState(envLines(initial))
   const [problem, setProblem] = useState('')
   const save = (): void => {
-    const parsed = parseEnvLines(text)
+    const parsed = parseEnvLines(text, web)
     if ('problem' in parsed) return setProblem(parsed.problem)
     void onSave(parsed.env)
   }
   return (
     <div className="mt-1 space-y-1">
       <textarea
-        aria-label="Environment variables, one NAME=value per line"
+        aria-label={`${web ? 'Headers' : 'Environment variables'}, one NAME=value per line`}
         autoFocus
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="GITHUB_TOKEN=…"
+        placeholder={web ? 'Authorization=Bearer …' : 'GITHUB_TOKEN=…'}
         rows={3}
         spellCheck={false}
         className={`${inputClass} block w-full font-mono text-xs`}
