@@ -40,14 +40,14 @@ This page shows what we're working on and roughly in what order. Releases come o
 - **GPU readout.** Live power, temperature and clock speed for AMD and NVIDIA cards, so you can see when a small card is throttling and why a run got slower.
 - **Network badge and offline switch.** A badge shows when Lowerbeam is reaching the internet and why, and one switch turns all of it off. Running locally should be easy to check, not just a claim.
 
-## 0.20 "Easier for everyone" (next)
+## 0.20 "Easier for everyone" (released 23 Dec)
 
 - **Catching up after the move to Tauri.** `lowerbeam serve` and `lowerbeam run` are back in 0.19.1. Edit and run (with commands in a bubblewrap sandbox), the project map, checked snapshot compaction, saved chat slots, the capability record, the text tool format and "Measure this model" are back on `main`. Web pages open in your browser: the Electron build's in-app reader is not coming back in 0.20, because a page inside the app can still load from this computer or your network. Matching your card against the shared profiles waits for the public catalog, which is not published yet.
 - **Rust + Tauri v2 desktop app (landed on `main`).** Replaced Electron with a native Rust + Tauri v2 backend for much smaller packages, faster startup and lower idle memory, while keeping the same UI and local-first architecture.
 - **Accessibility pass (landed on `main`).** Labels for screen readers, keyboard focus you can see, and checked contrast in both themes, so the app works for more people.
 - **"Try the next quant up" (landed on `main`).** After a launch, if there's VRAM to spare, Lowerbeam suggests the next higher-quality version of the same model that would still fit. A free quality gain on a card where every gigabyte counts.
 
-## 0.21 "Codex-style Chat & Coding"
+## 0.21 "Codex-style Chat & Coding" (next)
 
 - **File creation and editing tools.** Give local models reliable tools to create, read and edit files in a workspace, with clear diffs and tool-call feedback, so Chat and Coding mode feel like a focused coding agent rather than plain text chat.
 - **Better tool and MCP reliability for small models.** Stricter tool-call handling and recovery when a smaller model mangles a tool call or MCP server schema, so local models actually complete multi-step tasks instead of promising to do them.
