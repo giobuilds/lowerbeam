@@ -40,11 +40,13 @@ fi
 port=""
 host="127.0.0.1"
 model=""
+preset=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) port="$2"; shift 2 ;;
     --host) host="$2"; shift 2 ;;
     --model) model="$2"; shift 2 ;;
+    --models-preset) preset="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
@@ -55,18 +57,66 @@ fi
 
 echo "srv    load_model: loading model '$model'" >&2
 
-python3 - "$host" "$port" <<'PY'
+python3 - "$host" "$port" "$preset" <<'PY'
 import json, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 host, port = sys.argv[1], int(sys.argv[2])
 ready_at = time.time() + float(__import__("os").environ.get("FAKE_LOAD_MS", "200")) / 1000.0
 
+# A router: each section of the preset is a model, loaded when asked for.
+import re, urllib.parse
+router = {name: "unloaded" for name in re.findall(r"^\[(.+)\]$", open(sys.argv[3]).read(), re.M)} if sys.argv[3] else None
+loading = {}
+
 class H(BaseHTTPRequestHandler):
+    def reply(self, status, value):
+        body = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def route(self, req=None):
+        """True when this was for the router itself."""
+        if router is None:
+            return False
+        for name, at in list(loading.items()):
+            if time.time() >= at:
+                router[name] = "failed" if "bad" in name else "loaded"
+                del loading[name]
+        if self.path == "/models":
+            self.reply(200, {"data": [{"id": n, "status": {"value": "unloaded" if s == "failed" else s, "failed": s == "failed"}} for n, s in router.items()]})
+        elif self.path == "/models/load":
+            for name in router:
+                router[name] = "unloaded"
+            router[req["model"]] = "loading"
+            loading[req["model"]] = time.time() + 0.3
+            self.reply(200, {"success": True})
+        elif self.path.startswith("/props"):
+            name = urllib.parse.parse_qs(self.path.partition("?")[2]).get("model", [""])[0]
+            if router.get(name) != "loaded":
+                self.reply(200, {"default_generation_settings": {"n_ctx": 0}})
+            else:
+                can = "tools" in name
+                body = json.dumps({"default_generation_settings": {"n_ctx": 1000 + len(name)}, "chat_template_caps": {"supports_tools": can, "supports_tool_calls": can}}).encode()
+                # The real one passes a model's answer on in chunks.
+                self.send_response(200)
+                self.send_header("transfer-encoding", "chunked")
+                self.end_headers()
+                for part in (body[:20], body[20:], b""):
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+        elif req is not None and req.get("model") not in router:
+            self.reply(400, {"error": {"message": "model name is missing from the request"}})
+        else:
+            return False
+        return True
     def log_message(self, *args):
         return
     def do_GET(self):
         ready = time.time() >= ready_at
+        if self.path != "/health" and self.route():
+            return
         if self.path == "/health":
             if ready:
                 body = b'{"status":"ok"}'
@@ -96,6 +146,8 @@ class H(BaseHTTPRequestHandler):
             req = json.loads(raw.decode() or "{}")
         except Exception:
             req = {}
+        if self.route(req):
+            return
         tools = req.get("tools") or []
         messages = req.get("messages") or []
         if tools and not req.get("stream"):

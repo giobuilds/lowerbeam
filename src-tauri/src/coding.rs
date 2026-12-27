@@ -1536,7 +1536,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         let mut budget = MAX_ROUNDS;
         let mut round = 0u32;
         let reply_tokens = reply_tokens(context);
-        let ask = |messages: &[Value]| chat_complete(input.base_url, input.api_key, input.abort, messages, offered, grammar.as_deref(), reply_tokens);
+        let ask = |messages: &[Value]| chat_complete(input.base_url, input.api_key, input.model, input.abort, messages, offered, grammar.as_deref(), reply_tokens);
         let mut state = ToolState { context, ..Default::default() };
         while round < budget {
             round += 1;
@@ -1549,7 +1549,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 let projected = occupied as f64 + appended_chars as f64 / 3.0;
                 if projected > context as f64 * shares.trigger {
                     emit(json!({"type":"snapshot.started","trigger":"occupancy"}));
-                    let result = compact(input.base_url, input.api_key, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
+                    let result = compact(input.base_url, input.api_key, input.model, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
                     budget = (budget + 2).min(MAX_ROUNDS + 4);
                     occupancy = None;
@@ -1562,7 +1562,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
             if let (Some(shares), Err(err)) = (input.map.snapshot, &response) {
                 if is_overflow(err) {
                     emit(json!({"type":"snapshot.started","trigger":"overflow"}));
-                    let result = compact(input.base_url, input.api_key, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
+                    let result = compact(input.base_url, input.api_key, input.model, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     let accepted = result.is_ok();
                     emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
                     if accepted && !input.abort.load(Ordering::SeqCst) {
@@ -1780,6 +1780,7 @@ fn is_overflow(error: &str) -> bool {
 fn compact(
     base_url: &str,
     api_key: Option<&str>,
+    model: &str,
     abort: &AtomicBool,
     messages: &mut Vec<Value>,
     previous: &mut Option<crate::snapshot::RunSnapshot>,
@@ -1792,6 +1793,7 @@ fn compact(
     }
     let replaced = crate::snapshot::replaced_text(messages, &kept);
     let body = json!({
+        "model": model,
         "messages": [{ "role": "user", "content": crate::snapshot::prompt(previous.as_ref(), &replaced) }],
         "temperature": 0.2,
         "max_tokens": 1024,
@@ -1940,6 +1942,8 @@ fn cut_off_note(tokens: i64) -> String {
 fn chat_complete(
     base_url: &str,
     api_key: Option<&str>,
+    // A router answers only a request that names its model.
+    model: &str,
     abort: &AtomicBool,
     messages: &[Value],
     tools: &[Value],
@@ -1947,6 +1951,7 @@ fn chat_complete(
     max_tokens: i64,
 ) -> Result<Value, String> {
     let mut body = json!({
+        "model": model,
         "messages": messages,
         "temperature": 0.2,
         "max_tokens": max_tokens

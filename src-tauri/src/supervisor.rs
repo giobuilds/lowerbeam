@@ -17,6 +17,10 @@ use std::thread;
 use std::time::Duration;
 
 const HEALTH_INTERVAL: Duration = Duration::from_secs(1);
+/// A large model from a slow disk.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a loaded model has to say what it can do.
+const PROPS_GRACE: Duration = Duration::from_secs(10);
 const TERM_GRACE: Duration = Duration::from_secs(5);
 const DEGRADED_AFTER: u32 = 3;
 
@@ -56,6 +60,10 @@ struct Inner {
     router_models: Vec<ServedModel>,
     health_failures: u32,
     stopping: bool,
+    /// How many times Stop was asked for. A start that sees it move gives up.
+    stops: u64,
+    /// The app is quitting: nothing starts any more.
+    closed: bool,
     health_stop: Option<Arc<AtomicBool>>,
 }
 
@@ -86,6 +94,8 @@ impl Supervisor {
                 router_models: Vec::new(),
                 health_failures: 0,
                 stopping: false,
+                stops: 0,
+                closed: false,
                 health_stop: None,
             })),
             on_status,
@@ -132,7 +142,18 @@ impl Supervisor {
             .map(|port| format!("http://127.0.0.1:{port}"))
     }
 
+    /// Read before the work that leads up to a start, for `start_since`.
+    pub fn stops(&self) -> u64 {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).stops
+    }
+
     pub fn start(&self, config: LaunchConfig, api: LocalApiSettings) -> Result<ServerStatus, String> {
+        self.start_since(config, api, self.stops())
+    }
+
+    /// Start, unless Stop was pressed since `since` was read. The status says
+    /// which: a start that was stopped is not an error.
+    pub fn start_since(&self, config: LaunchConfig, api: LocalApiSettings, since: u64) -> Result<ServerStatus, String> {
         config.validate()?;
         let (host, port) = self.prepare(&api)?;
         let slot_dir = self
@@ -153,11 +174,11 @@ impl Supervisor {
         let mut args_config = config.clone();
         args_config.speculative = Some(resolved);
         let args = build_args(&args_config, port, &binary, Some(&host), Some(&slot_dir));
-        self.spawn_server(args, port, api, Some(config), None, &[])?;
+        self.spawn_server(args, port, api, Some(config), None, &[], since)?;
         Ok(self.status())
     }
 
-    pub fn start_router(&self, launch: RouterLaunch, api: LocalApiSettings) -> Result<ServerStatus, String> {
+    pub fn start_router(&self, launch: RouterLaunch, api: LocalApiSettings, since: u64) -> Result<ServerStatus, String> {
         launch.validate()?;
         let (host, port) = self.prepare(&api)?;
         let data = self
@@ -196,6 +217,7 @@ impl Supervisor {
                 ("HUGGINGFACE_HUB_CACHE", cache_s.clone()),
                 ("LLAMA_CACHE", cache_s),
             ],
+            since,
         )?;
         Ok(self.status())
     }
@@ -233,9 +255,18 @@ impl Supervisor {
         config: Option<LaunchConfig>,
         router: Option<RouterLaunch>,
         extra_env: &[(&str, String)],
+        since: u64,
     ) -> Result<(), String> {
         let (path, shown) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if inner.closed || inner.stops != since {
+                return Ok(());
+            }
+            // Checked again where the phase is taken: two starts can both have
+            // passed the look in `prepare`.
+            if inner.child.is_some() || inner.phase == "starting" {
+                return Err("A server is already running. Stop it first.".into());
+            }
             inner.config = config.clone();
             inner.router_launch = router.clone();
             inner.router_models = router.as_ref().map(initial_router_models).unwrap_or_default();
@@ -275,8 +306,13 @@ impl Supervisor {
             use std::os::unix::process::CommandExt;
             cmd.process_group(0);
         }
+        // Held from the last look at Stop until the process is on record, so
+        // Stop finds either nothing started or a process to end.
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.closed || inner.stops != since {
+            return Ok(());
+        }
         let mut child = cmd.spawn().map_err(|err| {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             inner.logs.append("app", format!("spawn failed: {err}"));
             inner.phase = "crashed".into();
             inner.error = Some(err.to_string());
@@ -286,12 +322,10 @@ impl Supervisor {
         let pid = child.id();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            inner.pid = Some(pid);
-            inner.child = Some(child);
-            write_handoff(&inner);
-        }
+        inner.pid = Some(pid);
+        inner.child = Some(child);
+        write_handoff(&inner);
+        drop(inner);
         if let Some(stdout) = stdout {
             self.wire_stream(stdout, "stdout");
         }
@@ -408,7 +442,7 @@ impl Supervisor {
                 if stop.load(Ordering::SeqCst) {
                     break;
                 }
-                check_health(&inner, &on_status, &on_log);
+                check_health(&inner, &on_status, &on_log, &stop);
             }
         });
     }
@@ -416,6 +450,7 @@ impl Supervisor {
     pub fn stop(&self) -> Result<ServerStatus, String> {
         let (pid, adopted) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            inner.stops += 1;
             if inner.stopping {
                 drop(inner);
                 self.wait_until_stopped();
@@ -500,6 +535,7 @@ impl Supervisor {
     }
 
     pub fn shutdown(&self) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
         let _ = self.stop();
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         stop_health_locked(&mut inner);
@@ -514,6 +550,12 @@ impl Supervisor {
         inner.pid = None;
     }
 
+    /// The model a request will use, loaded and read.
+    ///
+    /// A router loads a model on its first request, but nothing knows its
+    /// window or its tools before that. So it is loaded here first, and the
+    /// caller gets the model as it will answer. That may unload another: the
+    /// router keeps `modelsMax` of them.
     pub fn ensure_loaded(&self, id: Option<String>) -> Result<ServedModel, String> {
         let status = self.status();
         if status.phase != "ready" {
@@ -523,7 +565,40 @@ impl Supervisor {
         if status.router.is_none() {
             return Ok(pick);
         }
-        Ok(pick)
+        let known = |m: &ServedModel| m.state == "loaded" && m.context_per_slot.is_some();
+        // What the last look saw may be from before another model pushed it out.
+        read_router_models(&self.inner, &self.on_status);
+        let model = |id: &str| self.status().router.and_then(|r| r.models.into_iter().find(|m| m.id == id));
+        let now = model(&pick.id).unwrap_or(pick);
+        if known(&now) {
+            return Ok(now);
+        }
+        let url = status.port.map(|port| format!("http://127.0.0.1:{port}")).ok_or("The server has no port.")?;
+        if now.state != "loaded" && now.state != "loading" {
+            let body = serde_json::json!({ "model": now.id }).to_string();
+            let (code, _) = crate::local::http_post_json(&url, "/models/load", status.api_key.as_deref(), &body, Duration::from_secs(30))?;
+            // 400 is one already loading, or loaded since: the wait settles it.
+            if !(200..300).contains(&code) && code != 400 {
+                return Err(format!("The router would not load {}: HTTP {code}.", now.id));
+            }
+        }
+        let deadline = std::time::Instant::now() + LOAD_TIMEOUT;
+        let mut loaded_at = None;
+        while std::time::Instant::now() < deadline {
+            read_router_models(&self.inner, &self.on_status);
+            let at = self.status();
+            if at.pid != status.pid || !matches!(at.phase.as_str(), "ready" | "degraded") {
+                return Err("The server stopped while the model was loading.".into());
+            }
+            match model(&now.id) {
+                Some(m) if known(&m) => return Ok(m),
+                // It answers requests even if it will not say what it can do.
+                Some(m) if m.state == "loaded" && loaded_at.get_or_insert_with(std::time::Instant::now).elapsed() > PROPS_GRACE => return Ok(m),
+                Some(m) if m.state == "failed" => return Err(format!("{} failed to load. The server log says why.", m.id)),
+                _ => thread::sleep(Duration::from_millis(250)),
+            }
+        }
+        Err(format!("{} did not finish loading in {} minutes.", now.id, LOAD_TIMEOUT.as_secs() / 60))
     }
 
     pub fn adopt_or_reap(&self) {
@@ -643,7 +718,7 @@ fn handle_line(inner: &Arc<Mutex<Inner>>, stream: &str, line: &str, on_status: &
     on_log();
 }
 
-fn check_health(inner: &Arc<Mutex<Inner>>, on_status: &StatusHook, on_log: &LogHook) {
+fn check_health(inner: &Arc<Mutex<Inner>>, on_status: &StatusHook, on_log: &LogHook, stop: &AtomicBool) {
     let (url, phase, adopted, pid, key) = {
         let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
         let url = guard.port.map(|port| format!("http://127.0.0.1:{port}"));
@@ -652,19 +727,29 @@ fn check_health(inner: &Arc<Mutex<Inner>>, on_status: &StatusHook, on_log: &LogH
     let Some(url) = url else { return };
     if probe_health(&url) {
         let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        // It answered, and has been told to stop since: it is not ready again.
+        if stop.load(Ordering::SeqCst) || guard.stopping {
+            return;
+        }
         guard.health_failures = 0;
+        let router = guard.router_launch.is_some();
         if guard.phase != "ready" {
             guard.ready_at = Some(now_ms());
             guard.phase = "ready".into();
             guard.error = None;
             guard.load_stage = None;
-            let read_props = guard.router_launch.is_none();
             let status = guard.status();
             drop(guard);
             on_status(status);
-            if read_props {
+            if !router {
                 read_modalities(inner, &url, key.as_deref(), on_status);
             }
+        } else {
+            drop(guard);
+        }
+        // A router's models come and go while it stays healthy.
+        if router {
+            read_router_models(inner, on_status);
         }
         return;
     }
@@ -699,25 +784,85 @@ fn check_health(inner: &Arc<Mutex<Inner>>, on_status: &StatusHook, on_log: &LogH
     }
 }
 
-fn read_modalities(inner: &Arc<Mutex<Inner>>, url: &str, key: Option<&str>, on_status: &StatusHook) {
-    let Ok((status, body)) = http_get(url, "/props", key, Duration::from_secs(5)) else { return };
+struct Props {
+    context_per_slot: Option<i64>,
+    supports_tools: bool,
+    modalities: Modalities,
+}
+
+/// What the running model can do. In a router, `model` says which.
+fn read_props(url: &str, key: Option<&str>, model: Option<&str>) -> Option<Props> {
+    let path = match model {
+        Some(id) => format!("/props?model={}", url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()),
+        None => "/props".into(),
+    };
+    let (status, body) = http_get(url, &path, key, Duration::from_secs(5)).ok()?;
     if !(200..300).contains(&status) {
+        return None;
+    }
+    let props = serde_json::from_str::<Value>(&body).ok()?;
+    let is = |path: &str| props.pointer(path).and_then(Value::as_bool).unwrap_or(false);
+    Some(Props {
+        context_per_slot: props.pointer("/default_generation_settings/n_ctx").and_then(Value::as_i64),
+        supports_tools: is("/chat_template_caps/supports_tools") && is("/chat_template_caps/supports_tool_calls"),
+        modalities: Modalities { vision: is("/modalities/vision"), audio: is("/modalities/audio"), video: is("/modalities/video") },
+    })
+}
+
+fn read_modalities(inner: &Arc<Mutex<Inner>>, url: &str, key: Option<&str>, on_status: &StatusHook) {
+    let Some(props) = read_props(url, key, None) else { return };
+    let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.pid.is_none() {
         return;
     }
-    let Ok(props) = serde_json::from_str::<Value>(&body) else { return };
+    guard.context_per_slot = props.context_per_slot;
+    guard.supports_tools = props.supports_tools;
+    guard.modalities = Some(props.modalities);
+    let status = guard.status();
+    drop(guard);
+    on_status(status);
+}
+
+/// Which of the router's models are loaded, and for each one newly loaded
+/// what it can do. That is read once: a model's launch does not change while
+/// the router runs.
+fn read_router_models(inner: &Arc<Mutex<Inner>>, on_status: &StatusHook) {
+    let (url, key, pid, mut models) = {
+        let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(port) = guard.port else { return };
+        (format!("http://127.0.0.1:{port}"), guard.api_key.clone(), guard.pid, guard.router_models.clone())
+    };
+    let Ok((200, body)) = http_get(&url, "/models", key.as_deref(), Duration::from_secs(5)) else { return };
+    let Ok(listed) = serde_json::from_str::<Value>(&body) else { return };
+    let listed = listed["data"].as_array().cloned().unwrap_or_default();
+    for model in &mut models {
+        let status = listed.iter().find(|m| m["id"] == model.id.as_str()).map(|m| &m["status"]);
+        model.state = match status {
+            Some(s) if s["failed"] == true => "failed",
+            Some(s) => match s["value"].as_str() {
+                Some(state @ ("loaded" | "loading" | "failed")) => state,
+                _ => "unloaded",
+            },
+            None => "unloaded",
+        }
+        .into();
+        if model.state == "loaded" && model.context_per_slot.is_none() {
+            if let Some(props) = read_props(&url, key.as_deref(), Some(&model.id)) {
+                model.context_per_slot = props.context_per_slot;
+                model.supports_tools = props.supports_tools;
+                model.modalities = Some(props.modalities);
+            }
+        }
+    }
     let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
-    guard.context_per_slot = props
-        .pointer("/default_generation_settings/n_ctx")
-        .and_then(Value::as_i64);
-    let caps = props.get("chat_template_caps");
-    guard.supports_tools = caps.and_then(|c| c.get("supports_tools")).and_then(Value::as_bool).unwrap_or(false)
-        && caps.and_then(|c| c.get("supports_tool_calls")).and_then(Value::as_bool).unwrap_or(false);
-    let mods = props.get("modalities");
-    guard.modalities = Some(Modalities {
-        vision: mods.and_then(|m| m.get("vision")).and_then(Value::as_bool).unwrap_or(false),
-        audio: mods.and_then(|m| m.get("audio")).and_then(Value::as_bool).unwrap_or(false),
-        video: mods.and_then(|m| m.get("video")).and_then(Value::as_bool).unwrap_or(false),
-    });
+    if guard.pid != pid || pid.is_none() || guard.stopping {
+        return;
+    }
+    let shown = |all: &[ServedModel]| all.iter().map(|m| (m.state.clone(), m.context_per_slot)).collect::<Vec<_>>();
+    if shown(&guard.router_models) == shown(&models) {
+        return;
+    }
+    guard.router_models = models;
     let status = guard.status();
     drop(guard);
     on_status(status);

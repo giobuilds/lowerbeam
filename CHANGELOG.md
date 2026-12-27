@@ -41,6 +41,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- With several models behind one server, Chat now knows what each can do: the model you pick is loaded first, and its context size, tools and image support are read. Before, every one of them was shown as not loaded and unable to use tools. Coding runs work there too, on the model picked at the top; they used to fail with "model name is missing".
+- *Stop* pressed while a model is about to start now holds. It could say stopped and the model then loaded anyway. Two starts at once no longer make two servers.
+- The health check no longer hangs on a llama.cpp build that prints a lot while loading, and shows what the server said when it fails.
 - Asked to change a file it had made, a model in Chat could write the new one into its reply and say it was ready, with nothing to download. And once web search was off again, as it is after using *Search*, it could write out search results it had made up. What tools returned is now sent back to the model in a form it does not copy.
 - A model in Chat can still see the files it made after the conversation has moved on, so "make it shorter" works a few messages later. Before, it could answer about something else.
 - *Delete all app data* deletes all of it. The app stops everything and restarts, deletes before opening anything, and then says it is done or names what it could not delete. It used to report success whatever happened, kept running with the old data in memory and could write it back, and left the browser storage, the Electron version's files and a backup of a damaged settings file that can hold the Local API key.

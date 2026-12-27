@@ -87,17 +87,23 @@ pub fn http_post_json(
 }
 
 fn split_http(buf: &[u8]) -> Result<(u16, String), String> {
-    let text = String::from_utf8_lossy(buf);
-    let (head, body) = text
-        .split_once("\r\n\r\n")
+    let end = buf
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
         .ok_or_else(|| "The server sent a response with no headers.".to_string())?;
+    let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
     let status = head
         .lines()
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse().ok())
         .ok_or_else(|| "The server sent a response with no status.".to_string())?;
-    Ok((status, body.to_string()))
+    let mut body = buf[end + 4..].to_vec();
+    // How a router passes on what one of its models answered.
+    if head.lines().any(|line| line.starts_with("transfer-encoding:") && line.contains("chunked")) {
+        body = crate::chat_stream::decode_chunked(&mut body)?;
+    }
+    Ok((status, String::from_utf8_lossy(&body).into_owned()))
 }
 
 pub fn probe_health(base_url: &str) -> bool {
@@ -110,6 +116,16 @@ pub fn probe_health(base_url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chunked_reply_is_put_together() {
+        let plain = split_http(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi").unwrap();
+        assert_eq!(plain, (200, "hi".into()));
+        // A character split across two chunks.
+        let reply = b"HTTP/1.1 503 Busy\r\nTransfer-Encoding: Chunked\r\n\r\n3\r\nca\xc3\r\n1\r\n\xa9\r\n0\r\n\r\n";
+        assert_eq!(split_http(reply).unwrap(), (503, "ca\u{e9}".into()));
+        assert!(split_http(b"HTTP/1.1 200 OK").is_err());
+    }
 
     #[test]
     fn refuses_non_loopback_urls() {

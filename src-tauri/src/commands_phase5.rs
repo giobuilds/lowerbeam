@@ -139,18 +139,20 @@ pub async fn coding_start(state: State<'_, AppState>, req: Value) -> Result<Valu
             return Err("Start a model on the Server tab first: a coding run needs one loaded.".into());
         }
         let port = status.port.ok_or("The server has no port.")?;
-        req.context_window = if status.router.is_none() { status.context_per_slot } else { None };
-        let model = status
-            .config
-            .as_ref()
-            .map(|config| config.model_path.rsplit('/').next().unwrap_or("model").to_string())
-            .unwrap_or_else(|| "model".into());
+        let served = runtime.supervisor.ensure_loaded(req.model.clone())?;
+        req.context_window = served.context_per_slot;
+        // A router knows its models by id, and needs it with every request.
+        let model = if status.router.is_some() {
+            served.id.clone()
+        } else {
+            served.model_path.rsplit('/').next().unwrap_or("model").to_string()
+        };
         let (run, identity) = runtime.coding.start(
             req.clone(),
             format!("http://127.0.0.1:{port}"),
             status.api_key.clone(),
             model,
-            status.config.as_ref().map(|config| config.model_path.as_str()),
+            Some(&served.model_path),
         )?;
         let _ = settings.patch(&json!({ "lastProject": run.project_root }));
         Ok(json!({ "run": run, "identity": identity }))

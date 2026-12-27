@@ -840,12 +840,20 @@ async function commands(session, check, web, { run, git, original, note }) {
     must((await page.call('server.stop')).phase === 'stopped', 'it did not stop')
     must(!existsSync(`/proc/${pid}`), `process ${pid} is still running`)
   })
-  await check('starts and stops a router', async () => {
-    const models = [LAUNCH, { ...LAUNCH, modelPath: '/fake/other.gguf' }]
+  await check('starts a router, and loads the model asked for', async () => {
+    const models = [LAUNCH, { ...LAUNCH, modelPath: '/fake/tools.gguf' }]
     await page.call('server.startRouter', { models, modelsMax: 1 })
     await session.serverReady()
     const { router } = await page.call('server.status')
     must(router?.models.length === 2, router)
+    const loaded = await page.call('server.ensureModel', 'tools')
+    must(loaded.state === 'loaded' && loaded.contextPerSlot === 1005 && loaded.supportsTools, loaded)
+    // A router refuses a request that does not name its model.
+    const { id } = await page.call('coding.start', { projectRoot: session.project, task: 'Say what is in here', mode: 'inspect', model: 'tools' })
+    const end = await waitFor('the run in a router', async () => (await page.call('coding.get', id)).find((event) => event.type === 'run.finished'))
+    must(end.outcome === 'answered', end)
+    await page.call('coding.discard', id)
+    await page.call('coding.remove', id)
     must((await page.call('server.stop')).phase === 'stopped', 'it did not stop')
   })
 
