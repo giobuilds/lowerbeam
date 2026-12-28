@@ -51,7 +51,7 @@ export function InstalledModels(): React.JSX.Element {
         <div>
           <h2 className="text-xs font-medium text-slate-100">On this machine</h2>
           <p className="text-[11px] text-muted">
-            {models.length === 0 ? 'No models found' : `${models.length} files · ${sizeOf(total)}`}
+            {models.length === 0 ? 'No models found' : `${models.length} file${models.length === 1 ? '' : 's'} · ${sizeOf(total)}`}
           </p>
         </div>
         <button

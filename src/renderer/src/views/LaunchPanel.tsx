@@ -130,7 +130,7 @@ export function LaunchPanel(): React.JSX.Element {
         </section>
       )}
 
-      {plan && !draft.autoFit && <VramBar plan={plan} />}
+      {plan && !draft.autoFit && !(binary && devices.length === 0) && <VramBar plan={plan} />}
 
       <HealthCheck disabled={live} />
 

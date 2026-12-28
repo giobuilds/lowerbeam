@@ -20,6 +20,7 @@ import type {
 import { DEFAULT_LAUNCH_CONFIG } from '@shared/types.js'
 import { draftFromOffer, type SharedProfileOffer } from '@shared/sharedProfile.js'
 import { embeddingLaunch } from '@shared/embed.js'
+import { addLogLines } from '@shared/serverLog.js'
 import { servedModel } from '@shared/served.js'
 import { chooseNextQuant, nextQuantUp, repoOf, type QuantStep } from '@shared/nextQuant.js'
 
@@ -284,13 +285,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
   async pullLogs() {
     const fresh = await window.llama.logs.since(get().lastSeq)
     if (fresh.length === 0) return
-    set((s) => {
-      const logs = [...s.logs, ...fresh]
-      return {
-        logs: logs.length > MAX_RENDERED_LOGS ? logs.slice(-MAX_RENDERED_LOGS) : logs,
-        lastSeq: fresh[fresh.length - 1]!.seq
-      }
-    })
+    set((s) => addLogLines(s.logs, s.lastSeq, fresh, MAX_RENDERED_LOGS))
   },
 
   async selectBinary(path) {
@@ -719,6 +714,8 @@ export function subscribeToMain(): () => void {
           store.setState({
             profile,
             profileApplied: Boolean(profile),
+            // The list on the Models tab says when each was last launched.
+            models: store.getState().models.map((m) => (profile && m.path === modelPath ? { ...m, lastUsedAt: profile.lastUsedAt } : m)),
             sharedApplied: false,
             shared: profile ? null : store.getState().shared,
             sharedCheck: said != null && got != null ? { said, got } : null

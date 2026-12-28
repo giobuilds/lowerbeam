@@ -30,7 +30,8 @@ export function downloadRecovery(message: string, choice: DownloadChoice): {
   const offline =
     message.startsWith("Couldn't reach GitHub") ||
     message.startsWith('The download stalled.') ||
-    message.includes('Download cancelled')
+    message.includes('Download cancelled') ||
+    message.startsWith('llama.cpp needs ')
   const pointer = /nightly-tag\.txt|build tag like|None of the five/.test(message)
   return {
     retry: offline,

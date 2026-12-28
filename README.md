@@ -36,7 +36,7 @@ chmod +x Lowerbeam.AppImage
 
 Or install the RPM on Fedora, openSUSE and their relatives, or the `.deb` on Debian and Ubuntu.
 
-On first run, if no llama.cpp is found, Lowerbeam offers to download the official Vulkan build (about 30 MB) or the CPU build into its own data folder. That build needs glibc 2.34 or newer. You can point it at a build of your own instead. Checking for a newer official build is off until you turn it on.
+On first run, if no llama.cpp is found, Lowerbeam offers to download the official Vulkan build (about 30 MB) or the CPU build into its own data folder. That build needs glibc 2.34 or newer and OpenSSL 3, which Arch (`sudo pacman -S openssl-3`) and Fedora 45 (`sudo dnf install openssl3-libs`) no longer install by default. You can point it at a build of your own instead. Checking for a newer official build is off until you turn it on.
 
 ## What you get
 

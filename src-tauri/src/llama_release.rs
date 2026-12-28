@@ -435,7 +435,7 @@ fn file_matches(path: &Path, size: u64, digest: &str) -> bool {
 fn confirm_binary(path: &Path) -> Result<BinaryInfo, String> {
     let text = crate::probe::capture(&path.to_string_lossy(), &["--version".into()]).unwrap_or_default();
     if let Some(line) = text.lines().find(|line| line.contains("error while loading shared libraries")) {
-        return Err(format!("{line} Use your own build."));
+        return Err(missing_library(line, &fs::read_to_string("/etc/os-release").unwrap_or_default()));
     }
     if parse_version(&text) == "unknown" {
         return Err("The build did not report a version. Use your own build.".into());
@@ -444,6 +444,32 @@ fn confirm_binary(path: &Path) -> Result<BinaryInfo, String> {
         path: path.to_string_lossy().into_owned(),
         kind: "unified".into(),
     })
+}
+
+/// What to do about a library the system does not have. The official builds
+/// need OpenSSL 3, and Arch and Fedora 45 come with OpenSSL 4 alone.
+fn missing_library(line: &str, os_release: &str) -> String {
+    let library = line.split("shared libraries: ").nth(1).and_then(|rest| rest.split(':').next()).unwrap_or("").trim();
+    let system: Vec<&str> = os_release
+        .lines()
+        .filter_map(|l| l.strip_prefix("ID=").or_else(|| l.strip_prefix("ID_LIKE=")))
+        .flat_map(|ids| ids.trim_matches('"').split_whitespace())
+        .collect();
+    let is = |id: &str| system.iter().any(|s| s.starts_with(id));
+    let openssl = matches!(library, "libssl.so.3" | "libcrypto.so.3");
+    let install = match library {
+        _ if openssl && is("arch") => "sudo pacman -S openssl-3",
+        _ if openssl && is("fedora") => "sudo dnf install openssl3-libs",
+        _ if openssl && (is("debian") || is("ubuntu")) => "sudo apt install libssl3",
+        _ if openssl && (is("suse") || is("opensuse")) => "sudo zypper install libopenssl3",
+        _ => "",
+    };
+    let what = if openssl { format!("OpenSSL 3 ({library})") } else { format!("the library {library}") };
+    if install.is_empty() {
+        format!("llama.cpp needs {what}, which is not on this system. Install it and try again, or use your own build.")
+    } else {
+        format!("llama.cpp needs {what}, which is not on this system. Run this in a terminal, then try again: {install}")
+    }
 }
 
 pub fn vulkan_devices(binary: &BinaryInfo) -> Vec<String> {
@@ -996,6 +1022,19 @@ mod tests {
         let err = extract_release_archive(&hard, &dir, "b3", "cpu", &cancel).unwrap_err();
         assert!(err.contains("not a file, directory or symlink"), "{err}");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_library_is_named_with_how_to_install_it() {
+        let line = "/x/llama: error while loading shared libraries: libssl.so.3: cannot open shared object file: No such file or directory";
+        let says = |os: &str| missing_library(line, os);
+        assert!(says("NAME=\"Arch Linux\"\nID=arch\n").ends_with("sudo pacman -S openssl-3"));
+        assert!(says("ID=manjaro\nID_LIKE=arch\n").ends_with("sudo pacman -S openssl-3"));
+        assert!(says("ID=fedora\nVERSION_ID=45\n").ends_with("sudo dnf install openssl3-libs"));
+        assert!(says("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n").ends_with("sudo zypper install libopenssl3"));
+        assert!(says("").contains("needs OpenSSL 3 (libssl.so.3)"));
+        let other = missing_library("llama: error while loading shared libraries: libgomp.so.1: cannot open", "ID=arch\n");
+        assert!(other.contains("the library libgomp.so.1") && !other.contains("pacman"), "{other}");
     }
 
     #[test]
