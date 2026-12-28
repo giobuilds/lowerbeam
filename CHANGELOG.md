@@ -46,6 +46,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When the official llama.cpp build cannot start because a library is missing, Lowerbeam names it and gives the command to install it. Arch and Fedora 45 now come with OpenSSL 4, and that build needs OpenSSL 3.
+- The server log no longer shows the same lines several times.
+- On a computer without a GPU, the Server panel no longer estimates video memory. A model's last launch shows on the Models tab at once.
 - The privacy page and the Offline switch say what the app does now. They described a download of shared profiles that is not made, and said MCP servers on the web keep running while Offline, when they are disconnected.
 - The AppImage starts on Ubuntu 24.04, Debian 13 and openSUSE Leap 16. The one for 0.20.0 needed a newer system. Every package is now started on five distributions before a release is published.
 - *Save as PDF* no longer closes the app on a Wayland desktop.

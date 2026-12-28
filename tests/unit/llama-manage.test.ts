@@ -37,6 +37,8 @@ console.log('when a binary is already there')
     }).newest,
     false
   )
+  // The person installs what is missing, and tries again.
+  assert.equal(downloadRecovery('llama.cpp needs OpenSSL 3 (libssl.so.3), which is not on this system.', { backend: 'cpu', channel: 'pinned' }).retry, true)
   assert.equal(downloadRecovery('No Vulkan GPU was found.', { backend: 'vulkan', channel: 'pinned' }).cpu, true)
   assert.equal(downloadRecovery('No Vulkan GPU was found.', { backend: 'cpu', channel: 'pinned' }).cpu, false)
   assert.equal(downloadRecovery('Download cancelled.', { backend: 'cpu', channel: 'pinned' }).retry, true)
