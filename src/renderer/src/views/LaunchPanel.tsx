@@ -104,7 +104,9 @@ export function LaunchPanel(): React.JSX.Element {
 
           {draft.autoFit && (
             <p className="mt-2 border-t border-edge pt-2 text-[11px] text-muted">
-              {fitLoading ? (
+              {binary && devices.length === 0 ? (
+                'Without a GPU the model runs from system memory. If that is short, it starts with fewer concurrent chats and a shorter context.'
+              ) : fitLoading ? (
                 'Asking llama.cpp what fits…'
               ) : fit ? (
                 <>
@@ -791,7 +793,7 @@ function Speculation({ disabled, speculationMiB }: { disabled: boolean; speculat
           value={mode}
           disabled={disabled}
           onChange={(e) => setDraft({ speculative: e.target.value as typeof mode })}
-          className="ml-auto rounded border border-edge bg-ink px-1.5 py-0.5 text-[11px]"
+          className="ml-auto min-w-0 rounded border border-edge bg-ink px-1.5 py-0.5 text-[11px]"
         >
           <option value="auto">Auto (coding edits on, chat off)</option>
           <option value="off">Off</option>

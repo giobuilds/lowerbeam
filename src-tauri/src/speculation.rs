@@ -7,7 +7,8 @@
 //! shrink the fitted context below the floor coding runs need.
 
 use crate::gguf::GgufMetadata;
-use crate::vram_planner::{plan_vram, PlanInput, Speculation};
+use crate::types::LaunchConfig;
+use crate::vram_planner::{plan_vram, ComputeProfile, PlanInput, Speculation};
 use serde_json::Value;
 
 /// The context a coding run needs, from the capability record's measurements.
@@ -171,6 +172,63 @@ pub fn fitted_context(input: &PlanInput, free_mib: Option<f64>) -> Option<i64> {
     Some(best)
 }
 
+/// The least context llama.cpp's `--fit` gives a chat.
+const LEAST_CONTEXT: i64 = 4096;
+
+/// A launch llama.cpp would size itself, on a computer without a GPU. When
+/// memory is short its `--fit` gives up and starts every slot with 4096
+/// tokens all the same, and the system ends the process. This has fewer slots
+/// instead. It never refuses: the weights are read from the file and can be
+/// dropped from memory, so a launch that looks too big may still run.
+/// None when there is room, and llama.cpp can go on.
+pub fn size_without_gpu(config: &LaunchConfig, meta: &GgufMetadata, compute: ComputeProfile, available_mib: f64) -> Option<(LaunchConfig, String)> {
+    if !config.auto_fit || config.embed {
+        return None;
+    }
+    let least = meta.context_length.filter(|n| *n > 0).unwrap_or(LEAST_CONTEXT).min(LEAST_CONTEXT);
+    let mut input = PlanInput {
+        meta: meta.clone(),
+        gpu_layers: 999,
+        context_size: least,
+        cache_type_k: config.cache_type_k.clone(),
+        cache_type_v: config.cache_type_v.clone(),
+        ubatch: 512,
+        parallel: 1,
+        compute_profile: compute,
+        has_gpu_backend: false,
+        cpu_moe_layers: 0,
+        speculative: None,
+        projector_bytes: None,
+    };
+    // The planner counts what goes on a card, and the token embeddings stay off
+    // it. Here the whole file is in the same memory.
+    let left_out = (meta.file_size as f64 / (1024.0 * 1024.0) - plan_vram(&input, None).weights_mi_b).max(0.0);
+    let room = available_mib - left_out;
+    let wanted = config.parallel.max(1);
+    let mut fits = |slots: i64| {
+        input.parallel = slots;
+        input.context_size = least * slots;
+        plan_vram(&input, None).total_mi_b + FIT_MARGIN_MIB <= room
+    };
+    if fits(wanted) {
+        return None;
+    }
+    let slots = (1..wanted).rev().find(|slots| fits(*slots)).unwrap_or(1);
+    input.parallel = slots;
+    let context = fitted_context(&input, Some(room)).unwrap_or(0).max(least * slots);
+    let mut next = config.clone();
+    next.auto_fit = false;
+    next.gpu_layers = 0;
+    next.parallel = slots;
+    next.context_size = context;
+    let note = format!(
+        "No GPU, and {} MiB of memory available: starting with {context} tokens of context for {slots} chat{} at a time. Untick \"Let llama.cpp size this launch\" to choose yourself.",
+        available_mib.round() as i64,
+        if slots == 1 { "" } else { "s" }
+    );
+    Some((next, note))
+}
+
 pub fn speculation_for_mode(mode: &str, draft_meta: Option<GgufMetadata>) -> Option<Speculation> {
     match mode {
         "mtp" => Some(Speculation::Mtp),
@@ -298,6 +356,36 @@ mod tests {
             embedding_bytes: None,
             unused_bytes: None,
         }
+    }
+
+    /// Four chats of 4096 tokens, which `--fit` starts with whatever it finds,
+    /// were more than a 4 GB machine had.
+    #[test]
+    fn a_launch_without_a_gpu_has_fewer_slots_when_memory_is_short() {
+        let meta = GgufMetadata {
+            file_size: 2_497_280_256,
+            block_count: Some(36),
+            context_length: Some(40960),
+            embedding_length: Some(2560),
+            head_count: Some(32),
+            head_count_kv: Some(8),
+            key_length: Some(128),
+            value_length: Some(128),
+            ..qwen()
+        };
+        let config: LaunchConfig = serde_json::from_value(serde_json::json!({
+            "modelPath": "/models/Qwen3-4B-Q4_K_M.gguf", "autoFit": true, "gpuLayers": 999, "contextSize": 4096,
+            "flashAttn": true, "noWarmup": false, "cacheTypeK": "f16", "cacheTypeV": "f16",
+            "parallel": 4, "threads": -1, "cpuMoeLayers": 0, "mmprojPath": null, "alias": null, "extraArgs": ""
+        }))
+        .unwrap();
+        let sized = |mib: f64| size_without_gpu(&config, &meta, ComputeProfile::Modern, mib).map(|(c, _)| (c.auto_fit, c.gpu_layers, c.parallel, c.context_size));
+        assert_eq!(sized(2600.0), Some((false, 0, 1, 4096)), "too little for anything, and still tried");
+        let (_, _, slots, context) = sized(5000.0).expect("room for some");
+        assert!((1..4).contains(&slots) && context >= slots * 4096, "{slots} slots, {context}");
+        assert_eq!(sized(16000.0), None, "llama.cpp has room to choose");
+        let chosen = LaunchConfig { auto_fit: false, ..config.clone() };
+        assert!(size_without_gpu(&chosen, &meta, ComputeProfile::Modern, 1000.0).is_none(), "settings a person made are kept");
     }
 
     fn plan_input() -> PlanInput {

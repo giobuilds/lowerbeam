@@ -46,6 +46,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a computer without a GPU, a model no longer crashes at launch because four chats at once need more memory than there is. Lowerbeam starts with fewer chats, and says so in the server log. If the system does stop the server for memory, the message says that.
+- Tuning no longer measures every setting twice on a computer without a GPU, and the speculative decoding menu stays inside its box.
 - When the official llama.cpp build cannot start because a library is missing, Lowerbeam names it and gives the command to install it. Arch and Fedora 45 now come with OpenSSL 4, and that build needs OpenSSL 3.
 - The server log no longer shows the same lines several times.
 - On a computer without a GPU, the Server panel no longer estimates video memory. A model's last launch shows on the Models tab at once.

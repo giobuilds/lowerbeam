@@ -482,7 +482,7 @@ pub fn vulkan_devices(binary: &BinaryInfo) -> Vec<String> {
 }
 
 pub fn no_vulkan_message() -> String {
-    "No Vulkan GPU was found. Install a Vulkan driver (Fedora: vulkan-loader and mesa-vulkan-drivers. Debian or Ubuntu: libvulkan1 and mesa-vulkan-drivers. NVIDIA: the proprietary driver.) or choose the CPU build.".into()
+    "No Vulkan GPU was found. Without a graphics card, as in most virtual machines, choose the CPU build. With one, install its Vulkan driver and try again (Fedora: vulkan-loader and mesa-vulkan-drivers. Debian or Ubuntu: libvulkan1 and mesa-vulkan-drivers. NVIDIA: the proprietary driver.)".into()
 }
 
 fn require_glibc() -> Result<(), String> {

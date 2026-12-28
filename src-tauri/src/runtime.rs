@@ -620,6 +620,14 @@ impl Runtime {
             speculative,
             projector_bytes: projector,
         };
+        if binary.devices.is_empty() {
+            let sized = crate::memory::available_ram_mib()
+                .and_then(|available| crate::speculation::size_without_gpu(&config, &input.meta, input.compute_profile, available));
+            if let Some((sized, note)) = sized {
+                self.supervisor.note(note);
+                return sized;
+            }
+        }
         apply_kv_fallback(
             &config,
             &input,
