@@ -286,6 +286,14 @@ fn prepare_launch(
     let Ok(meta) = read_gguf_metadata(Path::new(&saved.model_path)) else {
         return Ok(saved);
     };
+    if binary.devices.is_empty() {
+        let compute = if binary.kind == "unified" { ComputeProfile::Modern } else { ComputeProfile::Classic };
+        let sized = crate::memory::available_ram_mib().and_then(|available| crate::speculation::size_without_gpu(&saved, &meta, compute, available));
+        if let Some((sized, note)) = sized {
+            say(&note);
+            return Ok(sized);
+        }
+    }
     prepare_with(saved, &meta, free_vram_mib(binary), ram_bytes, binary, say)
 }
 

@@ -29,6 +29,15 @@ pub fn total_ram_bytes() -> u64 {
     fallback_sysconf()
 }
 
+/// Memory a new program can have without pushing others out, in MiB. None where
+/// the system does not say.
+pub fn available_ram_mib() -> Option<f64> {
+    #[cfg(target_os = "linux")]
+    return linux_meminfo_kib("MemAvailable").map(|kib| kib as f64 / 1024.0);
+    #[cfg(not(target_os = "linux"))]
+    None
+}
+
 fn linux_meminfo_kib(key: &str) -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     parse_meminfo_kib(&text, key)

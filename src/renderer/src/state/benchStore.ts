@@ -141,6 +141,8 @@ export const useBenchStore = create<BenchState>((set, get) => ({
       const preset = PRESETS.find((p) => p.id === id)
       if (preset) Object.assign(request, preset.build(ctx))
     }
+    // Without a GPU every split runs the same way, so it is measured once.
+    if (server.binary && server.devices.length === 0 && request.gpuLayers.length > 0) request.gpuLayers = [0]
 
     set({ error: null })
     try {
@@ -173,7 +175,7 @@ export const useBenchStore = create<BenchState>((set, get) => ({
       patch['cacheTypeK'] = result.cacheTypeK as KvCacheType
       patch['cacheTypeV'] = result.cacheTypeV as KvCacheType
     }
-    if (request.gpuLayers.length) {
+    if (request.gpuLayers.length > 1) {
       patch['gpuLayers'] = result.gpuLayers
       // An explicit offload is a manual decision, so auto-fit has to step aside
       // or llama.cpp would ignore it.

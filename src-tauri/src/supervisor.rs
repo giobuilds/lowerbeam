@@ -130,6 +130,12 @@ impl Supervisor {
         Ok(())
     }
 
+    /// A line of the app's own in the server log.
+    pub fn note(&self, text: String) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).logs.append("app", text);
+        (self.on_log)();
+    }
+
     pub fn logs_since(&self, after: u64) -> Vec<crate::types::LogLine> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).logs.since(after)
     }
@@ -893,6 +899,10 @@ fn describe_crash(inner: &Inner, code: Option<i32>, signal: Option<&str>) -> Str
         return format!(
             "llama-server {how} during the model warmup run. This is a known failure on some ROCm builds rather than a problem with the model — enable \"Skip warmup (--no-warmup)\" and launch again."
         );
+    }
+    // Lowerbeam's own stop is not a crash, so this came from outside.
+    if signal == Some("SIGKILL") {
+        return "The system stopped llama-server, most likely because the computer ran out of memory. Try a shorter context, fewer concurrent chats or a smaller model.".into();
     }
     format!("llama-server {how}.")
 }
