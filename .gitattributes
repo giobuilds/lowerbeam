@@ -1,0 +1,2 @@
+# The measuring tasks look for exact text in these files, so Windows must not change their line endings.
+resources/measure/corpus/** text eol=lf

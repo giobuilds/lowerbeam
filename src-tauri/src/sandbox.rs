@@ -12,11 +12,11 @@
 
 use crate::coding::GrantTerms;
 use crate::grant::secret_reason;
+use crate::process::{kill_group, spawn_group, SIGKILL};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +59,12 @@ pub fn probe() -> &'static Probe {
 }
 
 fn probe_now() -> Probe {
+    // Nothing on Windows contains a command yet, so nothing is run there,
+    // whatever a `bwrap` on PATH may be.
+    if cfg!(windows) {
+        let reason = "Running commands is not available on Windows yet, because nothing here can contain them.".to_string();
+        return Probe { ok: false, bubblewrap: None, user_namespaces: false, landlock: false, toolchain: reason.clone(), reason: Some(reason) };
+    }
     let bubblewrap = Command::new("bwrap")
         .arg("--version")
         .output()
@@ -177,21 +183,20 @@ fn run_with(cmd: &SandboxCommand, stop: &AtomicBool, args: &[String]) -> Result<
     // there is one, and the option only where the shell takes it.
     let shell = ["/usr/bin/bash", "/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("sh");
     let started = Instant::now();
-    let mut child = Command::new("bwrap")
+    let mut boxed = Command::new("bwrap");
+    boxed
         .args(args)
         .arg("--")
         .args([shell, "-c", &format!("(set -o pipefail) 2>/dev/null && set -o pipefail; {}", cmd.command)])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Its own group, so a timeout or a stop reaches the whole tree from
-        // outside the box as well as inside it.
-        .process_group(0)
-        .spawn()
+        .stderr(Stdio::piped());
+    // Its own group, so a timeout or a stop reaches the whole tree from
+    // outside the box as well as inside it.
+    let mut child = spawn_group(&mut boxed)
         .map_err(|err| format!("bubblewrap could not start: {err}"))?;
     let out = collect(child.stdout.take(), cmd.max_output_bytes);
     let err = collect(child.stderr.take(), cmd.max_output_bytes);
-    let pid = child.id() as i32;
     let mut timed_out = false;
     let mut cancelled = false;
     let status = loop {
@@ -207,9 +212,7 @@ fn run_with(cmd: &SandboxCommand, stop: &AtomicBool, args: &[String]) -> Result<
                 cancelled = true;
             }
             if timed_out || cancelled {
-                unsafe {
-                    libc::kill(-pid, libc::SIGKILL);
-                }
+                kill_group(child.id(), SIGKILL);
                 let _ = child.kill();
             }
         }
@@ -511,7 +514,7 @@ fn holds_home(dir: &Path, home: &Path) -> bool {
 }
 
 fn real_home() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+    let home = crate::paths::home_dir().unwrap_or_else(|| PathBuf::from("/"));
     fs::canonicalize(&home).unwrap_or(home)
 }
 
@@ -634,6 +637,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn credentials_in_a_lent_folder_are_masked_and_a_folder_of_them_is_refused() {
         let base = scratch("mask");

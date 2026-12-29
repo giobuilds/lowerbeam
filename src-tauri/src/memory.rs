@@ -4,6 +4,7 @@
 //! `hw.memsize`. Windows uses `GlobalMemoryStatusEx`. A missing reading is 0
 //! rather than a thrown error, so the Server panel still paints.
 
+#[cfg(target_os = "linux")]
 use std::fs;
 
 /// Total physical RAM in bytes.
@@ -22,8 +23,8 @@ pub fn total_ram_bytes() -> u64 {
     }
     #[cfg(target_os = "windows")]
     {
-        if let Some(bytes) = windows_total_phys() {
-            return bytes;
+        if let Some(memory) = windows_memory() {
+            return memory.ullTotalPhys;
         }
     }
     fallback_sysconf()
@@ -34,15 +35,19 @@ pub fn total_ram_bytes() -> u64 {
 pub fn available_ram_mib() -> Option<f64> {
     #[cfg(target_os = "linux")]
     return linux_meminfo_kib("MemAvailable").map(|kib| kib as f64 / 1024.0);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    return windows_memory().map(|memory| memory.ullAvailPhys as f64 / (1024.0 * 1024.0));
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     None
 }
 
+#[cfg(target_os = "linux")]
 fn linux_meminfo_kib(key: &str) -> Option<u64> {
     let text = fs::read_to_string("/proc/meminfo").ok()?;
     parse_meminfo_kib(&text, key)
 }
 
+#[cfg(any(target_os = "linux", test))]
 pub fn parse_meminfo_kib(text: &str, key: &str) -> Option<u64> {
     for line in text.lines() {
         let mut parts = line.split_whitespace();
@@ -78,10 +83,12 @@ fn macos_hw_memsize() -> Option<u64> {
 }
 
 #[cfg(target_os = "windows")]
-fn windows_total_phys() -> Option<u64> {
-    // Fallback when the Windows API is not linked: `wmic` is gone on current
-    // Windows, so a missing reading stays 0 and the panel still opens.
-    None
+fn windows_memory() -> Option<windows::Win32::System::SystemInformation::MEMORYSTATUSEX> {
+    use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut memory = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
+    // SAFETY: the structure says how long it is, as the call wants.
+    unsafe { GlobalMemoryStatusEx(&mut memory) }.ok()?;
+    Some(memory)
 }
 
 #[cfg(test)]

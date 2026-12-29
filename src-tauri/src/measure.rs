@@ -667,7 +667,7 @@ pub fn launch_of(config: &crate::types::LaunchConfig) -> Vec<String> {
         Some("draft") => {
             out.extend(["--spec-type".into(), "draft-simple".into()]);
             if let Some(draft) = &config.draft_model_path {
-                out.extend(["--model-draft".into(), draft.rsplit('/').next().unwrap_or(draft).to_string()]);
+                out.extend(["--model-draft".into(), crate::paths::file_name(draft).to_string()]);
             }
         }
         _ => {}

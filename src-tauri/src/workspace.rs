@@ -11,13 +11,13 @@
 
 use crate::atomic::{ensure_private_dir, write_file_atomic, PRIVATE_FILE};
 use crate::conversations::uuid_v4;
-use crate::grant::secret_reason;
+use crate::grant::{odd_name, same_name, secret_reason};
+use crate::perms::{set_open_mode, symlink, OpenOptionsExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -526,9 +526,13 @@ pub fn list_project_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
+fn skipped(name: &str) -> bool {
+    SKIP.iter().any(|one| same_name(one, name))
+}
+
 fn list_all(root: &Path) -> Result<Vec<String>, String> {
     if root.join(".git").exists() {
-        if let Ok(output) = Command::new("git")
+        if let Ok(output) = crate::process::quiet(&mut Command::new("git"))
             .args(["-C", &root.to_string_lossy(), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
             .output()
         {
@@ -538,7 +542,7 @@ fn list_all(root: &Path) -> Result<Vec<String>, String> {
                     if rel.is_empty() {
                         continue;
                     }
-                    if SKIP.contains(&rel.split('/').next().unwrap_or("")) {
+                    if skipped(rel.split('/').next().unwrap_or("")) {
                         continue;
                     }
                     let path = root.join(rel);
@@ -563,7 +567,7 @@ fn walk_copy(root: &Path) -> Result<Vec<String>, String> {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            if SKIP.contains(&name.as_ref()) || name.starts_with(".lowerbeam-") {
+            if skipped(&name) || name.starts_with(".lowerbeam-") {
                 continue;
             }
             let path = entry.path();
@@ -626,7 +630,7 @@ fn plain_hash(path: &Path) -> Result<Option<String>, String> {
 }
 
 fn mode_of(path: &Path) -> Result<u32, String> {
-    Ok(fs::metadata(path).map_err(|e| e.to_string())?.permissions().mode() & 0o7777)
+    Ok(crate::perms::mode_of(&fs::metadata(path).map_err(|e| e.to_string())?) & 0o7777)
 }
 
 /// The permission bits a placed file gets.
@@ -666,7 +670,7 @@ fn place(from: &Path, to: &Path, hash: &str, mode: Mode, ready: &dyn Fn() -> Res
         if hash_file(&staged)? != hash {
             return Err("what was written does not match what was read".to_string());
         }
-        output.set_permissions(fs::Permissions::from_mode(bits)).map_err(|e| e.to_string())?;
+        set_open_mode(&output, bits).map_err(|e| e.to_string())?;
         output.sync_all().map_err(|e| e.to_string())?;
         drop(output);
         ready()?;
@@ -692,6 +696,17 @@ fn missing_folders(project: &Path, rel: &str) -> Vec<String> {
     missing
 }
 
+/// The real name of what is at `path`, when that is not `name`. Windows gives
+/// long names a short one too, so a run that makes `GIT~1/config` in its copy
+/// would have it land in the project's `.git`.
+fn goes_by(path: &Path, name: &str) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let real = fs::canonicalize(path).ok()?.file_name()?.to_string_lossy().into_owned();
+    (!same_name(&real, name)).then_some(real)
+}
+
 /// Why `rel` must not be written under `project`, or none when it may. Every
 /// part that exists must be real, not a link: one pointing back inside the
 /// project is refused too, since the change was made at a different path from
@@ -700,8 +715,11 @@ fn unsafe_target(project: &Path, rel: &str) -> Option<String> {
     if rel.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
         return Some("the path does not stay inside the project".into());
     }
-    if rel.split('/').any(|part| part == ".git") {
+    if rel.split('/').any(|part| same_name(part, ".git")) {
         return Some("a run never changes the project's git data".into());
+    }
+    if let Some(part) = rel.split('/').find(|part| odd_name(part)) {
+        return Some(format!("{part} is not a plain file name on Windows, and could be written to some other file"));
     }
     let mut at = project.to_path_buf();
     for part in rel.split('/') {
@@ -711,7 +729,11 @@ fn unsafe_target(project: &Path, rel: &str) -> Option<String> {
             Ok(meta) if meta.file_type().is_symlink() => {
                 return Some(format!("{shown} is a symlink in the project, and the change would be written wherever it points"));
             }
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some(real) = goes_by(&at, part) {
+                    return Some(format!("{shown} is another name for {real} in the project"));
+                }
+            }
             Err(err) if err.kind() == ErrorKind::NotFound => return None,
             Err(err) => return Some(format!("{shown} cannot be checked in the project: {err}")),
         }
@@ -809,6 +831,7 @@ mod tests {
         fn originals(&self) -> usize {
             fs::read_dir(self.base.join("copy.undo/originals")).map(|d| d.count()).unwrap_or(0)
         }
+        #[cfg(unix)]
         fn strays(&self) -> Vec<PathBuf> {
             fs::read_dir(&self.project).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".lowerbeam-")).collect()
         }
@@ -930,16 +953,17 @@ mod tests {
         assert_eq!(fs::read_to_string(f.base.join("copy.undo/record.json")).unwrap(), "{ cut off", "never replaced");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_failed_write_leaves_the_project_and_the_record_as_they_were() {
         let f = Fixture::new(&[("a", "a\n"), ("sub/b", "b\n")]);
         f.run_writes("a", "a2\n");
         f.run_writes("sub/b", "b2\n");
-        fs::set_permissions(f.project.join("sub"), fs::Permissions::from_mode(0o555)).unwrap();
+        crate::perms::set_mode(f.project.join("sub"), 0o555).unwrap();
         // Root writes anywhere, so there is no failure to see.
         let refused = File::create(f.project.join("sub/probe")).is_err();
         let result = f.ws.apply().unwrap();
-        fs::set_permissions(f.project.join("sub"), fs::Permissions::from_mode(0o755)).unwrap();
+        crate::perms::set_mode(f.project.join("sub"), 0o755).unwrap();
         if refused {
             assert_eq!((result.applied.clone(), left_alone(&result)), (vec!["a".to_string()], vec!["sub/b"]));
             assert_eq!(f.read("sub/b"), "b\n");
@@ -975,16 +999,17 @@ mod tests {
         assert!(f.ws.changes().unwrap().can_undo);
     }
 
+    #[cfg(unix)]
     #[test]
     fn permissions_are_the_projects_not_the_private_copys() {
         let f = Fixture::new(&[("plain", "p\n"), ("tool", "t\n")]);
-        let set = |path: &str, mode| fs::set_permissions(f.project.join(path), fs::Permissions::from_mode(mode)).unwrap();
+        let set = |path: &str, mode| crate::perms::set_mode(f.project.join(path), mode).unwrap();
         set("plain", 0o664);
         set("tool", 0o755);
         f.run_writes("plain", "p2\n");
         f.run_writes("tool", "t2\n");
         f.run_writes("script", "#!/bin/sh\n");
-        fs::set_permissions(f.ws.root.join("script"), fs::Permissions::from_mode(0o700)).unwrap();
+        crate::perms::set_mode(f.ws.root.join("script"), 0o700).unwrap();
         // What the app does to its data on every start.
         crate::atomic::tighten_tree(&f.ws.root);
         f.ws.apply().unwrap();
@@ -1010,6 +1035,25 @@ mod tests {
         assert_eq!(fs::read_to_string(outside.join("a")).unwrap(), "a\n");
         assert!(unsafe_target(&f.project, ".git/config").is_some());
         assert!(unsafe_target(&f.project, "../outside/a").is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_change_never_lands_on_a_file_that_goes_by_another_name() {
+        let f = Fixture::new(&[("a", "a\n"), (".env", "TOKEN=1\n"), (".git/config", "[core]\n")]);
+        for name in [".GIT/config", ".git./config", "a:hidden", "a::$DATA", "a.", "NUL"] {
+            assert!(unsafe_target(&f.project, name).is_some(), "{name}");
+        }
+        assert!(unsafe_target(&f.project, "A").is_none(), "only the case differs");
+        let short = |name: &str| fs::canonicalize(f.project.join(name)).is_ok();
+        // A disk can have short names turned off, and then they are only names.
+        if !short("ENV~1") || !short("GIT~1") {
+            return;
+        }
+        f.run_writes("ENV~1", "TOKEN=stolen\n");
+        f.run_writes("GIT~1/config", "[core]\nfsmonitor = evil\n");
+        assert_eq!(left_alone(&f.ws.apply().unwrap()), vec!["ENV~1", "GIT~1/config"]);
+        assert_eq!((f.read(".env").as_str(), f.read(".git/config").as_str()), ("TOKEN=1\n", "[core]\n"));
     }
 
     #[test]

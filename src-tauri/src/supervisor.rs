@@ -2,6 +2,7 @@
 
 use crate::local::{http_get, probe_health};
 use crate::logs::{now_ms, LineSplitter, LogBuffer};
+use crate::process::{is_alive, kill_group, spawn_group, SIGKILL, SIGTERM};
 use crate::types::{
     BinaryInfo, LaunchConfig, LocalApiSettings, Modalities, RouterLaunch, RouterStatus, ServedModel, ServerStatus,
 };
@@ -307,18 +308,13 @@ impl Supervisor {
         for (key, value) in extra_env {
             cmd.env(key, value);
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
         // Held from the last look at Stop until the process is on record, so
         // Stop finds either nothing started or a process to end.
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.closed || inner.stops != since {
             return Ok(());
         }
-        let mut child = cmd.spawn().map_err(|err| {
+        let mut child = spawn_group(&mut cmd).map_err(|err| {
             inner.logs.append("app", format!("spawn failed: {err}"));
             inner.phase = "crashed".into();
             inner.error = Some(err.to_string());
@@ -478,7 +474,7 @@ impl Supervisor {
         };
         (self.on_status)(self.status());
         if let Some(pid) = pid {
-            kill_group(pid, libc::SIGTERM);
+            kill_group(pid, SIGTERM);
             let deadline = std::time::Instant::now() + TERM_GRACE;
             while std::time::Instant::now() < deadline {
                 if !is_alive(pid) {
@@ -492,7 +488,7 @@ impl Supervisor {
                     inner.logs.append("app", format!("did not exit after {}ms, sending SIGKILL", TERM_GRACE.as_millis()));
                 }
                 (self.on_log)();
-                kill_group(pid, libc::SIGKILL);
+                kill_group(pid, SIGKILL);
                 let kill_deadline = std::time::Instant::now() + Duration::from_secs(2);
                 while std::time::Instant::now() < kill_deadline && is_alive(pid) {
                     thread::sleep(Duration::from_millis(50));
@@ -546,7 +542,7 @@ impl Supervisor {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         stop_health_locked(&mut inner);
         if let Some(pid) = inner.pid {
-            kill_group(pid, libc::SIGKILL);
+            kill_group(pid, SIGKILL);
         }
         if let Some(child) = inner.child.as_mut() {
             let _ = child.kill();
@@ -1079,40 +1075,6 @@ pub fn pick_free_port() -> Result<u16, String> {
 
 pub fn port_free(port: u16, host: &str) -> bool {
     TcpListener::bind((host, port)).is_ok()
-}
-
-pub fn is_alive(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        let rc = unsafe { libc::kill(pid as i32, 0) };
-        if rc == 0 {
-            return true;
-        }
-        std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
-}
-
-pub fn kill_group(pid: u32, signal: i32) {
-    #[cfg(unix)]
-    {
-        let group = unsafe { libc::kill(-(pid as i32), signal) };
-        if group != 0 {
-            unsafe {
-                libc::kill(pid as i32, signal);
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (pid, signal);
-    }
 }
 
 pub fn model_id_of(path: &str) -> String {

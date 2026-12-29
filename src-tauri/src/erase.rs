@@ -10,12 +10,12 @@
 
 use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::atomic::write_file_atomic;
+use crate::perms::{mode_of, set_mode};
 
 const NOTE: &str = ".delete-all-data";
 
@@ -73,7 +73,7 @@ pub fn if_asked(data_dir: &Path, outside: &[PathBuf]) -> Option<Vec<String>> {
         if let Err(err) = remove(&path, deadline) {
             left.push(format!("{} ({err})", path.display()));
         } else if let Some(target) = target {
-            left.push(format!("{} (linked from {})", target.display(), path.display()));
+            left.push(format!("{} (linked from {})", crate::paths::shown(&target).display(), path.display()));
         }
     }
     if let Err(err) = remove(&note, deadline) {
@@ -91,7 +91,7 @@ fn is_ours(name: &str) -> bool {
 fn server_is_running(handoff: &Path) -> bool {
     let saved = fs::read_to_string(handoff).ok().and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
     let pid = saved.and_then(|value| value.get("pid")?.as_u64());
-    pid.is_some_and(|pid| crate::supervisor::is_alive(pid as u32))
+    pid.is_some_and(|pid| crate::process::is_alive(pid as u32))
 }
 
 /// Remove a file, a link or a whole folder. Links inside are not followed.
@@ -101,11 +101,14 @@ fn remove(path: &Path, deadline: Instant) -> io::Result<()> {
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
             Err(err) => Err(err),
             Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
+            // Windows removes a link to a folder the way it does a folder.
+            Ok(meta) if cfg!(windows) && meta.is_symlink() => fs::remove_file(path).or_else(|_| fs::remove_dir(path)),
             Ok(_) => fs::remove_file(path),
         };
         match gone {
-            // A copy of a project can hold folders it made read-only.
-            Err(err) if err.kind() == ErrorKind::PermissionDenied => {
+            // A copy of a project can hold folders it made read-only. Windows
+            // says the same of a file that is still open, so there it waits.
+            Err(err) if cfg!(unix) && err.kind() == ErrorKind::PermissionDenied => {
                 if !open_up(path) {
                     return Err(err);
                 }
@@ -125,8 +128,8 @@ fn open_up(path: &Path) -> bool {
     if !meta.is_dir() {
         return false;
     }
-    let mode = meta.permissions().mode();
-    let mut changed = mode & 0o700 != 0o700 && fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o700)).is_ok();
+    let mode = mode_of(&meta);
+    let mut changed = mode & 0o700 != 0o700 && set_mode(path, mode | 0o700).is_ok();
     for entry in fs::read_dir(path).into_iter().flatten().flatten() {
         changed |= open_up(&entry.path());
     }
@@ -136,7 +139,7 @@ fn open_up(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use crate::perms::symlink;
 
     struct Home(PathBuf);
 
@@ -200,12 +203,13 @@ mod tests {
         assert!(home.data().join("settings.json").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_read_only_folder_in_a_copy_of_a_project_goes_too() {
         let home = Home::new();
         let file = home.put("Lowerbeam/coding/workspaces/run/vendor/lib/a.go");
         for dir in [file.parent().unwrap(), file.parent().unwrap().parent().unwrap()] {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).unwrap();
+            set_mode(dir, 0o500).unwrap();
         }
         ask(&home.data()).unwrap();
         assert_eq!(if_asked(&home.data(), &[]), Some(vec![]));
@@ -226,6 +230,7 @@ mod tests {
         assert!(outside.exists() && project.exists() && home.names().is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn what_cannot_be_deleted_is_named_and_the_rest_still_goes() {
         // SAFETY: only reads the user id. Root may delete anything.
@@ -235,13 +240,13 @@ mod tests {
         let home = Home::new();
         home.put("Lowerbeam/settings.json");
         let stuck = home.put("locked/web/x");
-        fs::set_permissions(home.0.join("locked"), fs::Permissions::from_mode(0o500)).unwrap();
+        set_mode(home.0.join("locked"), 0o500).unwrap();
         ask(&home.data()).unwrap();
         let left = if_asked(&home.data(), &[stuck.parent().unwrap().to_path_buf()]).unwrap();
         assert!(left.len() == 1 && left[0].contains("locked/web"), "{left:?}");
         assert!(home.names().is_empty());
 
-        fs::set_permissions(home.data(), fs::Permissions::from_mode(0o500)).unwrap();
+        set_mode(home.data(), 0o500).unwrap();
         assert!(ask(&home.data()).unwrap_err().contains("Nothing was deleted"));
     }
 

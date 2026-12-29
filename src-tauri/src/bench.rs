@@ -4,6 +4,7 @@
 //! flash attention, threads and micro-batch size. Sampler settings do not
 //! measurably affect speed, so benchmarking them would measure noise.
 
+use crate::process::{kill_group, spawn_group, SIGTERM};
 use crate::types::BinaryInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -113,7 +114,7 @@ pub fn bench_command(binary: &BinaryInfo, request: &BenchRequest) -> Result<(Pat
         args.push("bench".into());
         PathBuf::from(&binary.path)
     } else {
-        let beside = Path::new(&binary.path).with_file_name("llama-bench");
+        let beside = Path::new(&binary.path).with_file_name(crate::probe::exe("llama-bench"));
         if !beside.is_file() {
             return Err(format!("No llama-bench next to {}.", binary.path));
         }
@@ -306,10 +307,7 @@ impl BenchRunner {
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         if let Some(pid) = *self.child.lock().unwrap_or_else(|e| e.into_inner()) {
-            // SAFETY: the child leads its own process group; a negative pid signals the group.
-            unsafe {
-                libc::kill(-(pid as i32), libc::SIGTERM);
-            }
+            kill_group(pid, SIGTERM);
         }
     }
 }
@@ -317,15 +315,9 @@ impl BenchRunner {
 type Progress<'a> = &'a dyn Fn(u32, u32, String);
 
 fn run_one(program: &Path, args: &[String], offset: u32, child_slot: &Mutex<Option<u32>>, cancelled: &AtomicBool, progress: Progress) -> Result<(Vec<BenchResult>, u32), String> {
-    use std::os::unix::process::CommandExt;
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = spawn_group(&mut cmd).map_err(|e| e.to_string())?;
     *child_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     let mut stdout = child.stdout.take().expect("piped");
     let reader = thread::spawn(move || {
@@ -361,7 +353,7 @@ fn run_one(program: &Path, args: &[String], offset: u32, child_slot: &Mutex<Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     fn request(cache_types: &[&str]) -> BenchRequest {
@@ -416,6 +408,7 @@ mod tests {
         assert_eq!(last_line("ggml_init: x\n0.01.002 E failed to load model\n"), "failed to load model");
     }
 
+    #[cfg(unix)]
     /// A stand-in `llama` that prints progress, then rows, the way llama-bench does.
     #[test]
     fn a_sweep_runs_reports_progress_and_hands_its_results_on() {
@@ -428,7 +421,7 @@ mod tests {
             "#!/bin/sh\necho 'llama-bench: benchmark 1/2: generation run 1/1' >&2\necho 'llama-bench: benchmark 2/2: generation run 1/1' >&2\necho '[{\"n_gpu_layers\":99,\"n_prompt\":0,\"n_gen\":128,\"avg_ts\":40.0}]'\n",
         )
         .unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::perms::set_mode(&fake, 0o755).unwrap();
         let runner = BenchRunner::new();
         let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
         let handed = Arc::new(Mutex::new(None::<usize>));

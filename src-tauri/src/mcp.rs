@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -18,6 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::mcp_http::HttpServer;
+use crate::process::{exit_signal, has_ended, kill_group, spawn_group, SIGTERM};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -83,11 +83,28 @@ pub fn server_env(own: &HashMap<String, String>) -> HashMap<String, String> {
         }
     }
     for (name, value) in own {
+        // `Path` and `PATH` are one variable on Windows, and only one of them can win.
+        env.retain(|held: &String, _| !crate::grant::same_name(held, name));
         env.insert(name.clone(), value.clone());
     }
     env
 }
 
+/// What a program on Windows cannot do without, and nothing that could hold a
+/// key: the list the MCP project's own clients pass on, with what finds and
+/// runs a `.cmd` file.
+#[cfg(windows)]
+fn inherited(name: &str) -> bool {
+    [
+        "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "TEMP", "TMP",
+        "USERNAME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
+        "PROGRAMW6432", "COMMONPROGRAMFILES", "LANG", "TZ",
+    ]
+    .iter()
+    .any(|one| one.eq_ignore_ascii_case(name))
+}
+
+#[cfg(not(windows))]
 fn inherited(name: &str) -> bool {
     matches!(
         name,
@@ -156,7 +173,7 @@ impl McpServer {
     }
 
     /// Test helper: the child process id, to prove it is gone after a stop.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn pid(&self) -> Option<u32> {
         self.stdio
             .lock()
@@ -200,15 +217,15 @@ impl McpServer {
     /// Start the program. What comes back tells it from one started later.
     fn spawn_stdio(self: &Arc<Self>) -> Result<Arc<AtomicBool>, String> {
         let env = server_env(self.config.env.as_ref().unwrap_or(&HashMap::new()));
-        let mut cmd = Command::new(&self.config.command);
+        let path = env.iter().find(|(name, _)| crate::grant::same_name(name, "PATH")).map(|(_, value)| value.as_str());
+        let mut cmd = Command::new(crate::process::find_program(&self.config.command, path));
         cmd.args(&self.config.args)
             .env_clear()
             .envs(&env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        let mut child = cmd.spawn().map_err(|e| match e.kind() {
+            .stderr(Stdio::piped());
+        let mut child = spawn_group(&mut cmd).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => format!("There is no program called {} on this computer.", self.config.command),
             _ => format!("{} could not be started: {e}.", self.config.command),
         })?;
@@ -293,7 +310,7 @@ impl McpServer {
         }
         let Some(mut live) = held.take() else { return };
         let how = match finish(&mut live) {
-            Some(status) => match (status.code(), status.signal()) {
+            Some(status) => match (status.code(), exit_signal(&status)) {
                 (Some(code), _) => format!(" (exit code {code})"),
                 (_, Some(signal)) => format!(" (signal {signal})"),
                 _ => String::new(),
@@ -486,10 +503,7 @@ impl McpServer {
         }
         if let Some(mut live) = live {
             live.stop.store(true, Ordering::SeqCst);
-            let pid = live.child.id() as i32;
-            unsafe {
-                libc::kill(-pid, libc::SIGTERM);
-            }
+            kill_group(live.child.id(), SIGTERM);
             let _ = live.child.kill();
             let _ = live.child.wait();
             let pending = live.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -566,7 +580,6 @@ impl Drop for McpServer {
 /// See a program out that has closed its output, with whatever it started, and
 /// let the last of what it said arrive.
 fn finish(live: &mut LiveStdio) -> Option<ExitStatus> {
-    let pid = live.child.id();
     let wait_for = |done: &dyn Fn() -> bool| {
         let until = Instant::now() + Duration::from_millis(500);
         while !done() && Instant::now() < until {
@@ -574,15 +587,8 @@ fn finish(live: &mut LiveStdio) -> Option<ExitStatus> {
         }
         done()
     };
-    // Looked at without collecting it, so its number stays its own until the
-    // group has been told to end.
-    let by_itself = wait_for(&|| unsafe {
-        let mut info: libc::siginfo_t = std::mem::zeroed();
-        libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) == 0 && info.si_pid() != 0
-    });
-    unsafe {
-        libc::kill(-(pid as i32), libc::SIGTERM);
-    }
+    let by_itself = wait_for(&|| has_ended(&live.child));
+    kill_group(live.child.id(), SIGTERM);
     if !by_itself {
         let _ = live.child.kill();
     }
@@ -818,7 +824,59 @@ pub fn parse_configs(raw: &Value) -> Result<Vec<McpServerConfig>, String> {
     Ok(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn a_server_gets_what_windows_needs_and_its_own_settings_win() {
+        let own = HashMap::from([("path".to_string(), r"C:\mine".to_string()), ("TOKEN".to_string(), "x".to_string())]);
+        let env = server_env(&own);
+        let held = |name: &str| env.iter().filter(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.as_str()).collect::<Vec<_>>();
+        assert_eq!((held("PATH"), held("TOKEN")), (vec![r"C:\mine"], vec!["x"]));
+        for name in ["SystemRoot", "USERPROFILE", "TEMP", "APPDATA"] {
+            assert_eq!(held(name).len(), 1, "{name}");
+        }
+        for name in ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "HF_TOKEN", "OPENAI_API_KEY"] {
+            assert!(!inherited(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_script_on_path_is_started_and_talked_to() {
+        let dir = std::env::temp_dir().join(format!("lb mcp {}", crate::conversations::uuid_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Answers the greeting, then the question of which tools it has.
+        std::fs::write(dir.join("notes.cmd"), "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0notes.ps1\" %1\r\n").unwrap();
+        let script = r#"
+            $name = $args[0]
+            while ($line = [Console]::In.ReadLine()) {
+                $id = ($line | ConvertFrom-Json).id
+                if ($id -eq 1) { "{`"jsonrpc`":`"2.0`",`"id`":1,`"result`":{`"protocolVersion`":`"2025-06-18`",`"capabilities`":{`"tools`":{}},`"serverInfo`":{`"name`":`"$name`",`"version`":`"1`"}}}" }
+                elseif ($id) { "{`"jsonrpc`":`"2.0`",`"id`":$id,`"result`":{`"tools`":[]}}" }
+            }
+        "#;
+        std::fs::write(dir.join("notes.ps1"), script).unwrap();
+        let config = |command: &str| McpServerConfig {
+            id: "notes".into(),
+            name: "Notes".into(),
+            command: command.into(),
+            args: vec!["My Notes".into()],
+            env: Some(HashMap::from([("Path".to_string(), format!("{};{}", dir.display(), std::env::var("PATH").unwrap()))])),
+            enabled: true,
+        };
+        let server = Arc::new(McpServer::new(config("notes")));
+        server.start(false).unwrap();
+        let state = server.state();
+        assert_eq!((state.status.as_str(), state.server_name.as_deref()), ("ready", Some("My Notes")), "{:?}", state.log);
+        server.stop();
+        let missing = Arc::new(McpServer::new(config("no-such-mcp-program")));
+        assert!(missing.start(false).unwrap_err().contains("There is no program called no-such-mcp-program"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::fs;

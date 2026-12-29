@@ -4,9 +4,14 @@
 //! what it really names, including symlinks, and only then compared with the
 //! project root. `../`, a symlink out, and a root that is itself a symlink
 //! all fail a prefix check on the spelling alone.
+//!
+//! Windows has more spellings. `.ENV`, `.env.`, `.env::$DATA` and the short
+//! name `ENV~1` can all open `.env`. Resolving gives back the real name of what
+//! exists, names are compared without case there, and a name that could mean
+//! some other file is refused.
 
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 const EXCLUDED: &[&str] = &[".git", "node_modules", "dist", "out", ".build"];
 const SECRET_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".password-store", ".docker"];
@@ -15,7 +20,14 @@ const SECRET_NESTED: &[&str] = &[".config/gh", ".config/gcloud"];
 const SECRET_DATA: &[&str] = &["json", "yaml", "yml", "toml", "ini", "env", "txt", "conf", "cfg", "properties", "xml"];
 const SECRET_FILES: &[&str] = &[".npmrc", ".yarnrc.yml", ".netrc", ".git-credentials", ".pypirc"];
 
+#[cfg(unix)]
 const KEYRINGS: &str = ".local/share/keyrings";
+/// Where Windows and programs on it keep passwords and keys, in `AppData`.
+#[cfg(windows)]
+const KEYRINGS: &[&str] = &[
+    "Roaming/Microsoft/Credentials", "Roaming/Microsoft/Protect", "Roaming/Microsoft/Vault", "Roaming/Microsoft/Crypto",
+    "Local/Microsoft/Credentials", "Local/Microsoft/Vault", "Roaming/gcloud", "Roaming/GitHub CLI", "Roaming/gnupg",
+];
 
 #[derive(Clone, Debug)]
 pub struct Grant {
@@ -61,11 +73,31 @@ impl Grant {
                 text
             }
         } else {
-            real.to_string_lossy().into_owned()
+            crate::paths::shown(real).to_string_lossy().into_owned()
         }
     }
 
+    /// Whether a path names another computer or a device. Only looking for such
+    /// a file makes Windows sign in to that computer as the person, so it is
+    /// refused before anything looks. A project on a share is still read.
+    fn names_elsewhere(&self, requested: &str) -> bool {
+        let path = Path::new(requested);
+        let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+        if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)) {
+            return false;
+        }
+        let path = normalize(path);
+        let mut roots = [&self.root, &self.real_root].into_iter().chain(self.also_read.iter().flat_map(|(given, real)| [given, real]));
+        !roots.any(|root| path.starts_with(root))
+    }
+
     pub fn resolve(&self, requested: &str) -> Resolved {
+        if self.names_elsewhere(requested) {
+            return Resolved::Err {
+                denied: true,
+                reason: format!("{requested} is on another computer or is a device, and cannot be read. Only files inside the project can be."),
+            };
+        }
         let candidate = if Path::new(requested).is_absolute() {
             PathBuf::from(requested)
         } else {
@@ -86,7 +118,7 @@ impl Grant {
         for (given, extra_real) in &self.also_read {
             if let Some(rel) = inside(extra_real, &real) {
                 let first = rel.split('/').next().unwrap_or("");
-                if EXCLUDED.contains(&first) {
+                if !visible(first) {
                     return Resolved::Err {
                         denied: true,
                         reason: format!("Not part of the grant: {first}/"),
@@ -101,7 +133,7 @@ impl Grant {
                 let _ = given;
                 return Resolved::Ok {
                     path: real.clone(),
-                    relative: real.to_string_lossy().into_owned(),
+                    relative: crate::paths::shown(&real).to_string_lossy().into_owned(),
                 };
             }
         }
@@ -129,6 +161,12 @@ impl Grant {
             return Resolved::Err {
                 denied: true,
                 reason: "This run is read-only.".into(),
+            };
+        }
+        if self.names_elsewhere(requested) {
+            return Resolved::Err {
+                denied: true,
+                reason: format!("{requested} is outside the project and cannot be written."),
             };
         }
         // `..` is flattened first, so a path through a folder that does not
@@ -176,7 +214,7 @@ impl Grant {
 
     fn finish_inside(&self, real: &Path, rel: &str) -> Resolved {
         let first = rel.split('/').next().unwrap_or("");
-        if !rel.is_empty() && EXCLUDED.contains(&first) {
+        if !rel.is_empty() && !visible(first) {
             return Resolved::Err {
                 denied: true,
                 reason: format!("Not part of the grant: {first}/"),
@@ -196,7 +234,29 @@ impl Grant {
 }
 
 pub fn visible(name: &str) -> bool {
-    !EXCLUDED.contains(&name)
+    !EXCLUDED.iter().any(|one| same_name(one, name))
+}
+
+/// Whether two names are one file in the same folder.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a == b || (cfg!(windows) && a.to_lowercase() == b.to_lowercase())
+}
+
+/// Whether Windows could take `name` for some other file or for a device:
+/// `a:b` is a hidden part of `a`, dots and spaces at the end are dropped, and
+/// `NUL.txt` is not a file.
+pub fn odd_name(name: &str) -> bool {
+    if !cfg!(windows) || name == "." || name == ".." {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    let numbered = ["COM", "LPT"].iter().any(|port| {
+        stem.strip_prefix(port).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)))
+    });
+    name.contains(|c: char| c.is_control() || ":<>\"|?*".contains(c))
+        || name.ends_with(['.', ' '])
+        || numbered
+        || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
 }
 
 pub fn visible_at(abs: &Path) -> bool {
@@ -214,22 +274,53 @@ pub fn secret_reason(abs: &Path, rel: &str) -> Option<String> {
         if part.is_empty() {
             continue;
         }
+        if odd_name(part) {
+            return Some(format!("Not part of the grant: {part} is not a plain file name on Windows."));
+        }
         let parent = if i > 0 { Some(parts[i - 1]) } else { None };
         if let Some(why) = secret_name(part, parent) {
             return Some(format!("Not part of the grant: {why}."));
         }
     }
-    in_keyrings(abs).then(|| format!("Not part of the grant: {} holds credentials.", abs.display()))
+    in_keyrings(abs).then(|| format!("Not part of the grant: {} holds credentials.", crate::paths::shown(abs).display()))
 }
 
 /// Where the desktop keeps its passwords.
+#[cfg(windows)]
 fn in_keyrings(abs: &Path) -> bool {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return false };
+    if !abs.components().any(|part| part.as_os_str().eq_ignore_ascii_case("AppData")) {
+        return false;
+    }
+    let Some(home) = crate::paths::home_dir() else { return false };
+    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    let abs = lower(abs);
+    // Paths arrive resolved, and the home folder can itself be a link.
+    [fs::canonicalize(&home).unwrap_or_default(), home].iter().any(|home| KEYRINGS.iter().any(|dir| abs.starts_with(lower(&home.join("AppData").join(dir)))))
+}
+
+/// Where the desktop keeps its passwords.
+#[cfg(unix)]
+fn in_keyrings(abs: &Path) -> bool {
+    let Some(home) = crate::paths::home_dir() else { return false };
     // Paths arrive resolved, and the home folder can itself be a link.
     abs.ancestors().any(|dir| dir.ends_with(KEYRINGS)) && [fs::canonicalize(&home).unwrap_or_default(), home].iter().any(|home| abs.starts_with(home.join(KEYRINGS)))
 }
 
 fn secret_name(name: &str, parent: Option<&str>) -> Option<String> {
+    if cfg!(windows) {
+        // Shown as it is spelled, compared as Windows compares it.
+        let lower = name.to_lowercase();
+        let named = secret_spelled(&lower, parent.map(str::to_lowercase).as_deref()).map(|why| match why.strip_prefix(&lower) {
+            Some(rest) => format!("{name}{rest}"),
+            None => why,
+        });
+        // Git for Windows and curl read `_netrc`, and PuTTY keeps keys in `.ppk`.
+        return named.or_else(|| (lower == "_netrc" || lower.ends_with(".ppk")).then(|| format!("{name} holds credentials")));
+    }
+    secret_spelled(name, parent)
+}
+
+fn secret_spelled(name: &str, parent: Option<&str>) -> Option<String> {
     if SECRET_DIRS.contains(&name) {
         return Some(format!("{name} holds credentials"));
     }
@@ -295,7 +386,7 @@ fn normalize(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use crate::perms::symlink;
 
     fn temp(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -483,14 +574,14 @@ mod tests {
     fn an_extra_folder_is_read_and_never_written() {
         let dir = temp("extra");
         let project = dir.join("project");
-        let also = fs::canonicalize(&dir).unwrap().join("also");
+        let also = crate::paths::shown(&fs::canonicalize(&dir).unwrap()).join("also");
         for rel in ["lib/shared.ts", "node_modules/x.js", ".env"] {
             put(&also, rel);
         }
         let grant = Grant::open(&project, "edit", &[also.clone()]).unwrap();
-        let shared = also.join("lib/shared.ts").display().to_string();
+        let shared = also.join("lib").join("shared.ts").display().to_string();
         assert_eq!(allowed(grant.resolve(&shared), "shared").1, shared);
-        assert_eq!(grant.name_for(&also.join("lib/shared.ts")), shared);
+        assert_eq!(grant.name_for(&also.join("lib").join("shared.ts")), shared);
         denied(grant.resolve(&also.join("node_modules/x.js").display().to_string()), "its dependencies");
         denied(grant.resolve(&also.join(".env").display().to_string()), "its credentials");
         assert!(denied(grant.resolve("../outside.txt"), "outside").contains("folders the grant names"));
@@ -500,9 +591,77 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_own_passwords_are_not_listed_or_searched() {
+        let home = crate::paths::home_dir().unwrap();
+        for dir in ["AppData/Roaming/Microsoft/Credentials", "appdata/local/microsoft/vault/x", "AppData/Roaming/GitHub CLI/hosts.yml"] {
+            assert!(!visible_at(&home.join(dir)), "{dir}");
+            assert!(!visible_at(&fs::canonicalize(&home).unwrap().join(dir)), "{dir}");
+        }
+        assert!(visible_at(&home.join("AppData/Roaming/Microsoft/Windows")));
+        assert!(visible_at(Path::new(r"C:\work\AppData\Roaming\Microsoft\Vault")));
+    }
+
+    /// Every way Windows has of spelling a name that is kept out.
+    #[cfg(windows)]
+    #[test]
+    fn another_spelling_of_a_kept_out_name_is_refused_too() {
+        let dir = temp("spelling");
+        let project = dir.join("project");
+        for rel in [".env", ".git/config", "node_modules/dep/index.js", ".ssh/known", "src/_netrc", "src/login.PPK"] {
+            put(&project, rel);
+        }
+        let grant = Grant::open(&project, "edit", &[]).unwrap();
+        for path in [
+            ".ENV", ".env.", ".env ", ".env::$DATA", ".env:hidden", "ENV~1", ".GIT/config", ".Git\\config", ".git./config", ".git::$INDEX_ALLOCATION/config",
+            "GIT~1/config", "NODE_MODULES/dep/index.js", ".SSH/known", "src/../.ENV", "src/_netrc", "src/login.PPK",
+        ] {
+            for resolved in [grant.resolve(path), grant.resolve_for_write(path)] {
+                // A disk can have short names turned off, and then there is no such file.
+                let what = match resolved {
+                    Resolved::Ok { path, .. } => path,
+                    Resolved::Err { .. } => continue,
+                };
+                assert!(path.contains('~') && !what.exists(), "{path} gave {}", what.display());
+            }
+        }
+        for path in [".ENV", ".Env.local", ".GIT/hooks/pre-commit", ".Ssh/id", "sub/.NPMRC", "Dist/x", "src/a.ts:hidden", "src/new.ts::$DATA", "src/new.ts.", "src/new.ts ", "NUL", "src/aux.txt", "com1", "LPT¹.log"] {
+            denied(grant.resolve_for_write(path), path);
+        }
+        assert!(denied(grant.resolve(".ENV"), ".ENV").to_lowercase().contains(".env holds credentials"));
+        for path in ["src/console.ts", "src/common.ts", "src/auxiliary.ts", "src/com10.ts"] {
+            allowed(grant.resolve_for_write(path), path);
+        }
+        // What is there is known by its real name, however it was asked for.
+        for path in ["SRC/A.TS", "src/a.ts::$DATA"] {
+            assert_eq!(allowed(grant.resolve_for_write(path), path).1, "src/a.ts");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Looking would sign in to the other computer, so the answer has to come
+    /// at once and has to be a refusal, not "no such path".
+    #[cfg(windows)]
+    #[test]
+    fn a_path_on_another_computer_is_refused_without_looking() {
+        let dir = temp("unc");
+        let grant = Grant::open(&dir.join("project"), "edit", &[]).unwrap();
+        let started = std::time::Instant::now();
+        for path in [r"\\192.0.2.1\share\a", "//192.0.2.1/share/a", r"\\?\UNC\192.0.2.1\share\a", r"\\.\PhysicalDrive0", r"\\.\pipe\x"] {
+            denied(grant.resolve(path), path);
+            denied(grant.resolve_for_write(path), path);
+        }
+        assert!(started.elapsed().as_millis() < 500, "{:?}", started.elapsed());
+        let inside = fs::canonicalize(dir.join("project/src/a.ts")).unwrap().display().to_string();
+        allowed(grant.resolve(&inside), &inside);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn the_desktops_passwords_are_not_listed_or_searched() {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let home = crate::paths::home_dir().unwrap();
         assert!(!visible_at(&home.join(".local/share/keyrings")));
         assert!(!visible_at(&home.join(".local/share/keyrings/login.keyring")));
         assert!(visible_at(Path::new("/srv/project/keyrings")));

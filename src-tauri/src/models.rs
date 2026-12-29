@@ -9,6 +9,20 @@ use std::time::UNIX_EPOCH;
 
 const MAX_DEPTH: u32 = 4;
 
+/// `models` and `Models` are one folder on Windows, and llama.cpp keeps its
+/// downloads with the other programs' data there.
+#[cfg(windows)]
+pub fn default_model_dirs() -> Vec<PathBuf> {
+    let Some(home) = crate::paths::home_dir() else { return vec![] };
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|dir| dir.is_absolute());
+    vec![
+        local.unwrap_or_else(|| home.join("AppData").join("Local")).join("llama.cpp"),
+        home.join(".cache").join("huggingface").join("hub"),
+        home.join("models"),
+    ]
+}
+
+#[cfg(unix)]
 pub fn default_model_dirs() -> Vec<PathBuf> {
     let home = std::env::var("HOME").unwrap_or_default();
     vec![
@@ -177,7 +191,7 @@ fn pair_projectors(entries: Vec<ModelEntryView>) -> Vec<ModelEntryView> {
 }
 
 fn directory_of(path: &str) -> &str {
-    path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or("")
+    path.rsplit_once(std::path::is_separator).map(|(dir, _)| dir).unwrap_or("")
 }
 
 fn stripped_name(file_name: &str) -> String {

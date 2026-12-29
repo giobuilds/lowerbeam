@@ -76,7 +76,7 @@ pub fn read(grant: &Grant, budget: usize) -> Option<Notes> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    use crate::perms::symlink;
 
     #[test]
     fn notes_are_read_through_the_grant_once_each_and_cut_to_the_budget() {

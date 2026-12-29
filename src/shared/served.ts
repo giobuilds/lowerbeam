@@ -1,3 +1,4 @@
+import { fileName } from './paths.js'
 import type { ServedModel, ServerStatus } from './types.js'
 
 /**
@@ -12,8 +13,7 @@ import type { ServedModel, ServerStatus } from './types.js'
 
 /** The name a model goes by in requests: its file name without the extension. */
 export function modelIdOf(path: string): string {
-  const base = path.split('/').pop() ?? path
-  return base.replace(/\.gguf$/i, '')
+  return fileName(path).replace(/\.gguf$/i, '')
 }
 
 /** Every model the running server answers for. Empty when nothing is running. */

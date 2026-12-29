@@ -12,7 +12,8 @@
 
 use crate::local::{http_get, http_post_json, probe_health};
 use crate::logs::now_ms;
-use crate::supervisor::{build_args, kill_group, pick_free_port};
+use crate::process::{kill_group, spawn_group, SIGKILL};
+use crate::supervisor::{build_args, pick_free_port};
 use crate::types::{BinaryInfo, LaunchConfig};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
@@ -151,12 +152,7 @@ pub fn launch_server(binary: &BinaryInfo) -> impl Fn(&LaunchConfig, &dyn Fn(&str
         let port = pick_free_port()?;
         let mut cmd = Command::new(&binary.path);
         cmd.args(build_args(config, port, binary, None, None)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        let mut child = cmd.spawn().map_err(|e| format!("could not start llama-server: {e}"))?;
+        let mut child = spawn_group(&mut cmd).map_err(|e| format!("could not start llama-server: {e}"))?;
         let last = Arc::new(Mutex::new(String::new()));
         if let Some(stderr) = child.stderr.take() {
             let last = last.clone();
@@ -170,7 +166,7 @@ pub fn launch_server(binary: &BinaryInfo) -> impl Fn(&LaunchConfig, &dyn Fn(&str
         }
         let base_url = format!("http://127.0.0.1:{port}");
         let stop = move |mut child: Child| {
-            kill_group(child.id(), libc::SIGKILL);
+            kill_group(child.id(), SIGKILL);
             let _ = child.wait();
         };
         let deadline = Instant::now() + READY_TIMEOUT;

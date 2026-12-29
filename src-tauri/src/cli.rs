@@ -334,7 +334,7 @@ pub fn pick_profile(profiles: &[Value], model: Option<&str>) -> Option<Value> {
         .find(|profile| {
             let name = text(profile, "modelName").to_lowercase();
             let path = text(profile, "modelPath");
-            name == needle || path == model || path.to_lowercase().ends_with(&format!("/{needle}"))
+            name == needle || path == model || crate::paths::ends_in(path, model)
         })
         .cloned()
 }

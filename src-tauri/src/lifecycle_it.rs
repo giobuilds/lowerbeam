@@ -1,7 +1,8 @@
-#![cfg(test)]
+#![cfg(all(test, unix))]
 
 use crate::local::probe_health;
-use crate::supervisor::{is_alive, Supervisor};
+use crate::process::is_alive;
+use crate::supervisor::Supervisor;
 use crate::types::{BinaryInfo, LaunchConfig};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

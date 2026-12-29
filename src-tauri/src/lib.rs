@@ -6,6 +6,8 @@ mod cli;
 mod chat_stream;
 mod commands;
 mod context_menu;
+#[cfg(windows)]
+mod console;
 mod conversations;
 mod decide;
 mod edit_match;
@@ -35,8 +37,11 @@ mod moe_fit;
 mod nav;
 mod network;
 mod paths;
+#[cfg_attr(windows, path = "pdf_unsupported.rs")]
 mod pdf;
+mod perms;
 mod probe;
+mod process;
 mod profiles;
 mod project_git;
 mod project_notes;
@@ -53,6 +58,7 @@ mod speed;
 mod quit;
 mod runtime;
 mod settings;
+#[cfg_attr(windows, path = "signals_windows.rs")]
 mod signals;
 mod supervisor;
 mod types;
@@ -101,6 +107,10 @@ pub fn run() {
     // Help and a bad invocation come first, before the data folder is touched
     // or the lock is taken, so they work while the app is open.
     let command = cli::parse_cli(&args);
+    #[cfg(windows)]
+    if matches!(command, cli::Cli::Help(_) | cli::Cli::Error { .. } | cli::Cli::Run(_) | cli::Cli::Serve(_)) {
+        console::use_the_terminal();
+    }
     match &command {
         cli::Cli::Help(which) => {
             println!("{}", cli::help_for(*which));

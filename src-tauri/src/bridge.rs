@@ -28,12 +28,15 @@ impl<T> BridgeOk<T> {
     }
 }
 
+/// What draws the window.
+pub const WEBVIEW: &str = if cfg!(windows) { "WebView2" } else { "WebKitGTK" };
+
 pub fn shell_info_value() -> ShellInfo {
     ShellInfo {
         shell: "tauri".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         tauri: "2".into(),
-        webview: "WebKitGTK".into(),
+        webview: WEBVIEW.into(),
         runtime: "none".into(),
         ping: "pong".into(),
     }
@@ -63,7 +66,7 @@ mod tests {
         assert_eq!(res.value.ping, "pong");
         assert_eq!(res.value.version, env!("CARGO_PKG_VERSION"));
         assert_eq!(res.value.tauri, "2");
-        assert_eq!(res.value.webview, "WebKitGTK");
+        assert_eq!(res.value.webview, WEBVIEW);
         assert_eq!(res.value.runtime, "none");
 
         let json = serde_json::to_value(&res).expect("shell_info serializes");

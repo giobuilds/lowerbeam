@@ -14,6 +14,7 @@ import { ProfileBadge } from '../components/ProfileBadge.js'
 import { SharedProfileNote } from '../components/SharedProfileNote.js'
 import { ManagedBuildRow, OfficialBuild, OfficialUpdate } from '../components/OfficialBuild.js'
 import { managedLabel, showFirstRunOffer } from '@shared/llamaOffer.js'
+import { fileName } from '@shared/paths.js'
 
 /** Phases in which a new launch must not be attempted. */
 const LIVE_PHASES = new Set(['starting', 'loading', 'ready', 'degraded', 'stopping'])
@@ -718,7 +719,7 @@ function RouterSetup({ disabled }: { disabled: boolean }): React.JSX.Element {
             <div key={m.path}>
               <label className="flex items-baseline gap-2 text-[11px]" title={m.path}>
                 <input type="checkbox" disabled={disabled} checked={chosen.models.includes(m.path)} onChange={() => toggle(m.path)} />
-                <span className="min-w-0 flex-1 truncate text-slate-200">{m.path.split('/').pop()}</span>
+                <span className="min-w-0 flex-1 truncate text-slate-200">{fileName(m.path)}</span>
                 {planned && (
                   <span className="shrink-0 text-muted">
                     {planned.error ? planned.error : chosen.embed.includes(m.path) ? 'CPU' : mib(planned.totalMiB)}
@@ -895,7 +896,7 @@ function ProjectorPlacement({ disabled, projectorMiB }: { disabled: boolean; pro
         </select>
       </div>
       <p className="mt-0.5 truncate text-[11px] text-muted" title={draft.mmprojPath}>
-        {draft.mmprojPath.split('/').pop()}
+        {fileName(draft.mmprojPath)}
       </p>
       <p className="mt-0.5 text-[11px] leading-snug text-muted">
         Lets the model read images; without it the model still loads, but silently text-only.{' '}

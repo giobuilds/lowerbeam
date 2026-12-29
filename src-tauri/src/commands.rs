@@ -150,7 +150,7 @@ pub fn app_about() -> Value {
         "name": "Lowerbeam",
         "version": env!("CARGO_PKG_VERSION"),
         "electron": format!("Tauri {}", tauri::VERSION),
-        "chrome": "WebKitGTK",
+        "chrome": crate::bridge::WEBVIEW,
         "node": "none"
     }))
 }

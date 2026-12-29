@@ -24,6 +24,7 @@ import { servedModel } from '@shared/served.js'
 import { StatusBadge } from './components/StatusBadge.js'
 import { NetworkBadge } from './components/NetworkBadge.js'
 import { InstalledModels } from './components/InstalledModels.js'
+import { fileName } from '@shared/paths.js'
 
 type Tab = 'chat' | 'server' | 'models' | 'tuning' | 'coding'
 
@@ -157,7 +158,7 @@ export default function App(): React.JSX.Element {
         <div className="ml-auto flex items-center gap-3 text-[11px] text-muted">
           {status?.phase === 'ready' && status.config?.modelPath && (
             <span className="max-w-[22rem] truncate" title={status.config.modelPath}>
-              {status.config.modelPath.split('/').pop()}
+              {fileName(status.config.modelPath)}
             </span>
           )}
           {status?.phase === 'ready' && status.router && <ModelPicker />}

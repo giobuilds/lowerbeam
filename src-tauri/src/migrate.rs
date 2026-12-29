@@ -5,10 +5,10 @@
 //! working.
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::atomic::{write_file_atomic, PRIVATE_FILE};
+use crate::perms::set_mode;
 
 const LEGACY_DIRECTORY_NAMES: &[&str] = &["llama-gui"];
 pub const MIGRATION_MARKER: &str = ".migrated-from";
@@ -37,7 +37,7 @@ pub fn migrate_legacy_user_data(user_data: &Path) -> Option<PathBuf> {
         }
         let marker = user_data.join(MIGRATION_MARKER);
         let _ = write_file_atomic(&marker, &legacy.to_string_lossy());
-        let _ = fs::set_permissions(&marker, std::fs::Permissions::from_mode(PRIVATE_FILE));
+        let _ = set_mode(&marker, PRIVATE_FILE);
         return Some(legacy);
     }
     None

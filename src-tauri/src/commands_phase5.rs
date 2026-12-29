@@ -145,7 +145,7 @@ pub async fn coding_start(state: State<'_, AppState>, req: Value) -> Result<Valu
         let model = if status.router.is_some() {
             served.id.clone()
         } else {
-            served.model_path.rsplit('/').next().unwrap_or("model").to_string()
+            crate::paths::file_name(&served.model_path).to_string()
         };
         let (run, identity) = runtime.coding.start(
             req.clone(),

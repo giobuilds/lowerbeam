@@ -72,7 +72,7 @@ export function InstalledModels(): React.JSX.Element {
 
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {sorted.map((model) => {
-          const folder = model.path.slice(0, model.path.length - model.fileName.length).replace(/\/$/, '')
+          const folder = model.path.slice(0, model.path.length - model.fileName.length).replace(/[\\/]$/, '')
           const confirming = pending === model.path
           return (
             <li key={model.path} className="border-b border-edge/60 px-3 py-2">

@@ -101,7 +101,7 @@ pub fn managed_directory(root: &Path, llama_path: &str) -> Result<PathBuf, Strin
     let path = Path::new(llama_path);
     let dir = path.parent().ok_or_else(|| "Refused to use that folder.".to_string())?;
     let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    if path.file_name().and_then(|s| s.to_str()) != Some("llama") || !is_managed_dir(name) {
+    if path.file_name().and_then(|s| s.to_str()) != Some(crate::probe::exe("llama").as_str()) || !is_managed_dir(name) {
         return Err("Refused to use that folder.".into());
     }
     let info = fs::symlink_metadata(dir).map_err(|_| "Refused to use that folder.".to_string())?;

@@ -115,18 +115,21 @@ impl SensorIo for HostSensorIo {
     }
 }
 
+/// `pci.device_id` is the maker and the device in one, and stands in for a
+/// `pci.vendor_id` too: drivers that do not know that name refuse it all.
 fn nvidia_smi_args() -> Vec<String> {
     vec![
-        "--query-gpu=temperature.gpu,power.draw,power.limit,clocks.sm,clocks.max.sm,clocks_event_reasons.sw_power_cap,clocks_event_reasons.hw_thermal_slowdown,pci.vendor_id,pci.device_id,memory.total,name".into(),
+        "--query-gpu=temperature.gpu,power.draw,power.limit,clocks.sm,clocks.max.sm,clocks_event_reasons.sw_power_cap,clocks_event_reasons.hw_thermal_slowdown,pci.device_id,pci.device_id,memory.total,name".into(),
         "--format=csv,noheader,nounits".into(),
     ]
 }
 
 fn run_tool(bins: &[&str], args: &[impl AsRef<str>]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
-    for bin in bins {
+    // On Windows `/usr/bin` is a folder anyone on the computer may make.
+    for bin in bins.iter().filter(|bin| !cfg!(windows) || !bin.contains('/')) {
         let mut cmd = Command::new(bin);
-        cmd.args(&args);
+        crate::process::quiet(&mut cmd).args(&args);
         if let Ok(output) = wait_timeout(cmd, Duration::from_millis(2500)) {
             if output.status.success() || !output.stdout.is_empty() {
                 return Some(String::from_utf8_lossy(&output.stdout).into_owned());
@@ -366,14 +369,15 @@ pub fn parse_nvidia_smi(text: &str) -> Vec<GpuSensor> {
         let power_limit_w = optional_number(&cols[2]);
         let clock_mhz = optional_number(&cols[3]);
         let clock_max_mhz = optional_number(&cols[4]);
+        let (vendor_id, device_id) = nvidia_ids(&cols[7], &cols[8]);
         if temp_c.is_none() && power_w.is_none() && clock_mhz.is_none() {
             continue;
         }
         sensors.push(GpuSensor {
             id: format!("nvidia{}", sensors.len()),
             vendor: "nvidia".into(),
-            vendor_id: parse_pci_id(Some(&cols[7])),
-            device_id: parse_pci_id(Some(&cols[8])),
+            vendor_id,
+            device_id,
             name: if name.is_empty() { None } else { Some(name) },
             vram_mi_b: optional_number(&cols[9]),
             temp_c,
@@ -395,6 +399,15 @@ pub fn parse_nvidia_smi(text: &str) -> Vec<GpuSensor> {
         });
     }
     sensors
+}
+
+/// `0x1D0110DE` is device 1d01 from maker 10de.
+fn nvidia_ids(vendor: &str, device: &str) -> (Option<String>, Option<String>) {
+    let both = device.trim().trim_start_matches("0x").trim_start_matches("0X");
+    match u32::from_str_radix(both, 16) {
+        Ok(id) if id > 0xffff => (Some(format!("0x{:04x}", id & 0xffff)), Some(format!("0x{:04x}", id >> 16))),
+        _ => (parse_pci_id(Some(vendor)), parse_pci_id(Some(device))),
+    }
 }
 
 pub fn parse_rocm_vram_mib(text: &str) -> Option<f64> {
@@ -604,6 +617,12 @@ mod tests {
         assert_eq!(sensors.len(), 1);
         assert_eq!(sensors[0].vram_mi_b, Some(8192.0));
         assert_eq!(sensors[0].name.as_deref(), Some("NVIDIA GeForce RTX 3070"));
+        assert_eq!((sensors[0].vendor_id.as_deref(), sensors[0].device_id.as_deref()), (Some("0x10de"), Some("0x2484")));
+        // As driver 560 answers, for a card with no power reading.
+        let row = "29, [N/A], 30.00, 607, 1911, Not Active, Not Active, 0x1D0110DE, 0x1D0110DE, 2048, NVIDIA GeForce GT 1030";
+        let sensors = parse_nvidia_smi(row);
+        assert_eq!((sensors[0].vendor_id.as_deref(), sensors[0].device_id.as_deref()), (Some("0x10de"), Some("0x1d01")));
+        assert_eq!((sensors[0].temp_c, sensors[0].power_w), (Some(29.0), None));
     }
 
     #[test]

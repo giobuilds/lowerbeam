@@ -18,7 +18,7 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// What git printed, or the first line of why it failed.
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let mut child = Command::new("git")
+    let mut child = crate::process::quiet(&mut Command::new("git"))
         .arg("-C")
         .arg(root)
         // Paths are names, not patterns: `[id].tsx` is one file.

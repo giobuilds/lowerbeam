@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { folderOf } from './paths.js'
 import { KV_CACHE_TYPES, DEFAULT_LAUNCH_CONFIG, type KvCacheType, type LaunchConfig } from './types.js'
 
 /**
@@ -411,9 +412,8 @@ export function measurementIssueUrl(fields: {
 
 /** True when the directory of a model path is not in the URL. The file name may be. */
 export function urlHidesPath(url: string, modelPath: string): boolean {
-  const slash = modelPath.lastIndexOf('/')
-  if (slash <= 0) return true
-  return !url.includes(modelPath.slice(0, slash))
+  const folder = folderOf(modelPath)
+  return folder === '' || !url.includes(folder)
 }
 
 export function describeGpu(input: {

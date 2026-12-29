@@ -7,6 +7,10 @@ live in `~/.config/Lowerbeam`.
 `XDG_CONFIG_HOME` and `LOWERBEAM_DATA_DIR` move the data folder. Files are
 created 0600 and folders 0700.
 
+Windows is not supported yet. A build made there keeps its data in
+`%LOCALAPPDATA%\Lowerbeam\Data`, which only `LOWERBEAM_DATA_DIR` moves, and
+leaves who may read it to the folder it is in.
+
 ## Fedora (GNOME on Wayland)
 
 ```bash
