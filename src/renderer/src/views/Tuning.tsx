@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { PRESETS, fastest, useBenchStore } from '../state/benchStore.js'
 import { useServerStore } from '../state/serverStore.js'
 import type { BenchResult, MachineProfileView } from '@shared/types.js'
+import { fileName } from '@shared/paths.js'
 
 const ts = (n: number): string => n.toLocaleString(undefined, { maximumFractionDigits: 1 })
 
@@ -57,7 +58,7 @@ export function Tuning(): React.JSX.Element {
         <div className="rounded border border-edge bg-ink/60 p-2 text-[11px]">
           <span className="text-muted">Model: </span>
           <span className="text-slate-200">
-            {model ? model.split('/').pop() : 'none selected'}
+            {model ? fileName(model) : 'none selected'}
           </span>
         </div>
 

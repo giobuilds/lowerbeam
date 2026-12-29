@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import type { AddressInfo } from 'node:net'
 import { createServer } from 'node:net'
+import { fileURLToPath } from 'node:url'
 import { missingFacts } from '@context/answerability.js'
 import { compactionRecord, extractSpeech, parseSpeech, speechInstruction, speechPrompt, speechText } from '@context/speech.js'
 import type { ChatMessageView, ConversationView } from '@shared/types.js'
@@ -92,7 +93,7 @@ console.log('\nfilling the form on a server')
   await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()))
   const port = (probe.address() as AddressInfo).port
   await new Promise<void>((resolve) => probe.close(() => resolve()))
-  const fixture = new URL('../fixtures/fake-llama.mjs', import.meta.url).pathname
+  const fixture = fileURLToPath(new URL('../fixtures/fake-llama.mjs', import.meta.url))
   const child: ChildProcess = spawn(process.execPath, [fixture, '--port', String(port), '--model', 'fake.gguf'], {
     env: { ...process.env, FAKE_LOAD_MS: '20' },
     stdio: 'ignore'

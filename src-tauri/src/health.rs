@@ -2,7 +2,8 @@
 
 use crate::local::{http_post_json, probe_health};
 use crate::logs::now_ms;
-use crate::supervisor::{is_alive, kill_group, pick_free_port};
+use crate::process::{is_alive, kill_group, spawn_group, SIGKILL};
+use crate::supervisor::pick_free_port;
 use crate::types::{BinaryInfo, HealthCheckResult, HealthStep};
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -87,12 +88,7 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
     }
     let mut cmd = Command::new(&binary.path);
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn_group(&mut cmd) {
         Ok(child) => child,
         Err(err) => return fail(steps, err.to_string()),
     };
@@ -108,7 +104,7 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
     record("spawn", true, format!("pid {pid} on port {port}"), &mut steps, &mut mark);
 
     let stop = |pid: u32| {
-        kill_group(pid, libc::SIGKILL);
+        kill_group(pid, SIGKILL);
     };
 
     let deadline = Instant::now() + Duration::from_secs(120);

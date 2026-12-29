@@ -29,8 +29,13 @@ console.log('the sums cover the AppImage, the RPM and the deb')
   rmSync(dir, { recursive: true, force: true })
 }
 
-console.log('\na signature has to be from the release key')
-{
+// Releases are signed on Linux. The gpg that comes with Git for Windows takes
+// other paths than Node's, so on Windows only the sums above are checked.
+const signs = process.platform !== 'win32'
+if (!signs) console.log('\nsigning is not checked on Windows')
+
+if (signs) console.log('\na signature has to be from the release key')
+if (signs) {
   const passphrase = 'test-passphrase'
   const make = (uid: string) => {
     const homedir = mkdtempSync(join(tmpdir(), 'lowerbeam-gpg-'))
@@ -62,8 +67,8 @@ console.log('\na signature has to be from the release key')
   rmSync(dir, { recursive: true, force: true })
 }
 
-console.log('\na rehearsal can sign with a key that is not the release key')
-{
+if (signs) console.log('\na rehearsal can sign with a key that is not the release key')
+if (signs) {
   const passphrase = 'rehearsal-passphrase'
   const homedir = mkdtempSync(join(tmpdir(), 'lowerbeam-rehearsal-'))
   chmodSync(homedir, 0o700)

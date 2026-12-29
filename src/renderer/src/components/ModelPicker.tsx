@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { ModelEntryView } from '@shared/types.js'
+import { fileName } from '@shared/paths.js'
 import { useServerStore } from '../state/serverStore.js'
 
 const gb = (bytes: number): string => `${(bytes / 1e9).toFixed(2)} GB`
@@ -78,7 +79,7 @@ export function ModelPicker({ disabled }: { disabled: boolean }): React.JSX.Elem
             </div>
           </>
         ) : selected ? (
-          <span className="truncate text-slate-300">{selected.split('/').pop()}</span>
+          <span className="truncate text-slate-300">{fileName(selected)}</span>
         ) : (
           <span className="text-muted">Choose a model…</span>
         )}

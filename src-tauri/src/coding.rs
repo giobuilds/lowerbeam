@@ -5,6 +5,7 @@ use crate::atomic::{ensure_private_dir, PRIVATE_FILE};
 use crate::conversations::{now_ms, uuid_v4};
 use crate::edit_match::{common_indent, level_note, locate, reindent, uniform_leading_delta};
 use crate::grant::{visible_at, Grant, Resolved};
+use crate::perms::OpenOptionsExt;
 use crate::project_git;
 use crate::repeat_guard::RepeatGuard;
 use crate::work_check::WorkCheck;
@@ -15,7 +16,6 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -299,6 +299,8 @@ impl CodingSupervisor {
         }
         check_supported(&req)?;
         let id = uuid_v4();
+        // The run's record and its copy both keep this, and are compared later.
+        let project_root = crate::paths::shown(&project_root);
         let project_text = project_root.to_string_lossy().into_owned();
         let mut grant_root = project_text.clone();
         if req.mode == "edit" || req.mode == "run" {
@@ -830,7 +832,7 @@ impl CodingSupervisor {
             }
             *measuring = Some(abort.clone());
         }
-        let model = on.model_path.rsplit('/').next().unwrap_or("model").to_string();
+        let model = crate::paths::file_name(&on.model_path).to_string();
         let progress = json!({
             "state": "running",
             "sha256": found["sha256"],
@@ -2194,7 +2196,7 @@ fn pending_commits(events: &[Value]) -> Vec<String> {
 
 pub fn git_state(root: &Path) -> Value {
     let git = |args: &[&str]| {
-        Command::new("git")
+        crate::process::quiet(&mut Command::new("git"))
             .args(["-C", &root.to_string_lossy(), "-c", "core.hooksPath=/dev/null"])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -2303,6 +2305,26 @@ mod tests {
         panic!("coding turn did not finish");
     }
 
+    /// An apply that commits looks both up, and refuses when they differ.
+    #[test]
+    fn a_run_and_its_copy_name_the_project_alike() {
+        let base = scratch("same-name");
+        let project = base.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let (url, _done) = scripted_model(Arc::new(|path, _| {
+            if path == "/props" { return (200, json!({"default_generation_settings":{"n_ctx":4096}})); }
+            (200, json!({"choices":[{"message":{"role":"assistant","content":"Done."},"finish_reason":"stop"}]}))
+        }));
+        let sup = Arc::new(CodingSupervisor::open(base.join("data/coding")));
+        let req: CodingStartRequest = serde_json::from_value(json!({"projectRoot":project,"task":"t","mode":"edit"})).unwrap();
+        let (run, _) = sup.start(req, url, None, "mock".into(), None).unwrap();
+        await_turn(&sup, &run.id);
+        let copy = Workspace::open(&sup.workspace_path(&run.id).unwrap()).unwrap();
+        assert_eq!(copy.manifest.project_root, run.project_root);
+        assert!(!run.project_root.starts_with(r"\\?"), "{}", run.project_root);
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn conversation_survives_restart_and_delivers_only_its_own_history() {
         let base = scratch("conversation");
@@ -2376,7 +2398,7 @@ mod tests {
 
     #[test]
     fn pending_edit_must_be_reviewed_before_another_edit_in_the_conversation() {
-        let base = scratch("conversation-pending");
+        let base = fs::canonicalize(scratch("conversation-pending")).unwrap();
         let project = base.join("project");
         fs::create_dir_all(&project).unwrap();
         fs::write(project.join("note"), "old").unwrap();
@@ -2433,7 +2455,7 @@ mod tests {
             let dir = base.join("data/coding");
             let f = Self { project: project.clone(), sup: CodingSupervisor::open(dir.clone()), base };
             f.git(&["init", "-q", "-b", "main"]);
-            for (key, value) in [("user.name", "Test"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+            for (key, value) in [("user.name", "Test"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")] {
                 f.git(&["config", key, value]);
             }
             f.git(&["add", "."]);
@@ -2471,7 +2493,7 @@ mod tests {
         let hook = f.project.join(".git/hooks/pre-commit");
         fs::create_dir_all(hook.parent().unwrap()).unwrap();
         fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        crate::perms::set_mode(&hook, 0o755).unwrap();
 
         let done = f.apply("one", json!({ "message": "Lowerbeam: t", "branch": "lowerbeam/one" })).unwrap();
         assert_eq!(done["commit"]["branch"], "lowerbeam/one", "{done}");
@@ -2874,7 +2896,7 @@ mod tests {
 
     #[test]
     fn search_and_list_stay_inside_the_grant() {
-        use std::os::unix::fs::symlink;
+        use crate::perms::symlink;
         let base = scratch("search-grant");
         let project = base.join("project");
         for (rel, text) in [
@@ -3061,7 +3083,7 @@ mod tests {
         for dir in [&project, &also, &outside] {
             fs::create_dir_all(dir).unwrap();
         }
-        std::os::unix::fs::symlink(outside.join("new.txt"), project.join("link.txt")).unwrap();
+        crate::perms::symlink(outside.join("new.txt"), project.join("link.txt")).unwrap();
         let grant = Grant::open(&project, "edit", &[also.clone()]).unwrap();
         for path in ["link.txt".to_string(), also.join("new.txt").display().to_string(), "../outside/new.txt".into()] {
             let out = run_agent_tool(&grant, "write_file", &json!({"path":path,"content":"x"}), "edit", &mut ToolState::default());

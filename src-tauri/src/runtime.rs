@@ -812,11 +812,7 @@ impl Runtime {
     pub fn open_official(&self, settings: &SettingsStore) -> Result<(), String> {
         let managed = managed_from_settings(&settings.current()).ok_or_else(|| "No official build is installed.".to_string())?;
         let dir = managed_directory(&llama_root(&self.data_dir), &managed.path)?;
-        std::process::Command::new("xdg-open")
-            .arg(dir)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
+        crate::nav::open_in_desktop(dir)
     }
 
     pub fn pick_binary(&self, settings: &SettingsStore) -> Result<Option<BinarySelection>, String> {

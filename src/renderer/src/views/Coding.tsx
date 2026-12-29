@@ -8,6 +8,7 @@ import { servedModel } from '@shared/served.js'
 import { renderMarkdown } from '../api/markdown.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
 import { codingContext } from '@shared/codingContext.js'
+import { fileName, shortPath } from '@shared/paths.js'
 
 /** A project conversation is a sequence of independent, journalled runs. */
 export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Element {
@@ -50,7 +51,7 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
   // The model a run would use: in a router, the one picked in the header.
   const modelPath = useServerStore((s) => (s.status?.phase === 'ready' ? (servedModel(s.status, s.activeModel)?.modelPath ?? null) : null))
   const window_ = useServerStore((s) => (s.status?.phase === 'ready' ? (servedModel(s.status, s.activeModel)?.contextPerSlot ?? null) : null))
-  const modelName = modelPath?.split('/').pop() ?? null
+  const modelName = modelPath ? fileName(modelPath) : null
   // Whenever a different model is ready, or its window becomes known, ask the record about it.
   useEffect(() => {
     void loadCapability()
@@ -68,7 +69,7 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
             title={project ?? 'Choose a project folder'}
             className="mt-1 w-full truncate rounded border border-edge px-2 py-1 text-left text-xs text-slate-200 hover:border-accent"
           >
-            {project ? project.split('/').slice(-2).join('/') : 'Choose a folder…'}
+            {project ? shortPath(project) : 'Choose a folder…'}
           </button>
           <button type="button" disabled={!project || starting} onClick={() => void newConversation()}
             className="mt-3 w-full rounded-md border border-edge px-3 py-1.5 text-xs hover:border-accent hover:text-accent disabled:opacity-40">
@@ -83,7 +84,7 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
             const selected = project === root
             const working = group.some((conversation) => conversation.runs.some((run) => run.outcome === 'running'))
             const listId = `coding-project-conversations-${index}`
-            const label = root.split('/').slice(-2).join('/')
+            const label = shortPath(root)
             return (
               <div key={root} className="border-b border-edge">
                 <button
@@ -373,7 +374,7 @@ function TermsRow({ disabled }: { disabled: boolean }): React.JSX.Element {
       <span className="text-[11px] text-muted">Extra read folders:</span>
       {terms.alsoRead.map((dir) => (
         <span key={dir} className="flex items-center gap-1 rounded bg-ink px-1.5 py-0.5 font-mono text-[10px] text-amber-200" title={`${dir} — readable, never written`}>
-          reads {dir.split('/').slice(-2).join('/')}
+          reads {shortPath(dir)}
           <button type="button" disabled={disabled} onClick={() => removeReadRoot(dir)} className="text-muted hover:text-rose-300" title="Remove from the grant" aria-label={`Stop granting ${dir}`}>×</button>
         </span>
       ))}

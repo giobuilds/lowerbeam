@@ -12,6 +12,7 @@ use crate::gguf::{is_later_shard, parse_gguf_header, split_shard_parts, split_sh
 use crate::network::OFFLINE_MESSAGE;
 use crate::probe::read_devices;
 use crate::settings::SettingsStore;
+use crate::perms::{NoFollow, OpenOptionsExt};
 use crate::types::BinaryInfo;
 use crate::speed::{comfort_of, estimate_speed, MachineProfile};
 use crate::vram_planner::{kv_cache_bytes, plan_vram, ComputeProfile, PlanInput};
@@ -21,7 +22,6 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -411,7 +411,7 @@ impl HfClient {
             .append(have > 0)
             .truncate(have == 0)
             .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
+            .no_follow()
             .open(part)
             .map_err(|e| e.to_string())?;
         on_progress(have);
@@ -752,7 +752,7 @@ impl DownloadManager {
         // split model by it, and the others have to be there by then.
         for slot in slots.iter().rev().filter(|slot| !slot.ready) {
             slot.must_be_free()?;
-            fs::rename(&slot.partial, &slot.path).map_err(|e| e.to_string())?;
+            crate::atomic::rename(&slot.partial, &slot.path).map_err(|e| e.to_string())?;
         }
         Ok(slots[0].path.to_string_lossy().into_owned())
     }
@@ -935,8 +935,7 @@ pub fn download_dir(settings: &SettingsStore) -> PathBuf {
     {
         return PathBuf::from(first);
     }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(home).join("models")
+    crate::paths::home_dir().unwrap_or_else(std::env::temp_dir).join("models")
 }
 
 pub fn history_from_settings(settings: &SettingsStore) -> Vec<DownloadJob> {

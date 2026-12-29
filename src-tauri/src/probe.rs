@@ -10,6 +10,11 @@ pub struct Candidate {
     pub kind: String,
 }
 
+/// The file name of a program: `llama.exe` on Windows.
+pub fn exe(name: &str) -> String {
+    format!("{name}{}", std::env::consts::EXE_SUFFIX)
+}
+
 pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
     let mut found = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -22,7 +27,16 @@ pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
             seen.insert(path.to_string());
         }
     }
-    let home = std::env::var("HOME").unwrap_or_default();
+    let home = crate::paths::home_dir().map(|home| home.display().to_string()).unwrap_or_default();
+    // On Windows `/usr/bin` is a folder anyone on the computer may make.
+    #[cfg(windows)]
+    let dirs = if home.is_empty() {
+        vec![]
+    } else {
+        // The second is where `winget install llama.cpp` puts it, and the last where Visual Studio builds it.
+        ["bin", r"AppData\Local\Microsoft\WinGet\Links", r"llama.cpp\build\bin", r"llama.cpp\build\bin\Release"].map(|dir| format!(r"{home}\{dir}")).to_vec()
+    };
+    #[cfg(unix)]
     let dirs = [
         format!("{home}/.local/bin"),
         format!("{home}/bin"),
@@ -33,7 +47,7 @@ pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
     ];
     for (name, kind) in [("llama", "unified"), ("llama-server", "llama-server")] {
         for dir in &dirs {
-            let path = Path::new(dir).join(name);
+            let path = Path::new(dir).join(exe(name));
             let path = path.to_string_lossy().into_owned();
             if !seen.contains(&path) && is_executable(&path) {
                 found.push(Candidate {
@@ -48,7 +62,7 @@ pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
 }
 
 fn guess_kind(path: &str) -> String {
-    if Path::new(path).file_name().and_then(|s| s.to_str()) == Some("llama-server") {
+    if Path::new(path).file_name().is_some_and(|name| name.eq_ignore_ascii_case(exe("llama-server"))) {
         "llama-server".into()
     } else {
         "unified".into()
@@ -73,7 +87,7 @@ fn is_executable(path: &str) -> bool {
 
 pub fn capture(bin: &str, args: &[String]) -> Result<String, String> {
     let mut cmd = Command::new(bin);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::process::quiet(&mut cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     // Drained while it runs: a help text bigger than the pipe (llama's is 66 KB)
     // otherwise blocks the binary on write until the timeout kills it.

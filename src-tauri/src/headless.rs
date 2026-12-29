@@ -357,8 +357,8 @@ pub fn run(command: &RunCommand, env: &RunEnv) -> Result<i32, String> {
         .clone()
         .or_else(|| settings.current().get("lastProject").and_then(Value::as_str).map(str::to_string))
         .ok_or("Pass --project, or open a project in the Coding tab once so this command can reuse it.")?;
-    let project = std::fs::canonicalize(&project)
-        .map_err(|_| format!("Not a folder: {project}"))?
+    let project = std::fs::canonicalize(&project).map_err(|_| format!("Not a folder: {project}"))?;
+    let project = crate::paths::shown(&project)
         .to_string_lossy()
         .into_owned();
     // What this build cannot do is refused before a model is loaded for it.
@@ -506,7 +506,7 @@ fn model_matches(status: &ServerStatus, model: &str) -> bool {
     let Some(config) = &status.config else { return status.router.is_some() };
     let needle = model.to_lowercase();
     config.model_path == model
-        || config.model_path.to_lowercase().ends_with(&format!("/{needle}"))
+        || crate::paths::ends_in(&config.model_path, model)
         || basename(&config.model_path).to_lowercase() == needle
 }
 
@@ -517,7 +517,7 @@ fn basename(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::types::BinaryInfo;

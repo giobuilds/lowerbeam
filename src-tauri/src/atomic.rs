@@ -9,10 +9,11 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+
+use crate::perms::{mode_of as mode_bits, set_mode, DirBuilderExt, OpenOptionsExt};
 
 pub const PRIVATE_FILE: u32 = 0o600;
 pub const PRIVATE_DIR: u32 = 0o700;
@@ -34,8 +35,22 @@ pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
     builder.create(path)?;
     // `mode` is masked by umask. 0700 has no group or other bits, so a usual
     // umask cannot open it, but set the mode explicitly in case it did.
-    fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_DIR))?;
+    set_mode(path, PRIVATE_DIR)?;
     Ok(())
+}
+
+/// Rename, waiting out whoever has the file open for a moment. On Windows a
+/// virus scanner reading what was just written is enough to refuse a rename.
+pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match fs::rename(from, to) {
+            Err(err) if cfg!(windows) && err.kind() == io::ErrorKind::PermissionDenied && std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Write `contents` so the file is never observed half-written.
@@ -63,15 +78,15 @@ pub fn write_file_atomic(path: &Path, contents: &str) -> io::Result<()> {
         file.write_all(contents.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        fs::set_permissions(&temporary, fs::Permissions::from_mode(PRIVATE_FILE))?;
-        fs::rename(&temporary, path)?;
+        set_mode(&temporary, PRIVATE_FILE)?;
+        rename(&temporary, path)?;
         // The rename is durable only once the directory entry is on disk.
         if let Ok(dir) = File::open(directory) {
             let _ = dir.sync_all();
         }
         // A rename keeps the temporary file's mode. Set it again on the
         // destination so replacing a 0644 file still leaves 0600.
-        fs::set_permissions(path, fs::Permissions::from_mode(PRIVATE_FILE))?;
+        set_mode(path, PRIVATE_FILE)?;
         Ok(())
     })();
 
@@ -123,10 +138,10 @@ fn visit(path: &Path, changed: &mut u32) {
     if info.file_type().is_symlink() {
         return;
     }
-    let mode = info.permissions().mode();
+    let mode = mode_bits(&info);
     if mode & 0o077 != 0 {
         let next = mode & 0o7700;
-        if fs::set_permissions(path, fs::Permissions::from_mode(next)).is_ok() {
+        if set_mode(path, next).is_ok() {
             *changed += 1;
         }
     }
@@ -145,13 +160,14 @@ fn visit(path: &Path, changed: &mut u32) {
 /// Mode bits of `path`, without the file-type bits.
 #[cfg(test)]
 pub fn mode_of(path: &Path) -> io::Result<u32> {
-    Ok(fs::metadata(path)?.permissions().mode() & 0o777)
+    Ok(mode_bits(&fs::metadata(path)?) & 0o777)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    #[cfg(unix)]
+    use crate::perms::symlink;
     use std::path::PathBuf;
     use std::thread;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -182,6 +198,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn atomic_write_is_private() {
         let root = temp_root("mode");
@@ -192,29 +209,30 @@ mod tests {
 
         let old = root.join("old.json");
         fs::write(&old, "old").unwrap();
-        fs::set_permissions(&old, fs::Permissions::from_mode(0o644)).unwrap();
+        set_mode(&old, 0o644).unwrap();
         write_file_atomic(&old, "new").unwrap();
         assert_eq!(mode_of(&old).unwrap(), 0o600);
         assert_eq!(fs::read_to_string(&old).unwrap(), "new");
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[cfg(unix)]
     #[test]
     fn tighten_removes_group_and_other_and_does_not_follow_links() {
         let root = temp_root("tighten");
         let data = root.join("userData");
         fs::create_dir_all(data.join("coding").join("ws")).unwrap();
-        fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).unwrap();
-        fs::set_permissions(data.join("coding"), fs::Permissions::from_mode(0o755)).unwrap();
+        set_mode(&data, 0o755).unwrap();
+        set_mode(data.join("coding"), 0o755).unwrap();
         let settings = data.join("settings.json");
         fs::write(&settings, "{\"localApi\":{\"apiKey\":\"k\"}}").unwrap();
-        fs::set_permissions(&settings, fs::Permissions::from_mode(0o644)).unwrap();
+        set_mode(&settings, 0o644).unwrap();
         let script = data.join("coding").join("ws").join("run.sh");
         fs::write(&script, "#!/bin/sh\n").unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        set_mode(&script, 0o755).unwrap();
         let outside = root.join("outside.txt");
         fs::write(&outside, "not ours").unwrap();
-        fs::set_permissions(&outside, fs::Permissions::from_mode(0o644)).unwrap();
+        set_mode(&outside, 0o644).unwrap();
         symlink(&outside, data.join("coding").join("link")).unwrap();
 
         let changed = tighten_tree(&data);

@@ -308,7 +308,7 @@ fn a_symlink_is_not_written_through() {
     for link in [&cut.files[0], &cut.partial_files[0]] {
         fs::write(&outside, b"mine").unwrap();
         let _ = fs::remove_file(link);
-        std::os::unix::fs::symlink(&outside, link).unwrap();
+        crate::perms::symlink(&outside, link).unwrap();
         let job = bench.get("org/one", "m.gguf");
         assert!(job.error.as_ref().is_some_and(|e| e.contains("symlink")), "{job:?}");
         assert_eq!(fs::read(&outside).unwrap(), b"mine");

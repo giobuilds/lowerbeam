@@ -1,9 +1,11 @@
 //! Official llama.cpp builds: GitHub lookup, download, checksum, safe unpack.
 //! Matches Electron's `llamaRelease.ts`. Offline mode blocks every outbound call.
 
-use crate::probe::{parse_version, probe_binary, Candidate};
+use crate::perms::{set_mode, symlink};
+use crate::grant::odd_name;
+use crate::probe::{exe, parse_version, probe_binary, Candidate};
 use crate::types::BinaryInfo;
-use flate2::read::GzDecoder;
+use flate2::read::{DeflateDecoder, GzDecoder};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -133,7 +135,7 @@ impl ReleaseClient {
         require_glibc()?;
         let dest = root.join(format!("{}-{}", asset.tag, asset.backend));
         if dest.exists() {
-            let llama = dest.join("llama");
+            let llama = dest.join(exe("llama"));
             let binary = confirm_binary(&llama)?;
             if asset.backend == "vulkan" && vulkan_devices(&binary).is_empty() {
                 return Err(no_vulkan_message());
@@ -149,7 +151,7 @@ impl ReleaseClient {
         let downloads = root.join(".downloads");
         let archive = self.download(asset, &downloads, on_progress)?;
         let dir = extract_release_archive(&archive, root, &asset.tag, &asset.backend, &self.cancel)?;
-        let llama = dir.join("llama");
+        let llama = dir.join(exe("llama"));
         match confirm_binary(&llama) {
             Ok(binary) => {
                 let _ = fs::remove_file(&archive);
@@ -210,7 +212,8 @@ impl ReleaseClient {
             let _ = fs::remove_file(&part);
             return Err("The download could not be verified.".into());
         }
-        fs::rename(&part, &final_path).map_err(|e| e.to_string())?;
+        drop(file);
+        crate::atomic::rename(&part, &final_path).map_err(|e| e.to_string())?;
         on_progress(asset.size, asset.size);
         Ok(final_path)
     }
@@ -370,12 +373,22 @@ fn assets_of(release: &serde_json::Value) -> Result<Vec<AssetTuple>, String> {
     Ok(out)
 }
 
+/// The official build for this system. Windows gets a zip.
+fn asset_name(backend: &str, tag: &str) -> String {
+    let kind = match (cfg!(windows), backend == "vulkan") {
+        (true, true) => "win-vulkan-x64.zip",
+        (true, false) => "win-cpu-x64.zip",
+        (false, true) => "ubuntu-vulkan-x64.tar.gz",
+        (false, false) => "ubuntu-x64.tar.gz",
+    };
+    format!("llama-{tag}-bin-{kind}")
+}
+
 pub fn choose_asset(backend: &str, tag: &str, assets: &[AssetTuple]) -> Result<ResolvedAsset, String> {
     if !is_build_tag(tag) {
         return Err(format!("The release tag {tag} is not a build tag like b11429."));
     }
-    let kind = if backend == "vulkan" { "ubuntu-vulkan-x64" } else { "ubuntu-x64" };
-    let wanted = format!("llama-{tag}-bin-{kind}.tar.gz");
+    let wanted = asset_name(backend, tag);
     let matches: Vec<&AssetTuple> = assets.iter().filter(|asset| asset.0 == wanted).collect();
     if matches.len() != 1 {
         return Err(format!("Release {tag} has no {backend} asset named {wanted}."));
@@ -437,6 +450,10 @@ fn confirm_binary(path: &Path) -> Result<BinaryInfo, String> {
     if let Some(line) = text.lines().find(|line| line.contains("error while loading shared libraries")) {
         return Err(missing_library(line, &fs::read_to_string("/etc/os-release").unwrap_or_default()));
     }
+    // Windows shows nothing for a missing library, only a number as it ends.
+    if cfg!(windows) && text.trim().is_empty() {
+        return Err("llama.cpp could not start. It needs the Microsoft Visual C++ Redistributable (x64): install it from Microsoft and try again. If it is installed, check that your antivirus has not blocked llama.exe.".into());
+    }
     if parse_version(&text) == "unknown" {
         return Err("The build did not report a version. Use your own build.".into());
     }
@@ -482,10 +499,17 @@ pub fn vulkan_devices(binary: &BinaryInfo) -> Vec<String> {
 }
 
 pub fn no_vulkan_message() -> String {
+    if cfg!(windows) {
+        return "No Vulkan GPU was found. Without a graphics card, as in most virtual machines, choose the CPU build. With one, install the newest driver from its maker (NVIDIA, AMD or Intel) and try again.".into();
+    }
     "No Vulkan GPU was found. Without a graphics card, as in most virtual machines, choose the CPU build. With one, install its Vulkan driver and try again (Fedora: vulkan-loader and mesa-vulkan-drivers. Debian or Ubuntu: libvulkan1 and mesa-vulkan-drivers. NVIDIA: the proprietary driver.)".into()
 }
 
 fn require_glibc() -> Result<(), String> {
+    // Git for Windows has an `ldd` too, which says nothing about llama.cpp.
+    if cfg!(windows) {
+        return Ok(());
+    }
     if let Some(version) = glibc_runtime() {
         if glibc_older_than(&version, "2.34") {
             return Err(format!(
@@ -523,7 +547,7 @@ pub fn glibc_older_than(runtime: &str, minimum: &str) -> bool {
     }
 }
 
-/// Unpack a verified `.tar.gz` into `<root>/<tag>-<backend>`.
+/// Unpack a verified `.tar.gz` or `.zip` into `<root>/<tag>-<backend>`.
 pub fn extract_release_archive(
     archive: &Path,
     root: &Path,
@@ -542,7 +566,8 @@ pub fn extract_release_archive(
     let temp = root.join(format!(".extract-{}", std::process::id()));
     let _ = fs::remove_dir_all(&temp);
     crate::atomic::ensure_private_dir(&temp).map_err(|e| e.to_string())?;
-    let result = unpack_tar_gz(archive, &temp, tag, cancel);
+    let zipped = archive.extension().is_some_and(|end| end == "zip");
+    let result = if zipped { unpack_zip(archive, &temp, tag, cancel) } else { unpack_tar_gz(archive, &temp, tag, cancel) };
     match result {
         Ok(()) => {
             let staged = temp.join(format!("llama-{tag}"));
@@ -550,7 +575,7 @@ pub fn extract_release_archive(
                 let _ = fs::remove_dir_all(&temp);
                 return Err("Archive entry is not safe to extract: the archive has no llama binary.".into());
             }
-            fs::rename(&staged, &dest).map_err(|e| e.to_string())?;
+            crate::atomic::rename(&staged, &dest).map_err(|e| e.to_string())?;
             let _ = fs::remove_dir_all(&temp);
             Ok(dest)
         }
@@ -559,6 +584,114 @@ pub fn extract_release_archive(
             Err(err)
         }
     }
+}
+
+/// The Windows builds: every file at the top of the zip, with no folder around
+/// them. The list at the end of the zip is what counts, as for every unzipper.
+fn unpack_zip(archive: &Path, temp: &Path, tag: &str, cancel: &AtomicBool) -> Result<(), String> {
+    let data = fs::read(archive).map_err(|e| e.to_string())?;
+    let root_name = format!("llama-{tag}");
+    ensure_extract_dir(temp, &root_name)?;
+    let mut unpacked = 0u64;
+    let mut used = std::collections::HashSet::new();
+    for entry in zip_entries(&data).ok_or("The archive ended before it was complete.")? {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Download cancelled.".into());
+        }
+        let name = &entry.name;
+        let refused = |why: &str| Err(format!("Archive entry {name} is not safe to extract{why}."));
+        let Some(parts) = safe_parts(name).filter(|parts| !parts.iter().any(|part| odd_name(part) || part.contains(':'))) else {
+            return refused("");
+        };
+        // Windows takes names that differ only in case for one file.
+        let rel = format!("{root_name}/{}", parts.join("/"));
+        if !used.insert(rel.to_lowercase()) {
+            return refused("");
+        }
+        if entry.is_link {
+            return refused(": it is a symlink");
+        }
+        if name.ends_with('/') {
+            ensure_extract_dir(temp, &rel)?;
+            continue;
+        }
+        unpacked += entry.size as u64;
+        if unpacked > MAX_ARCHIVE_BYTES {
+            return Err("Archive entry is not safe to extract: the archive unpacks to more than 500 MB.".into());
+        }
+        let body = match (entry.encrypted, entry.method) {
+            (false, 0) => entry.packed.to_vec(),
+            (false, 8) => {
+                let mut body = Vec::with_capacity(entry.size as usize);
+                // One byte more than it says, to notice when there is more.
+                let read = DeflateDecoder::new(entry.packed).take(entry.size as u64 + 1).read_to_end(&mut body);
+                read.map_err(|_| "The download could not be verified.".to_string())?;
+                body
+            }
+            _ => return refused(": it is packed in a way that is not known here"),
+        };
+        let mut sum = flate2::Crc::new();
+        sum.update(&body);
+        if body.len() != entry.size as usize || sum.sum() != entry.crc {
+            return Err("The download could not be verified.".into());
+        }
+        if let Some((parent, _)) = rel.rsplit_once('/') {
+            ensure_extract_dir(temp, parent)?;
+        }
+        let dest = temp.join(&rel);
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&dest).map_err(|e| e.to_string())?;
+        file.write_all(&body).map_err(|e| e.to_string())?;
+        set_mode(&dest, EXEC_MODE).map_err(|e| e.to_string())?;
+    }
+    if !used.contains(&format!("{root_name}/llama.exe")) {
+        return Err("Archive entry llama.exe is not safe to extract: the archive has no llama binary.".into());
+    }
+    Ok(())
+}
+
+struct ZipEntry<'a> {
+    name: String,
+    packed: &'a [u8],
+    size: u32,
+    crc: u32,
+    method: u16,
+    encrypted: bool,
+    is_link: bool,
+}
+
+/// What a zip holds, or none when it is cut off or is of the kind made for
+/// more than 4 GB, which no build is.
+fn zip_entries(data: &[u8]) -> Option<Vec<ZipEntry<'_>>> {
+    let short = |at: usize| Some(u16::from_le_bytes(data.get(at..at.checked_add(2)?)?.try_into().ok()?));
+    let long = |at: usize| Some(u32::from_le_bytes(data.get(at..at.checked_add(4)?)?.try_into().ok()?));
+    // The end record is last but for a comment of at most 65535 bytes.
+    let last = data.len().checked_sub(22)?;
+    let end = (last.saturating_sub(65535)..=last).rev().find(|at| data[*at..].starts_with(b"PK\x05\x06"))?;
+    let mut at = long(end + 16)? as usize;
+    let mut entries = Vec::new();
+    for _ in 0..short(end + 10)? {
+        if !data.get(at..)?.starts_with(b"PK\x01\x02") {
+            return None;
+        }
+        let name_len = short(at + 28)? as usize;
+        let name = String::from_utf8_lossy(data.get(at + 46..at + 46 + name_len)?).into_owned();
+        let head = long(at + 42)? as usize;
+        if !data.get(head..)?.starts_with(b"PK\x03\x04") {
+            return None;
+        }
+        let start = head + 30 + short(head + 26)? as usize + short(head + 28)? as usize;
+        entries.push(ZipEntry {
+            name,
+            packed: data.get(start..start.checked_add(long(at + 20)? as usize)?)?,
+            size: long(at + 24)?,
+            crc: long(at + 16)?,
+            method: short(at + 10)?,
+            encrypted: short(at + 8)? & 1 != 0,
+            is_link: (long(at + 38)? >> 16) & 0o170000 == 0o120000,
+        });
+        at += 46 + name_len + short(at + 30)? as usize + short(at + 32)? as usize;
+    }
+    Some(entries)
 }
 
 fn unpack_tar_gz(archive: &Path, temp: &Path, tag: &str, cancel: &AtomicBool) -> Result<(), String> {
@@ -679,11 +812,7 @@ pub fn unpack_tar(data: &[u8], temp: &Path, tag: &str, cancel: &AtomicBool) -> R
             .open(&dest)
             .map_err(|e| e.to_string())?;
         file.write_all(body).map_err(|e| e.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&dest, fs::Permissions::from_mode(written)).map_err(|e| e.to_string())?;
-        }
+        set_mode(&dest, written).map_err(|e| e.to_string())?;
         files.insert(rel);
     }
 
@@ -700,8 +829,7 @@ pub fn unpack_tar(data: &[u8], temp: &Path, tag: &str, cancel: &AtomicBool) -> R
         if let Some(parent) = Path::new(&rel).parent() {
             ensure_extract_dir(temp, &parent.to_string_lossy())?;
         }
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, temp.join(&rel)).map_err(|e| e.to_string())?;
+        symlink(&target, temp.join(&rel)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -752,11 +880,7 @@ fn ensure_extract_dir(root: &Path, rel: &str) -> Result<(), String> {
             }
         } else {
             fs::create_dir(&current).map_err(|e| e.to_string())?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(&current, fs::Permissions::from_mode(PRIVATE_DIR)).ok();
-            }
+            set_mode(&current, PRIVATE_DIR).ok();
         }
     }
     Ok(())
@@ -1024,6 +1148,77 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// A zip of `items`, each with the Unix mode its maker recorded.
+    fn zip_of(items: &[(&str, &[u8], u32)]) -> Vec<u8> {
+        let (mut out, mut list) = (Vec::new(), Vec::new());
+        for (name, body, mode) in items {
+            let mut packer = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::fast());
+            packer.write_all(body).unwrap();
+            let packed = packer.finish().unwrap();
+            let mut sum = flate2::Crc::new();
+            sum.update(body);
+            let mut shared = vec![20, 0, 0, 0, 8, 0, 0, 0, 0, 0];
+            for n in [sum.sum(), packed.len() as u32, body.len() as u32, name.len() as u32] {
+                shared.extend(n.to_le_bytes());
+            }
+            list.extend(b"PK\x01\x02\x14\x03");
+            list.extend(&shared);
+            list.extend([0; 6]);
+            list.extend((mode << 16).to_le_bytes());
+            list.extend((out.len() as u32).to_le_bytes());
+            list.extend(name.as_bytes());
+            out.extend(b"PK\x03\x04");
+            out.extend(&shared);
+            out.extend(name.as_bytes());
+            out.extend(&packed);
+        }
+        let start = out.len() as u32;
+        out.extend(&list);
+        out.extend(b"PK\x05\x06\0\0\0\0");
+        out.extend([(items.len() as u16).to_le_bytes(), (items.len() as u16).to_le_bytes()].concat());
+        out.extend((list.len() as u32).to_le_bytes());
+        out.extend(start.to_le_bytes());
+        out.extend([0, 0]);
+        out
+    }
+
+    #[test]
+    fn unpacks_a_windows_zip_and_nothing_outside_its_folder() {
+        let dir = std::env::temp_dir().join(format!("lb-zip-{}", crate::conversations::uuid_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let cancel = AtomicBool::new(false);
+        let unpack = |tag: &str, data: &[u8]| {
+            let archive = dir.join(format!("{tag}.zip"));
+            fs::write(&archive, data).unwrap();
+            extract_release_archive(&archive, &dir, tag, "cpu", &cancel)
+        };
+        let big = b"library ".repeat(5000);
+        let good = zip_of(&[("llama.exe", b"program", 0), ("ggml.dll", &big, 0o100644), ("licenses/MIT.txt", b"free", 0)]);
+        let dest = unpack("b1", &good).unwrap();
+        assert_eq!(fs::read(dest.join("ggml.dll")).unwrap(), big);
+        assert_eq!(fs::read(dest.join("licenses/MIT.txt")).unwrap(), b"free");
+        assert_eq!(dest, dir.join("b1-cpu"));
+
+        let with = |name: &str, mode: u32| zip_of(&[("llama.exe", b"program", 0), (name, b"x", mode)]);
+        for name in ["../leak.txt", "a/../../leak.txt", "/leak.txt", r"..\leak.txt", "C:/leak.txt", "C:leak.txt", "a.dll:hidden", "LLAMA.EXE"] {
+            assert!(unpack("b2", &with(name, 0)).unwrap_err().contains("not safe"), "{name}");
+        }
+        assert!(unpack("b2", &with("link.dll", 0o120777)).unwrap_err().contains("symlink"));
+        assert!(unpack("b2", &zip_of(&[("other.exe", b"x", 0)])).unwrap_err().contains("no llama binary"));
+        for cut in [0, 10, good.len() / 2, good.len() - 1] {
+            assert!(unpack("b2", &good[..cut]).is_err(), "cut at {cut}");
+        }
+        let mut wrong = good.clone();
+        wrong[14] ^= 1;
+        let listed = wrong.windows(4).position(|four| four == b"PK\x01\x02").unwrap();
+        wrong[listed + 16] ^= 1;
+        assert!(unpack("b2", &wrong).unwrap_err().contains("could not be verified"));
+        assert!(!dir.join("b2-cpu").exists() && !dir.join("leak.txt").exists());
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).filter(|n| n.to_string_lossy().starts_with(".extract")).collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_missing_library_is_named_with_how_to_install_it() {
         let line = "/x/llama: error while loading shared libraries: libssl.so.3: cannot open shared object file: No such file or directory";
@@ -1052,7 +1247,7 @@ mod tests {
     #[test]
     fn choose_asset_requires_digest_and_exact_name() {
         let assets = vec![(
-            "llama-b1-bin-ubuntu-vulkan-x64.tar.gz".into(),
+            asset_name("vulkan", "b1"),
             12,
             "https://github.com/x".into(),
             Some(format!("sha256:{}", "a".repeat(64))),

@@ -60,7 +60,7 @@ pub fn served_model(status: &ServerStatus, wanted: Option<&str>) -> Option<Serve
             })
             .collect()
     } else if let Some(config) = &status.config {
-        let base = config.model_path.rsplit('/').next().unwrap_or(&config.model_path);
+        let base = crate::paths::file_name(&config.model_path);
         vec![Served {
             id: config.alias.clone().filter(|a| !a.is_empty()).unwrap_or_else(|| strip_gguf(base).to_string()),
             path: config.model_path.clone(),

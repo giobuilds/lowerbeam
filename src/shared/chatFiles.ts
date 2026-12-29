@@ -6,6 +6,7 @@
  * it and picks where. So nothing here, and nothing the model does, writes
  * anywhere.
  */
+import { parentName } from './paths.js'
 import type { ToolCallView } from './types.js'
 
 export const CREATE_FILE = 'create_file'
@@ -74,7 +75,7 @@ export function pdfName(name: string): string {
 
 /** Where a file went, in a few words: the folder it is in. */
 export function savedNote(path: string): string {
-  const folder = path.split('/').filter(Boolean).at(-2)
+  const folder = parentName(path)
   return folder ? `Saved to ${folder}` : 'Saved'
 }
 

@@ -68,7 +68,8 @@ and what Ubuntu needs.
 To build the packages, run `npm run tauri:build`, which writes the AppImage,
 RPM and deb under `src-tauri/target/release/bundle/`. On Fedora the RPM also
 needs `sudo dnf install libxcrypt-compat`. The Linux build needs WebKitGTK 4.1
-and Rust 1.92 or newer.
+and Rust 1.92 or newer. On Windows it writes an installer: see the
+[Tauri README](src-tauri/README.md#windows).
 
 ### Where things live
 
@@ -85,7 +86,7 @@ and Rust 1.92 or newer.
 
 Run these from the repository root. CI runs the same checks on Node 22.12 and
 Node 24 for every pull request. A pull request that changes only docs or tests
-skips the Tauri package job; anything that can change the app still builds it.
+skips the Tauri package jobs; anything that can change the app still builds it.
 
 ```bash
 npm run typecheck   # TypeScript, for the renderer and shared modules
@@ -105,6 +106,10 @@ Build first with `npx tauri build --no-bundle`; it also needs Xvfb
 build. With `mutter` installed it also checks the app on a Wayland desktop. CI
 skips that part: it needs a graphics card to show the bugs it is for.
 Run it if your change touches the Rust side or `window.llama`.
+
+`npm run test:app:windows` is the one for Windows. It installs the built
+installer into a temporary folder, uses the app and uninstalls it, and does show
+a window. It stops where Lowerbeam is already installed.
 
 The tests use no framework. Each suite in `tests/unit/` is a `.test.ts` file
 that imports the app's own modules and uses `node:assert`, so the existing
