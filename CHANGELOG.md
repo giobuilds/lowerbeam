@@ -22,6 +22,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Lowerbeam builds and runs on Windows 11, as a trial. It installs and drives llama.cpp’s Windows builds, on the CPU or through Vulkan, and has an installer for one person. Releases do not include it yet, and Coding’s edit and run mode stays off there because it needs bubblewrap. The README in `src-tauri` says how to build it.
 - Coding project headings now collapse and expand their conversations, show conversation counts and active/working status, and remember the collapsed projects on this device.
 - Coding shows the last reported context usage, per-slot token limit and per-turn token totals from the run journal. Snapshot compaction shows when it starts, succeeds or is refused; the readout doesn’t invent a new token count before the next response.
 - Coding now keeps project conversations rather than one sidebar entry per prompt. Follow-up turns use bounded history from the saved run journals, remain grouped after restart, and show earlier answers and reviewable changes in a scrollable timeline. New conversations and project folders stay separate.
@@ -46,6 +47,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An NVIDIA card’s temperature, clock and power show with drivers that do not know one of the fields Lowerbeam asked for.
 - On a computer without a GPU, a model no longer crashes at launch because four chats at once need more memory than there is. Lowerbeam starts with fewer chats, and says so in the server log. If the system does stop the server for memory, the message says that.
 - Tuning no longer measures every setting twice on a computer without a GPU, and the speculative decoding menu stays inside its box.
 - When the official llama.cpp build cannot start because a library is missing, Lowerbeam names it and gives the command to install it. Arch and Fedora 45 now come with OpenSSL 4, and that build needs OpenSSL 3.

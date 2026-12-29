@@ -39,11 +39,12 @@ similar = "3"
 gtk = "0.19"
 webkit2gtk = "3.1"
 
-# The versions wry uses, for the right-click menu, and for ending programs.
+# The versions wry uses, for printing a page to a PDF, the right-click menu, and Windows itself.
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
+    "Win32_Globalization",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
     "Win32_Networking_WinSock",

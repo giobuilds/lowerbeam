@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer, type AddressInfo } from 'node:http'
+import { fileURLToPath } from 'node:url'
 import {
   COMPACT_AT,
   compactableMessages,
@@ -231,7 +232,7 @@ console.log('\nwhat actually gets sent')
 console.log('\na thinking server still yields a summary')
 {
   // Bundled suites run from tests/.build, so the fixture sits one level up.
-  const fixture = new URL('../fixtures/fake-llama.mjs', import.meta.url).pathname
+  const fixture = fileURLToPath(new URL('../fixtures/fake-llama.mjs', import.meta.url))
   const probe = createServer()
   await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', () => resolve()))
   const port = (probe.address() as AddressInfo).port

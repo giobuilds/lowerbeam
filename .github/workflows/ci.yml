@@ -5,9 +5,11 @@
 # WebKitGTK 4.1, a Rust toolchain at or above src-tauri/Cargo.toml's
 # rust-version, the renderer build, then cargo check and cargo test, then
 # the AppImage, RPM and deb, and last the built app itself, started on a
-# virtual display and used (scripts/smoke.mjs). Cargo's registry and dependency artifacts are
+# virtual display and used (scripts/smoke.mjs). On Windows, the types, the unit
+# tier and the Rust tests again, then the installer, which is run, and the app
+# it installs used (scripts/smoke-windows.mjs). Cargo's registry and dependency artifacts are
 # cached between runs. A pull request that touches only docs or tests skips
-# the Tauri job: those files cannot change the shell or the packages.
+# the Tauri jobs: those files cannot change the shell or the packages.
 name: CI
 
 on:
@@ -26,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Pull requests only. Push and the weekly run always take the Tauri job.
+  # Pull requests only. Push and the weekly run always take the Tauri jobs.
   changes:
     name: paths
     if: github.event_name == 'pull_request'
@@ -40,7 +42,7 @@ jobs:
           fetch-depth: 0
 
       - id: filter
-        name: Decide whether the Tauri job needs to run
+        name: Decide whether the Tauri jobs need to run
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -57,7 +59,7 @@ jobs:
           tauri=false
           while IFS= read -r file; do
             case "$file" in
-              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
+              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|scripts/smoke-windows.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
                 tauri=true
                 ;;
             esac
@@ -178,6 +180,75 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: smoke-artifacts
+          path: smoke-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Nothing here is released: the installer is kept for a week, to try.
+  windows:
+    name: windows
+    needs: changes
+    if: >-
+      always() && !cancelled() &&
+      (needs.changes.result == 'skipped' ||
+       (needs.changes.result == 'success' && needs.changes.outputs.tauri == 'true'))
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        # PowerShell, the default here, reads some of these lines differently.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run tauri:frontend
+
+      # Coding's run mode needs bubblewrap, so its tests are Linux's alone.
+      - name: Test the Tauri shell
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build the installer
+        run: npm run tauri:build
+
+      - name: Keep the installer
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-installer
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      # New, so it does not decide the result yet, like the Linux one above.
+      - name: Install and use the app
+        id: smoke
+        continue-on-error: true
+        timeout-minutes: 5
+        run: npm run test:app:windows -- --artifacts smoke-artifacts
+
+      - name: Say that the app test failed
+        if: steps.smoke.outcome == 'failure'
+        run: echo "::warning title=Windows app smoke test failed::See the “Install and use the app” step and the windows-smoke-artifacts download."
+
+      - name: Keep the screenshot and stderr of a failed app test
+        if: steps.smoke.outcome == 'failure'
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-smoke-artifacts
           path: smoke-artifacts/
           if-no-files-found: ignore
           retention-days: 7

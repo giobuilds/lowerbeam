@@ -37,8 +37,9 @@ mod moe_fit;
 mod nav;
 mod network;
 mod paths;
-#[cfg_attr(windows, path = "pdf_unsupported.rs")]
+#[cfg_attr(windows, path = "pdf_windows.rs")]
 mod pdf;
+mod pdf_page;
 mod perms;
 mod probe;
 mod process;

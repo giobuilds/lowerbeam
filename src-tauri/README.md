@@ -7,9 +7,7 @@ live in `~/.config/Lowerbeam`.
 `XDG_CONFIG_HOME` and `LOWERBEAM_DATA_DIR` move the data folder. Files are
 created 0600 and folders 0700.
 
-Windows is not supported yet. A build made there keeps its data in
-`%LOCALAPPDATA%\Lowerbeam\Data`, which only `LOWERBEAM_DATA_DIR` moves, and
-leaves who may read it to the folder it is in.
+Windows is on trial: see [below](#windows).
 
 ## Fedora (GNOME on Wayland)
 
@@ -39,3 +37,25 @@ Wayland. Compare both:
 npm run tauri:dev
 WEBKIT_DISABLE_DMABUF_RENDERER=1 npm run tauri:dev
 ```
+
+## Windows
+
+Builds and runs on Windows 11, and is not released yet. It needs the Visual
+Studio C++ build tools, Rust and Node as above, and WebView2, which Windows 11
+has.
+
+```powershell
+npm install
+npm run tauri:build
+```
+
+The installer lands under `src-tauri/target/release/bundle/nsis/`. It is not
+signed, so Windows warns about it. It installs for one person, into
+`%LOCALAPPDATA%\Lowerbeam`, and needs no administrator. What only Windows
+builds use is in `tauri.windows.conf.json` and `windows/`.
+
+Data is kept in `%LOCALAPPDATA%\Lowerbeam\Data`, which only
+`LOWERBEAM_DATA_DIR` moves. Who may read it is left to the folder it is in.
+Uninstalling keeps it, unless the box to delete the app's data is ticked.
+
+Coding's *edit and run* mode is off: it needs bubblewrap.
