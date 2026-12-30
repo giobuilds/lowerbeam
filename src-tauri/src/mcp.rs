@@ -824,7 +824,7 @@ mod windows_tests {
             assert_eq!(held(name).len(), 1, "{name}");
         }
         for name in ["GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "HF_TOKEN", "OPENAI_API_KEY"] {
-            assert!(!inherited(name), "{name}");
+            assert!(!crate::platform::process::inherited(name), "{name}");
         }
     }
 
