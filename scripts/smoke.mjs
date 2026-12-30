@@ -568,6 +568,13 @@ async function onWayland(session, check) {
   })
 }
 
+/** A bubblewrap that is there and may not start a box, as on Ubuntu 24.04. */
+async function refuseTheSandbox(session) {
+  const bwrap = join(session.root, 'bin', 'bwrap')
+  await writeFile(bwrap, '#!/bin/sh\n[ "$1" = --version ] && echo "bubblewrap 0.9.0" && exit\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n')
+  await chmod(bwrap, 0o755)
+}
+
 async function firstRun(session, check) {
   const { page } = session
   const tabs = {
@@ -585,6 +592,18 @@ async function firstRun(session, check) {
   }
   const settings = join(session.data, 'settings.json')
   const mode = async (path) => ((await stat(path)).mode & 0o777).toString(8)
+  await check('says why Edit and run is off, and links to what to do', async () => {
+    await page.click('Coding')
+    await waitFor('the reason', () => page.run(() => {
+      const why = [...document.querySelectorAll('summary')].find((s) => s.textContent.trim() === 'Edit and run is off. Why?')
+      why?.click()
+      return Boolean(why)
+    }))
+    await page.shows('setting up uid map: Permission denied', 'See Requirements in the README')
+    await page.run(() => document.querySelector('details[open] a[href$="lowerbeam#requirements"]').click())
+    await waitFor('the browser', () => existsSync(session.opened) && readFileSync(session.opened, 'utf8').includes('lowerbeam#requirements'))
+    await session.page.screenshot().then((png) => artifacts && mkdir(artifacts, { recursive: true }).then(() => writeFile(join(artifacts, 'edit-and-run-off.png'), png)))
+  })
   await check('keeps its data private', async () => {
     await page.call('network.setOffline', true)
     await waitFor('settings.json', () => JSON.parse(readFileSync(settings, 'utf8')).offline === true)
@@ -1117,7 +1136,7 @@ try {
   const web = await startWeb()
   const shared = { web, display: await startDisplay() }
   const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast` })
-  await scenario('first run', shared, { body: firstRun })
+  await scenario('first run', shared, { prepare: refuseTheSandbox, body: firstRun })
   await scenario('chat', shared, { settings, body: (session, check) => chat(session, check, web) })
   await scenario('commands', shared, {
     settings,
