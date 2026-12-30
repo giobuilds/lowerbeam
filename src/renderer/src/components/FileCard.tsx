@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { fileSize, isMarkdown, isPdf, pdfName, savedNote, type ChatFile } from '@shared/chatFiles.js'
 import { renderMarkdown } from '../api/markdown.js'
+import { copyCode } from './copyCode.js'
 
 /** How a save went. `detail` is the whole of it, shown on hover. */
 interface SaveNote {
@@ -61,7 +62,7 @@ export function FileCard({ file }: { file: ChatFile }): React.JSX.Element {
       {open &&
         (html !== null ? (
           // Sanitised in renderMarkdown, like a reply.
-          <div className="markdown mt-2 max-h-96 overflow-auto rounded bg-ink p-3 text-sm text-slate-100" dangerouslySetInnerHTML={{ __html: html }} />
+          <div className="markdown mt-2 max-h-96 overflow-auto rounded bg-ink p-3 text-sm text-slate-100" onClick={copyCode} dangerouslySetInnerHTML={{ __html: html }} />
         ) : (
           <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-ink p-3 text-[11px] text-slate-200">{file.content}</pre>
         ))}
