@@ -20,6 +20,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
 ### Added
 
 - Lowerbeam builds and runs on Windows 11, as a trial. It installs and drives llama.cpp’s Windows builds, on the CPU or through Vulkan, and has an installer for one person. Your chats and settings are in `.lowerbeam` in your user folder, and uninstalling keeps them unless you say otherwise. Releases do not include it yet. The README in `src-tauri` says how to build it.
