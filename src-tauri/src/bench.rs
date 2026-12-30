@@ -4,13 +4,13 @@
 //! flash attention, threads and micro-batch size. Sampler settings do not
 //! measurably affect speed, so benchmarking them would measure noise.
 
-use crate::process::{kill_group, spawn_group, SIGTERM};
+use crate::process::{command, kill_group, spawn_group, HELPERS, SIGTERM};
 use crate::types::BinaryInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -315,9 +315,10 @@ impl BenchRunner {
 type Progress<'a> = &'a dyn Fn(u32, u32, String);
 
 fn run_one(program: &Path, args: &[String], offset: u32, child_slot: &Mutex<Option<u32>>, cancelled: &AtomicBool, progress: Progress) -> Result<(Vec<BenchResult>, u32), String> {
-    let mut cmd = Command::new(program);
+    let mut cmd = command(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = spawn_group(&mut cmd).map_err(|e| e.to_string())?;
+    let _listing = HELPERS.list(&child);
     *child_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     let mut stdout = child.stdout.take().expect("piped");
     let reader = thread::spawn(move || {

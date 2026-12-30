@@ -2,7 +2,7 @@
 
 use crate::types::{BinaryInfo, FlagDoc, GpuDevice};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 pub struct Candidate {
@@ -91,7 +91,7 @@ fn is_executable(path: &str) -> bool {
 }
 
 pub fn capture(bin: &str, args: &[String]) -> Result<String, String> {
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::process::command(bin);
     crate::process::quiet(&mut cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     // Drained while it runs: a help text bigger than the pipe (llama's is 66 KB)

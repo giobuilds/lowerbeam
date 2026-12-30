@@ -6,7 +6,7 @@ use crate::process::{is_alive, kill_group, spawn_group, SIGKILL};
 use crate::supervisor::pick_free_port;
 use crate::types::{BinaryInfo, HealthCheckResult, HealthStep};
 use std::io::Read;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -86,12 +86,13 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
         args.push("--fit".into());
         args.push("off".into());
     }
-    let mut cmd = Command::new(&binary.path);
+    let mut cmd = crate::process::command(&binary.path);
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match spawn_group(&mut cmd) {
         Ok(child) => child,
         Err(err) => return fail(steps, err.to_string()),
     };
+    let _listing = crate::process::HELPERS.list(&child);
     let pid = child.id();
     let printed = Arc::new(Mutex::new(Vec::new()));
     let readers: Vec<_> = [

@@ -16,13 +16,13 @@
 
 use crate::coding::GrantTerms;
 use crate::grant::secret_reason;
-use crate::process::{kill_group, spawn_group, SIGKILL};
+use crate::process::{command, kill_group, spawn_group, SIGKILL};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -67,7 +67,7 @@ use crate::sandbox_windows::probe as probe_now;
 
 #[cfg(unix)]
 fn probe_now() -> Probe {
-    let bubblewrap = Command::new("bwrap")
+    let bubblewrap = command("bwrap")
         .arg("--version")
         .output()
         .ok()
@@ -101,7 +101,7 @@ fn probe_now() -> Probe {
 
 /// Start an empty box with the namespaces a real one uses; None when it worked, the reason when it did not.
 fn trial_box() -> Option<String> {
-    let out = Command::new("bwrap")
+    let out = command("bwrap")
         .args(["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "--die-with-parent", "--", "true"])
         .stdin(Stdio::null())
         .output();
@@ -195,7 +195,7 @@ fn run_with(cmd: &SandboxCommand, stop: &AtomicBool, args: &[String]) -> Result<
     // there is one, and the option only where the shell takes it.
     let shell = ["/usr/bin/bash", "/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("sh");
     let started = Instant::now();
-    let mut boxed = Command::new("bwrap");
+    let mut boxed = command("bwrap");
     boxed
         .args(args)
         .arg("--")
@@ -300,7 +300,8 @@ pub fn bwrap_args(workspace: &Path, project_root: &Path, terms: &GrantTerms) -> 
             "--setenv", "TERM", "dumb", "--setenv", "CI", "1",
         ],
     );
-    for dir in ["/lib64", "/lib", "/bin", "/sbin", "/etc/alternatives", "/etc/ld.so.cache", "/etc/resolv.conf", "/etc/ssl", "/etc/pki"] {
+    // The last two are where the certificates in /etc/ssl really are on Arch and on openSUSE.
+    for dir in ["/lib64", "/lib", "/bin", "/sbin", "/etc/alternatives", "/etc/ld.so.cache", "/etc/resolv.conf", "/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/var/lib/ca-certificates"] {
         if Path::new(dir).exists() {
             push(&mut args, &["--ro-bind", dir, dir]);
         }
@@ -373,7 +374,7 @@ pub fn overlay_supported() -> bool {
             push(&mut args, &["--overlay-src", &path_str(&base.join("lower")), "--overlay", &path_str(&base.join("upper")), &path_str(&base.join("work")), &dest]);
             let script = format!("test -f {dest}/probe && touch {dest}/written");
             push(&mut args, &["--", "sh", "-c", &script]);
-            Command::new("bwrap").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?;
+            command("bwrap").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().ok()?;
             Some(base.join("upper/written").exists())
         })()
         .unwrap_or(false);
@@ -571,7 +572,7 @@ fn locate_node(path: &str, cwd: Option<&Path>) -> FoundNode {
     let Some(candidate) = candidate else {
         return FoundNode { node: None, note: "No node was found on PATH, so commands run with the system's tools only.".into() };
     };
-    let output = crate::process::quiet(&mut Command::new(&candidate))
+    let output = crate::process::quiet(&mut command(&candidate))
         .args(["-p", "process.execPath"])
         .current_dir(cwd.map(Path::to_path_buf).unwrap_or_else(real_home))
         .env("PATH", path)
@@ -674,6 +675,26 @@ mod tests {
         assert!(masking.args.windows(3).any(|w| w[0] == "--ro-bind" && w[1] == "/dev/null" && w[2] == "/ws/node_modules/pkg/.env"));
         assert_eq!(masking.masked.len(), 2);
         assert!(mask_secrets(&deps.join("pkg/.ssh"), Path::new("/x")).unwrap_err().contains("folder of credentials"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A link in /etc/ssl that leads outside what is lent breaks every secure
+    /// download in the box. Where the files are differs per distribution.
+    #[cfg(unix)]
+    #[test]
+    fn the_certificates_of_this_system_open_in_the_box() {
+        if !boxed() {
+            return;
+        }
+        let known = ["/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/tls/certs/ca-bundle.crt"];
+        let base = scratch("certs");
+        let (ws, project) = (base.join("ws"), base.join("project"));
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        for file in known.iter().filter(|file| fs::File::open(file).is_ok()) {
+            let read = run(&ws, &project, &format!("head -c 1 {file} > /dev/null"), &terms());
+            assert_eq!(read.exit_code, Some(0), "{file}: {}", read.stderr);
+        }
         let _ = fs::remove_dir_all(&base);
     }
 

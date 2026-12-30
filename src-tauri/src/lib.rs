@@ -379,6 +379,7 @@ pub fn run() {
             let handle = app.handle().clone();
             app.state::<AppState>().quit.register(move || {
                 if let Some(runtime) = handle.try_state::<AppState>().and_then(|state| state.runtime.get().cloned()) {
+                    process::HELPERS.end();
                     runtime.shutdown();
                 }
                 instance::release();

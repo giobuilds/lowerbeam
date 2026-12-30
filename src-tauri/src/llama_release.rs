@@ -521,7 +521,7 @@ fn require_glibc() -> Result<(), String> {
 }
 
 pub fn glibc_runtime() -> Option<String> {
-    let output = std::process::Command::new("ldd").arg("--version").output().ok()?;
+    let output = crate::process::command("ldd").arg("--version").output().ok()?;
     let text = String::from_utf8_lossy(&output.stdout);
     let text = if text.trim().is_empty() {
         String::from_utf8_lossy(&output.stderr).into_owned()
