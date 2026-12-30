@@ -11,7 +11,7 @@
  * with no fix, or one whose fix is a major bump, is noise until someone
  * chooses that bump.
  */
-import { execFileSync } from 'node:child_process'
+import { npm } from './npm.mjs'
 
 const SERIOUS = new Set(['high', 'critical'])
 
@@ -19,7 +19,7 @@ const SERIOUS = new Set(['high', 'critical'])
 function audit(omitDev) {
   const args = ['audit', '--json', ...(omitDev ? ['--omit=dev'] : [])]
   try {
-    return JSON.parse(execFileSync('npm', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
+    return JSON.parse(npm(args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }))
   } catch (err) {
     if (err.stdout) return JSON.parse(err.stdout)
     throw err
