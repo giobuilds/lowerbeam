@@ -9,6 +9,25 @@ created 0600 and folders 0700.
 
 Windows is on trial: see [below](#windows).
 
+## Linux and Windows
+
+What differs between the two systems is in `src/platform/`, and nowhere else:
+
+| Folder | What is in it |
+|---|---|
+| `platform/linux/` | Linux, the same for every distribution |
+| `platform/linux/distro.rs` | What differs between distributions: package names, install commands, Ubuntu's rule against sandboxes |
+| `platform/windows/` | Windows |
+
+Both have the same modules with the same functions, and only one is compiled.
+The rest of `src/` calls them without asking which system it is on. A test
+fails when a `cfg(windows)` or `cfg(unix)` appears outside the folder, or when
+a program is started without `process::command`. Tests may still ask.
+
+To change one system, change its folder. To add something both need, add the
+function to both. A pull request is compiled and tested on both, and the Linux
+packages are started on each distribution the main README names.
+
 ## Fedora (GNOME on Wayland)
 
 ```bash
@@ -62,7 +81,7 @@ move that folder yourself to keep your chats.
 
 Coding's *edit and run* mode needs Windows 11, version 24H2 or later, with the
 updates of August 2026 or newer. Commands run in Windows PowerShell, inside a
-sandbox that is part of Windows (`src/sandbox_windows.rs`). Without it the mode
+sandbox that is part of Windows (`src/platform/windows/sandbox.rs`). Without it the mode
 is off, and the app says why. As on Linux, a command can change its copy of the
 project and nothing else, and has the network only when you allow it. Some
 things are different from Linux:

@@ -13,6 +13,9 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use crate::platform::names::{in_keyrings, secret_name};
+pub use crate::platform::names::{odd_name, same_name};
+
 const EXCLUDED: &[&str] = &[".git", "node_modules", "dist", "out", ".build"];
 const SECRET_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".azure", ".kube", ".password-store", ".docker"];
 const SECRET_NESTED: &[&str] = &[".config/gh", ".config/gcloud"];
@@ -20,14 +23,6 @@ const SECRET_NESTED: &[&str] = &[".config/gh", ".config/gcloud"];
 const SECRET_DATA: &[&str] = &["json", "yaml", "yml", "toml", "ini", "env", "txt", "conf", "cfg", "properties", "xml"];
 const SECRET_FILES: &[&str] = &[".npmrc", ".yarnrc.yml", ".netrc", ".git-credentials", ".pypirc"];
 
-#[cfg(unix)]
-const KEYRINGS: &str = ".local/share/keyrings";
-/// Where Windows and programs on it keep passwords and keys, in `AppData`.
-#[cfg(windows)]
-const KEYRINGS: &[&str] = &[
-    "Roaming/Microsoft/Credentials", "Roaming/Microsoft/Protect", "Roaming/Microsoft/Vault", "Roaming/Microsoft/Crypto",
-    "Local/Microsoft/Credentials", "Local/Microsoft/Vault", "Roaming/gcloud", "Roaming/GitHub CLI", "Roaming/gnupg",
-];
 
 #[derive(Clone, Debug)]
 pub struct Grant {
@@ -237,27 +232,7 @@ pub fn visible(name: &str) -> bool {
     !EXCLUDED.iter().any(|one| same_name(one, name))
 }
 
-/// Whether two names are one file in the same folder.
-pub fn same_name(a: &str, b: &str) -> bool {
-    a == b || (cfg!(windows) && a.to_lowercase() == b.to_lowercase())
-}
 
-/// Whether Windows could take `name` for some other file or for a device:
-/// `a:b` is a hidden part of `a`, dots and spaces at the end are dropped, and
-/// `NUL.txt` is not a file.
-pub fn odd_name(name: &str) -> bool {
-    if !cfg!(windows) || name == "." || name == ".." {
-        return false;
-    }
-    let stem = name.split('.').next().unwrap_or("").trim_end().to_uppercase();
-    let numbered = ["COM", "LPT"].iter().any(|port| {
-        stem.strip_prefix(port).is_some_and(|n| n.chars().count() == 1 && n.chars().all(|c| c.is_ascii_digit() || "¹²³".contains(c)))
-    });
-    name.contains(|c: char| c.is_control() || ":<>\"|?*".contains(c))
-        || name.ends_with(['.', ' '])
-        || numbered
-        || ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&stem.as_str())
-}
 
 pub fn visible_at(abs: &Path) -> bool {
     let name = abs.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -265,7 +240,7 @@ pub fn visible_at(abs: &Path) -> bool {
         .parent()
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str());
-    visible(name) && secret_name(name, parent).is_none() && !in_keyrings(abs)
+    visible(name) && secret_name(name, parent, secret_spelled).is_none() && !in_keyrings(abs)
 }
 
 pub fn secret_reason(abs: &Path, rel: &str) -> Option<String> {
@@ -278,48 +253,17 @@ pub fn secret_reason(abs: &Path, rel: &str) -> Option<String> {
             return Some(format!("Not part of the grant: {part} is not a plain file name on Windows."));
         }
         let parent = if i > 0 { Some(parts[i - 1]) } else { None };
-        if let Some(why) = secret_name(part, parent) {
+        if let Some(why) = secret_name(part, parent, secret_spelled) {
             return Some(format!("Not part of the grant: {why}."));
         }
     }
     in_keyrings(abs).then(|| format!("Not part of the grant: {} holds credentials.", crate::paths::shown(abs).display()))
 }
 
-/// Where the desktop keeps its passwords.
-#[cfg(windows)]
-fn in_keyrings(abs: &Path) -> bool {
-    if !abs.components().any(|part| part.as_os_str().eq_ignore_ascii_case("AppData")) {
-        return false;
-    }
-    let Some(home) = crate::paths::home_dir() else { return false };
-    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
-    let abs = lower(abs);
-    // Paths arrive resolved, and the home folder can itself be a link.
-    [fs::canonicalize(&home).unwrap_or_default(), home].iter().any(|home| KEYRINGS.iter().any(|dir| abs.starts_with(lower(&home.join("AppData").join(dir)))))
-}
 
-/// Where the desktop keeps its passwords.
-#[cfg(unix)]
-fn in_keyrings(abs: &Path) -> bool {
-    let Some(home) = crate::paths::home_dir() else { return false };
-    // Paths arrive resolved, and the home folder can itself be a link.
-    abs.ancestors().any(|dir| dir.ends_with(KEYRINGS)) && [fs::canonicalize(&home).unwrap_or_default(), home].iter().any(|home| abs.starts_with(home.join(KEYRINGS)))
-}
 
-fn secret_name(name: &str, parent: Option<&str>) -> Option<String> {
-    if cfg!(windows) {
-        // Shown as it is spelled, compared as Windows compares it.
-        let lower = name.to_lowercase();
-        let named = secret_spelled(&lower, parent.map(str::to_lowercase).as_deref()).map(|why| match why.strip_prefix(&lower) {
-            Some(rest) => format!("{name}{rest}"),
-            None => why,
-        });
-        // Git for Windows and curl read `_netrc`, and PuTTY keeps keys in `.ppk`.
-        return named.or_else(|| (lower == "_netrc" || lower.ends_with(".ppk")).then(|| format!("{name} holds credentials")));
-    }
-    secret_spelled(name, parent)
-}
 
+/// Why a name is kept out, going by how it is spelled.
 fn secret_spelled(name: &str, parent: Option<&str>) -> Option<String> {
     if SECRET_DIRS.contains(&name) {
         return Some(format!("{name} holds credentials"));

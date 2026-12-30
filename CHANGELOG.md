@@ -41,6 +41,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The code for Linux and for Windows is kept in separate folders, so work on one cannot change the other. Every change to the app is started on Ubuntu, Debian, Fedora, openSUSE and Arch before it is merged.
 - In *Edit and run*, Coding no longer takes the model's word that the tests passed. If the commands it ran don't show it, the answer starts with *Not confirmed* and the reason. When your task is about tests, the model is told first and can go on.
 - Coding keeps only the mode and active extra permissions beside the composer. Optional project maps, compaction, permissions and model measurements are under Settings; Help now includes an offline Coding guide.
 - A coding run that is still getting somewhere is no longer ended after 12 rounds: it can go on to 40, as long as there is room in the context window. A run that does have to stop, because it ran out of rounds or kept repeating itself, now ends with the model's summary of what it did and what is left.

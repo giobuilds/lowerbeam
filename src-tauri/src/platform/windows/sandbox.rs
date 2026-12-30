@@ -22,7 +22,8 @@
 //! `processmodel.h`. The layout of what they take is in Microsoft's MXC
 //! (`external/windows-sdk/ProcessSecurityEnvironment.fbs`, MIT licence).
 
-use crate::process::{hold_in_job, is_alive, kill_group, SIGKILL};
+use super::process::hold_in_job;
+use crate::process::{is_alive, kill_group, SIGKILL};
 use crate::sandbox::{find_node, mask_secrets, Probe, SandboxCommand, SandboxResult};
 use std::collections::BTreeSet;
 use std::ffi::{c_void, OsStr};
@@ -50,6 +51,18 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::IO::DeviceIoControl;
 
 const NEEDS: &str = "Running commands needs Windows 11, version 24H2 or later, with the updates of August 2026 or newer. Windows Update has them. Inspect and Edit work without.";
+
+/// The first `node` on PATH, or fnm's.
+pub fn node_on(path: &str) -> Option<PathBuf> {
+    Some(crate::process::find_program("node", Some(path))).filter(|node| node.is_absolute()).or_else(fnm_default)
+}
+
+/// fnm puts its node on PATH in a terminal only, where the app is
+/// not started from. This is the one a new terminal would have.
+fn fnm_default() -> Option<PathBuf> {
+    let dir = std::env::var_os("FNM_DIR").or_else(|| Some(Path::new(&std::env::var_os("APPDATA")?).join("fnm").into()))?;
+    Some(Path::new(&dir).join("aliases").join("default").join("node.exe")).filter(|node| node.is_file())
+}
 
 // ------------------------------------------------- what Windows offers
 

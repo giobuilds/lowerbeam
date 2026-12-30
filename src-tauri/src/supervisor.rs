@@ -388,7 +388,7 @@ impl Supervisor {
                     let code = status.code();
                     guard.exit_code = code;
                     stop_health_locked(&mut guard);
-                    let signal = exit_signal(&status);
+                    let signal = crate::platform::process::signal_name(&status);
                     guard.logs.append(
                         "app",
                         format!(
@@ -903,21 +903,7 @@ fn describe_crash(inner: &Inner, code: Option<i32>, signal: Option<&str>) -> Str
     format!("llama-server {how}.")
 }
 
-#[cfg(unix)]
-fn exit_signal(status: &std::process::ExitStatus) -> Option<String> {
-    use std::os::unix::process::ExitStatusExt;
-    status.signal().map(|sig| match sig {
-        libc::SIGTERM => "SIGTERM".into(),
-        libc::SIGKILL => "SIGKILL".into(),
-        libc::SIGSEGV => "SIGSEGV".into(),
-        other => format!("SIG{other}"),
-    })
-}
 
-#[cfg(not(unix))]
-fn exit_signal(_status: &std::process::ExitStatus) -> Option<String> {
-    None
-}
 
 pub fn build_args(
     config: &LaunchConfig,

@@ -32,24 +32,7 @@ pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
             found.push(Candidate { path, kind: "unified".into() });
         }
     }
-    let home = crate::paths::home_dir().map(|home| home.display().to_string()).unwrap_or_default();
-    // On Windows `/usr/bin` is a folder anyone on the computer may make.
-    #[cfg(windows)]
-    let dirs = if home.is_empty() {
-        vec![]
-    } else {
-        // The second is where `winget install llama.cpp` puts it, and the last where Visual Studio builds it.
-        ["bin", r"AppData\Local\Microsoft\WinGet\Links", r"llama.cpp\build\bin", r"llama.cpp\build\bin\Release"].map(|dir| format!(r"{home}\{dir}")).to_vec()
-    };
-    #[cfg(unix)]
-    let dirs = [
-        format!("{home}/.local/bin"),
-        format!("{home}/bin"),
-        "/usr/local/bin".into(),
-        "/usr/bin".into(),
-        "/opt/llama.cpp/bin".into(),
-        format!("{home}/llama.cpp/build/bin"),
-    ];
+    let dirs = crate::platform::folders::llama_dirs();
     for (name, kind) in [("llama", "unified"), ("llama-server", "llama-server")] {
         for dir in &dirs {
             let path = Path::new(dir).join(exe(name));
@@ -79,15 +62,7 @@ fn is_executable(path: &str) -> bool {
     if !meta.is_file() {
         return false;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    crate::perms::may_run(&meta)
 }
 
 pub fn capture(bin: &str, args: &[String]) -> Result<String, String> {
