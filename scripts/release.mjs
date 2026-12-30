@@ -12,12 +12,15 @@
  * and minor before it, Added is minor, Changed, Fixed and Security are patch.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { npm } from './npm.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CHANGELOG = join(root, 'CHANGELOG.md')
+
+/** A file's text. Git gives the lines another ending on Windows, and puts it right when they are committed. */
+const read = (path) => readFileSync(path, 'utf8').replaceAll('\r\n', '\n')
 
 /** The text under `## [name]`, up to the next version heading; null if there is no such heading. */
 export function section(changelog, name) {
@@ -99,7 +102,7 @@ export function withLockVersion(lock, name, next) {
 
 function main() {
   const [command, arg] = process.argv.slice(2)
-  const changelog = readFileSync(CHANGELOG, 'utf8')
+  const changelog = read(CHANGELOG)
   const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
 
   if (command === 'suggest') {
@@ -112,10 +115,10 @@ function main() {
     if (!bump) throw new Error('Nothing under Unreleased to release.')
     const next = bumped(version, bump)
     writeFileSync(CHANGELOG, prepared(changelog, next, new Date().toISOString().slice(0, 10)))
-    execFileSync('npm', ['version', next, '--no-git-tag-version'], { cwd: root, stdio: 'ignore' })
+    npm(['version', next, '--no-git-tag-version'], { cwd: root, stdio: 'ignore' })
     const rewrite = (file, change) => {
       const path = join(root, file)
-      writeFileSync(path, change(readFileSync(path, 'utf8')))
+      writeFileSync(path, change(read(path)))
     }
     rewrite('src-tauri/Cargo.toml', (text) => withCargoVersion(text, next))
     rewrite('src-tauri/Cargo.lock', (text) => withLockVersion(text, 'lowerbeam', next))

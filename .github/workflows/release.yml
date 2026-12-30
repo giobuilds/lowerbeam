@@ -43,6 +43,7 @@ on:
       - package.json
       - package-lock.json
       - scripts/release.mjs
+      - scripts/npm.mjs
       - scripts/checksums.mjs
       - scripts/sign-release.sh
       - scripts/start-packages.sh
