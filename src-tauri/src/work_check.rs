@@ -99,6 +99,34 @@ fn ran_no_test(output: &str) -> bool {
     output.trim().is_empty() || ["ran 0 tests", "no tests ran", "no tests found", "no test files found"].iter().any(|sign| lower.contains(sign))
 }
 
+/// Whether a command runs this file, and its exit code is the file's own. The
+/// file has to be the program, or what an interpreter is given first: checking
+/// its syntax, compiling it or reading it is not running it.
+fn runs_file(command: &str, path: &str) -> bool {
+    const INTERPRETERS: &[&str] =
+        &["bash", "bun", "dash", "deno", "go", "node", "perl", "php", "powershell", "pwsh", "python", "python3", "ruby", "sh", "zsh"];
+    let command = command.replace("2>&1", "").replace('\\', "/");
+    let parts: Vec<&str> = command.split("&&").collect();
+    if parts.iter().any(|part| part.contains(['|', ';', '&', '\n'])) {
+        return false;
+    }
+    let path = path.replace('\\', "/");
+    let is_it = |word: &str| {
+        let word = word.trim_matches(['"', '\'']).trim_start_matches("./");
+        word == path || path.ends_with(&format!("/{word}")) || word.ends_with(&format!("/{path}"))
+    };
+    parts.iter().any(|part| {
+        let mut words = part.split_whitespace().skip_while(|word| word.contains('='));
+        let Some(program) = words.next() else { return false };
+        if is_it(program) {
+            return true;
+        }
+        let name = program.rsplit('/').next().unwrap_or(program).to_ascii_lowercase();
+        INTERPRETERS.contains(&name.trim_end_matches(".exe"))
+            && words.find(|word| !["run", "-File"].contains(word)).is_some_and(is_it)
+    })
+}
+
 fn is_prose(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     [".md", ".txt", ".rst", ".adoc"].iter().any(|end| lower.ends_with(end))
@@ -143,6 +171,16 @@ impl WorkCheck {
         self.clock
     }
 
+    /// Whether every file of code it changed was itself run after the last
+    /// change, and ended well each time. For "write a script and run it" that
+    /// is the whole of the work.
+    fn changed_files_ran(&self, since: u32) -> bool {
+        self.changed.iter().filter(|path| !is_prose(path)).all(|path| {
+            let mut runs = self.ran.iter().filter(|ran| ran.at > since && runs_file(&ran.shown, path)).peekable();
+            runs.peek().is_some() && runs.all(|ran| ran.exit == Some(0) && !ran.timed_out)
+        })
+    }
+
     /// Why the run's record does not show the work to be done, or None when it does.
     /// A run that changed nothing is not judged: a failing test can be what it was asked to find.
     pub fn problem(&self) -> Option<String> {
@@ -172,6 +210,9 @@ impl WorkCheck {
             return Some(format!("`{}` was not run again after the last change", ran.shown));
         }
         if counts.is_empty() {
+            if !self.asked_for() && self.changed_files_ran(since) {
+                return None;
+            }
             return self.last_change.map(|_| "no test was run after the last change".to_string());
         }
         let nothing_ran = counts.iter().all(|ran| ran.empty && is_test_command(&ran.command));
@@ -247,6 +288,26 @@ mod tests {
         assert!(after(TASK, &[edit, ("python3 -m unittest 2>&1 | tail -3", 0, "Ran 2 tests\n\nFAILED (failures=1)")]).unwrap().contains("showed failing tests"));
         assert!(after("Fix it", &[edit, ("npx jest; echo done", 0, "Tests: 1 failed, 3 passed\ndone")]).unwrap().contains("showed failing tests"));
         assert_eq!(after("Fix it", &[edit, ("cargo test | tail -2", 0, "test result: ok. 4 passed; 0 failed")]), None);
+    }
+
+    #[test]
+    fn a_script_that_was_written_and_run_needs_no_test() {
+        let edit = ("edit hello.sh", 0, "");
+        let task = "create hello.sh and run it";
+        let missing = Some("no test was run after the last change");
+        for run in ["bash hello.sh", "./hello.sh", "sh ./hello.sh 2>&1", "chmod +x hello.sh && ./hello.sh", "NAME=x bash \"hello.sh\""] {
+            assert_eq!(after(task, &[edit, (run, 0, "Hello, World!")]), None, "{run}");
+        }
+        assert_eq!(after("Print the date", &[("edit tools/date.py", 0, ""), ("cd tools && python3 date.py", 0, "today")]), None);
+        // Not running it, or not its own exit code.
+        for run in ["bash -n hello.sh", "cat hello.sh", "shellcheck hello.sh", "bash hello.sh || true", "bash hello.sh; echo done", "bash other.sh"] {
+            assert_eq!(after(task, &[edit, (run, 0, "x")]).as_deref(), missing, "{run}");
+        }
+        assert_eq!(after(task, &[edit, ("bash hello.sh", 1, "")]).as_deref(), missing);
+        assert_eq!(after(task, &[("bash hello.sh", 0, "x"), edit]).as_deref(), missing, "changed after");
+        assert_eq!(after(task, &[edit, ("edit lib.sh", 0, ""), ("bash hello.sh", 0, "x")]).as_deref(), missing, "one was not run");
+        // A task about tests is still held to them.
+        assert_eq!(after("Write hello.sh and a test for it", &[edit, ("bash hello.sh", 0, "x")]).as_deref(), missing);
     }
 
     #[test]

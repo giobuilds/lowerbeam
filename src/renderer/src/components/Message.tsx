@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { useAutoSize } from './useAutoSize.js'
 import type { ChatMessageView } from '@shared/types.js'
 import { renderMarkdown } from '../api/markdown.js'
+import { copyCode } from './copyCode.js'
 import { StreamingMarkdown } from './StreamingMarkdown.js'
 import { ToolCalls } from './ToolCalls.js'
 import { ReportAnswer } from './ReportAnswer.js'
@@ -92,27 +93,6 @@ export function Message({
     void navigator.clipboard.writeText(message.content)
   }
 
-  /**
-   * Code blocks are rendered as HTML, so their copy buttons cannot carry React
-   * handlers. One delegated listener on the container handles them all, and the
-   * source text travels in a data attribute so the un-highlighted original is
-   * what gets copied.
-   */
-  const onMarkdownClick = (e: React.MouseEvent<HTMLDivElement>): void => {
-    const button = (e.target as HTMLElement).closest('.code-copy')
-    if (!button) return
-    const block = button.closest('.code-block')
-    const encoded = block?.getAttribute('data-code')
-    if (!encoded) return
-    void navigator.clipboard.writeText(decodeURIComponent(encoded))
-    const label = button as HTMLElement
-    const previous = label.textContent
-    label.textContent = 'Copied'
-    setTimeout(() => {
-      label.textContent = previous
-    }, 1200)
-  }
-
   if (editing) {
     return (
       <div className="group px-6 py-4">
@@ -201,11 +181,11 @@ export function Message({
               {message.content}
             </p>
           ) : streaming ? (
-            <StreamingMarkdown source={message.content} onClick={onMarkdownClick} />
+            <StreamingMarkdown source={message.content} onClick={copyCode} />
           ) : (
             <div
               className="markdown text-sm text-slate-100"
-              onClick={onMarkdownClick}
+              onClick={copyCode}
               // Sanitised in renderMarkdown; model output is never trusted raw.
               dangerouslySetInnerHTML={{ __html: html }}
             />
