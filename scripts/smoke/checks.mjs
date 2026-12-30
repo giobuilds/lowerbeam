@@ -662,6 +662,31 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('mcp.save', configs)
   })
 
+  await check('adds an MCP server from the window, in the sandbox where there is one', async () => {
+    const box = await page.call('coding.sandbox')
+    const { configs } = await page.call('mcp.list')
+    await page.run(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'menu:action', payload: 'tools:configure' }))
+    await page.click('Add server')
+    await page.run((values) => {
+      const inputs = [...document.querySelectorAll('[aria-labelledby="toolsettings-title"] input')]
+      for (const [placeholder, value] of values) {
+        const input = inputs.find((one) => one.placeholder.startsWith(placeholder))
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    }, [['notes', 'Added'], ['npx -y', `"${session.mcp.replaceAll('\\', '/')}" /usr/share`]])
+    if (box.servers) {
+      await page.shows('The command names /usr/share')
+      await page.click('Let it read this folder')
+    }
+    await page.click('Add and start')
+    const added = await waitFor('the server to be added', async () => (await page.call('mcp.list')).configs.find((c) => c.id === 'added'))
+    const wanted = box.servers ? { folders: [{ path: '/usr/share', write: false }], internet: false } : undefined
+    must(JSON.stringify(added.sandbox) === JSON.stringify(wanted), added)
+    await page.click('Close')
+    await page.call('mcp.save', configs)
+  })
+
   await check('says so when an MCP server crashes, and starts it again', async () => {
     const { configs } = await page.call('mcp.list')
     const crashed = await page.call('tools.run', 'mock__echo', { text: 'crash' }, true)

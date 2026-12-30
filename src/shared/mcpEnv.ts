@@ -41,3 +41,13 @@ export function parseEnvLines(text: string, headers = false): { env: Record<stri
 export function envLines(env: Record<string, string> | undefined): string {
   return Object.entries(env ?? {}).map(([k, v]) => `${k}=${v}`).join('\n')
 }
+
+/**
+ * The full paths among a command's arguments that are in none of `folders`. A
+ * server in the sandbox is told of them and cannot see them.
+ */
+export function unseenPaths(args: string[], folders: { path: string }[]): string[] {
+  const inside = (path: string, folder: string): boolean => path === folder || path.startsWith(folder.endsWith('/') ? folder : `${folder}/`)
+  const paths = args.filter((arg) => arg.startsWith('/') && arg.length > 1).map((arg) => arg.replace(/\/+$/, ''))
+  return [...new Set(paths)].filter((path) => !folders.some((folder) => inside(path, folder.path)))
+}
