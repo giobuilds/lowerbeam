@@ -201,11 +201,14 @@ mod tests {
         assert!(home.data().join("settings.json").exists());
     }
 
-    #[cfg(unix)]
+    /// Go makes its packages read-only, and Git what it stores.
     #[test]
-    fn a_read_only_folder_in_a_copy_of_a_project_goes_too() {
+    fn what_is_read_only_in_a_copy_of_a_project_goes_too() {
         let home = Home::new();
         let file = home.put("Lowerbeam/coding/workspaces/run/vendor/lib/a.go");
+        let mut read_only = fs::metadata(&file).unwrap().permissions();
+        read_only.set_readonly(true);
+        fs::set_permissions(&file, read_only).unwrap();
         for dir in [file.parent().unwrap(), file.parent().unwrap().parent().unwrap()] {
             set_mode(dir, 0o500).unwrap();
         }
@@ -228,27 +231,23 @@ mod tests {
         assert!(outside.exists() && project.exists() && home.names().is_empty());
     }
 
-    #[cfg(unix)]
     #[test]
     fn what_cannot_be_deleted_is_named_and_the_rest_still_goes() {
-        // SAFETY: only reads the user id. Root may delete anything.
-        if unsafe { libc::geteuid() } == 0 {
-            return;
-        }
         let home = Home::new();
         home.put("Lowerbeam/settings.json");
-        let stuck = home.put("locked/web/x");
-        set_mode(home.0.join("locked"), 0o500).unwrap();
+        let stuck = home.put("locked/web/x").parent().unwrap().to_path_buf();
+        let Some(held) = crate::platform::testing::hold(&stuck) else { return };
         ask(&home.data()).unwrap();
-        let left = if_asked(&home.data(), &[stuck.parent().unwrap().to_path_buf()]).unwrap();
-        assert!(left.len() == 1 && left[0].contains("locked/web"), "{left:?}");
+        let left = if_asked(&home.data(), std::slice::from_ref(&stuck)).unwrap();
+        assert!(left.len() == 1 && left[0].contains(&stuck.display().to_string()), "{left:?}");
         assert!(home.names().is_empty());
+        drop(held);
 
-        set_mode(home.data(), 0o500).unwrap();
+        ask(&home.data()).unwrap();
+        let _held = crate::platform::testing::hold(&home.data().join(NOTE)).unwrap();
         assert!(ask(&home.data()).unwrap_err().contains("Nothing was deleted"));
     }
 
-    #[cfg(unix)]
     #[test]
     fn data_of_the_app_s_old_name_does_not_come_back() {
         let home = Home::new();

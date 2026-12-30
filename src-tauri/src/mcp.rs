@@ -159,7 +159,7 @@ impl McpServer {
     }
 
     /// Test helper: the child process id, to prove it is gone after a stop.
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub fn pid(&self) -> Option<u32> {
         self.stdio
             .lock()
@@ -862,16 +862,11 @@ mod windows_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
-
-    fn mock_script() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mock-mcp.sh")
-    }
+    use crate::platform::testing::{mock_mcp, silent, waits};
+    use crate::process::{is_alive, SIGKILL};
 
     /// The window is told of every status change, and reads the whole list to
     /// say so. Stopping a server with the list locked waited on itself for good:
@@ -881,7 +876,7 @@ mod tests {
         let config = |id: &str, enabled: bool, args: &[&str]| McpServerConfig {
             id: id.into(),
             name: id.into(),
-            command: mock_script().to_string_lossy().into_owned(),
+            command: mock_mcp().to_string_lossy().into_owned(),
             args: args.iter().map(|arg| arg.to_string()).collect(),
             env: None,
             enabled,
@@ -913,26 +908,14 @@ mod tests {
                 let _ = done.send(());
             });
             assert!(finished.recv_timeout(Duration::from_secs(10)).is_ok(), "{what} never finished");
-            assert_ne!(unsafe { libc::kill(old as i32, 0) }, 0, "{what} left process {old} running");
+            assert!(!is_alive(old), "{what} left process {old} running");
             registry.shutdown();
         }
     }
 
     #[test]
     fn stdio_lifecycle_lists_and_calls_then_leaves_no_orphan() {
-        let script = mock_script();
-        assert!(script.exists(), "missing mock MCP script");
-        let mut perms = fs::metadata(&script).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&script, perms).unwrap();
-        let server = Arc::new(McpServer::new(McpServerConfig {
-            id: "mock".into(),
-            name: "Mock".into(),
-            command: script.to_string_lossy().into_owned(),
-            args: vec![],
-            env: None,
-            enabled: true,
-        }));
+        let server = local(mock_mcp().to_str().unwrap(), &[]);
         server.start(false).expect("start");
         let state = server.state();
         assert_eq!(state.status, "ready", "{:?}", state.error);
@@ -944,8 +927,7 @@ mod tests {
         server.stop();
         thread::sleep(Duration::from_millis(150));
         assert!(server.pid().is_none());
-        let alive = unsafe { libc::kill(pid as i32, 0) } == 0;
-        assert!(!alive, "orphan process {pid} still running");
+        assert!(!is_alive(pid), "orphan process {pid} still running");
     }
 
     fn local(command: &str, args: &[&str]) -> Arc<McpServer> {
@@ -961,7 +943,7 @@ mod tests {
 
     #[test]
     fn a_server_that_ends_by_itself_says_so_and_can_be_started_again() {
-        let server = local(mock_script().to_str().unwrap(), &[]);
+        let server = local(mock_mcp().to_str().unwrap(), &[]);
         let told = Arc::new(Mutex::new(Vec::new()));
         let (log, seen) = (told.clone(), Arc::downgrade(&server));
         server.set_listener(Arc::new(move || {
@@ -971,7 +953,7 @@ mod tests {
             }
         }));
         server.start(false).unwrap();
-        let pid = server.pid().unwrap() as i32;
+        let pid = server.pid().unwrap();
 
         let asked = Instant::now();
         let result = server.call("mock__echo", &json!({ "text": "crash" }));
@@ -981,19 +963,20 @@ mod tests {
         assert_eq!((state.status.as_str(), state.tools.len()), ("failed", 0));
         assert_eq!(state.log, ["out of luck"]);
         assert_eq!(told.lock().unwrap().last().unwrap(), &("failed".to_string(), 0));
-        assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "it was left behind");
+        assert!(!is_alive(pid), "it was left behind");
         let next = server.call("mock__echo", &json!({ "text": "hi" }));
         assert!(next.content.contains("stopped by itself"), "{}", next.content);
 
         // Ended while nothing was being asked of it.
         server.start(false).unwrap();
         assert!(server.state().log.is_empty());
-        unsafe { libc::kill(server.pid().unwrap() as i32, libc::SIGKILL) };
+        kill_group(server.pid().unwrap(), SIGKILL);
         let until = Instant::now() + Duration::from_secs(5);
         while server.state().status == "ready" && Instant::now() < until {
             thread::sleep(Duration::from_millis(10));
         }
-        assert!(server.state().error.unwrap().contains("(signal 9)"));
+        let how = if cfg!(windows) { "(exit code 1)" } else { "(signal 9)" };
+        assert!(server.state().error.unwrap().contains(how));
 
         server.start(false).unwrap();
         server.stop();
@@ -1003,7 +986,7 @@ mod tests {
 
     #[test]
     fn a_server_that_cannot_start_says_why() {
-        let server = local(mock_script().to_str().unwrap(), &["no-key"]);
+        let server = local(mock_mcp().to_str().unwrap(), &["no-key"]);
         let asked = Instant::now();
         assert!(server.start(false).unwrap_err().contains("exit code 2"));
         assert!(asked.elapsed() < Duration::from_secs(5));
@@ -1015,14 +998,17 @@ mod tests {
         assert_eq!(missing.state().status, "failed");
 
         // It answers nothing more, though the program is still there.
-        let silent = local("/bin/sh", &["-c", "exec >&-; sleep 60"]);
+        let (program, args) = silent();
+        let silent = local(&program, &args.iter().map(String::as_str).collect::<Vec<_>>());
         assert!(silent.start(false).unwrap_err().contains("stopped by itself. "));
         assert!(silent.pid().is_none());
     }
 
     #[test]
     fn stopping_a_server_while_it_starts_is_not_a_failure() {
-        let server = local("/bin/sh", &["-c", "sleep 60"]);
+        let program = waits();
+        let args: Vec<_> = program.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        let server = local(program.get_program().to_str().unwrap(), &args);
         let starting = server.clone();
         let start = thread::spawn(move || starting.start(false));
         while server.pid().is_none() {

@@ -39,3 +39,38 @@ pub fn quit_on_signal(quit: impl FnOnce() + Send + 'static) -> std::io::Result<(
     unsafe { SetConsoleCtrlHandler(Some(on_event), true) }?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Console::{GenerateConsoleCtrlEvent, CTRL_BREAK_EVENT};
+
+    /// An app that is told twice to end. Run in a process of its own by the
+    /// test below, because the events go to every program on a console.
+    #[test]
+    #[ignore = "started by what_ends_a_console_quits_the_app_once"]
+    fn told_twice() {
+        quit_on_signal(|| {
+            println!("quitting");
+            // SAFETY: takes no pointers. 0 is every program on this console, which is this one.
+            unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) }.unwrap();
+            thread::sleep(Duration::from_millis(300));
+            std::process::exit(7);
+        })
+        .unwrap();
+        // SAFETY: as above.
+        unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) }.unwrap();
+        thread::sleep(Duration::from_secs(30));
+    }
+
+    #[test]
+    fn what_ends_a_console_quits_the_app_once() {
+        // With no window it gets a console of its own, which nobody else is on.
+        let out = crate::process::quiet(&mut crate::process::command(std::env::current_exe().unwrap()))
+            .args(["--exact", "platform::windows::signals::tests::told_twice", "--ignored", "--nocapture"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!((out.status.code(), said.matches("quitting").count()), (Some(7), 1), "{said}");
+    }
+}

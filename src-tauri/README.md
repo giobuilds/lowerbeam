@@ -25,8 +25,15 @@ fails when a `cfg(windows)` or `cfg(unix)` appears outside the folder, or when
 a program is started without `process::command`. Tests may still ask.
 
 To change one system, change its folder. To add something both need, add the
-function to both. A pull request is compiled and tested on both, and the Linux
-packages are started on each distribution the main README names.
+function to both. A pull request is tested on the system whose folder it
+changes, and on both when it changes anything they share. The Linux packages are
+then started on each distribution the main README names.
+
+Tests of the shared code run on both. What they need from a system is in its
+`testing.rs`: a stand-in for llama.cpp, one for an MCP server, a program that
+waits, a file that cannot be replaced. The stand-ins are in `tests/fixtures/`,
+as `.sh` for Linux and `.mjs` for Windows. They answer alike, so what one
+learns the other must too.
 
 ## Fedora (GNOME on Wayland)
 

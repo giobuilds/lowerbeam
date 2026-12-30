@@ -1,24 +1,15 @@
-#![cfg(all(test, unix))]
+#![cfg(test)]
 
 use crate::local::probe_health;
+use crate::platform::testing::fake_llama;
 use crate::process::is_alive;
 use crate::supervisor::Supervisor;
 use crate::types::{BinaryInfo, LaunchConfig};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
-
-fn fixture() -> PathBuf {
-    let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    path.push("tests/fixtures/fake-llama.sh");
-    let mut perms = fs::metadata(&path).unwrap().permissions();
-    perms.set_mode(0o755);
-    fs::set_permissions(&path, perms).unwrap();
-    path
-}
 
 fn binary(path: &str) -> BinaryInfo {
     BinaryInfo {
@@ -59,7 +50,7 @@ fn launch(model: &str) -> LaunchConfig {
 
 #[test]
 fn spawn_probe_stop_leaves_no_orphan() {
-    let bin = fixture();
+    let bin = fake_llama();
     let dir = std::env::temp_dir().join(format!("lb-life-{}", std::process::id()));
     let _ = fs::create_dir_all(&dir);
     let supervisor = Supervisor::new(
@@ -99,7 +90,7 @@ fn spawn_probe_stop_leaves_no_orphan() {
 fn supervisor(name: &str, on_status: crate::supervisor::StatusHook) -> (Supervisor, PathBuf) {
     let dir = std::env::temp_dir().join(format!("lb-{name}-{}", std::process::id()));
     let _ = fs::create_dir_all(&dir);
-    (Supervisor::new(binary(&fixture().to_string_lossy()), dir.join("server.json"), on_status, Arc::new(|| {})), dir)
+    (Supervisor::new(binary(&fake_llama().to_string_lossy()), dir.join("server.json"), on_status, Arc::new(|| {})), dir)
 }
 
 fn wait_ready(supervisor: &Supervisor) {

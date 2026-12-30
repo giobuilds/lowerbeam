@@ -189,16 +189,16 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::testing;
 
-    fn check(name: &str, before: &str) -> HealthCheckResult {
-        let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/fake-llama.sh");
-        let path = std::env::temp_dir().join(format!("lb-health-{name}-{}.sh", std::process::id()));
-        std::fs::write(&path, format!("#!/bin/sh\n{before}\nexec sh {fake} \"$@\"\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    /// The fake llama.cpp, after something else, in sh and in cmd.
+    fn check(name: &str, sh: &str, cmd: &str) -> HealthCheckResult {
+        let fake = testing::fake_llama().display().to_string();
+        let path = std::env::temp_dir().join(format!("lb-health-{name}-{}", std::process::id()));
+        let path = testing::script(&path, &format!("{sh}\nexec '{fake}' \"$@\""), &format!("{cmd}\n\"{fake}\" %*"));
         let binary = BinaryInfo {
             path: path.to_string_lossy().into_owned(),
             kind: "llama-server".into(),
@@ -219,13 +219,13 @@ mod tests {
     #[test]
     fn a_server_that_prints_a_lot_still_starts() {
         let noise = "head -c 524288 /dev/zero | tr '\\0' x; head -c 524288 /dev/zero | tr '\\0' x >&2";
-        let result = check("noisy", noise);
+        let result = check("noisy", noise, r#"node -e "for (const to of [process.stdout, process.stderr]) to.write('x'.repeat(524288))""#);
         assert!(result.steps.iter().any(|s| s.step == "ready" && s.ok), "{:?}", result.error);
     }
 
     #[test]
     fn a_server_that_exits_says_what_it_printed() {
-        let result = check("exits", "echo 'unknown model architecture' >&2; exit 3");
+        let result = check("exits", "echo 'unknown model architecture' >&2; exit 3", "echo unknown model architecture>&2\nexit /b 3");
         assert!(!result.ok);
         assert!(result.steps.iter().any(|s| s.step == "load" && s.detail.contains("unknown model architecture")));
         assert!(result.error.unwrap().contains('3'));

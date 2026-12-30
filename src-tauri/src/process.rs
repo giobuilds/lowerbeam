@@ -105,25 +105,25 @@ mod tests {
         done()
     }
 
-
-    #[cfg(unix)]
     #[test]
     fn what_a_benchmark_or_a_check_started_ends_with_the_app() {
         let helpers = Helpers::new();
-        let sleep = || spawn_group(command("sleep").arg("30")).unwrap();
-        let (mut first, mut finished) = (sleep(), sleep());
+        let wait = || spawn_group(&mut crate::platform::testing::waits()).unwrap();
+        let ends = |child: &Child| within(Duration::from_secs(5), || has_ended(child));
+        let (mut first, mut finished) = (wait(), wait());
         let _listing = helpers.list(&first);
         drop(helpers.list(&finished));
         helpers.end();
-        assert_eq!(exit_signal(&first.wait().unwrap()), Some(SIGKILL));
+        assert!(ends(&first));
         assert!(is_alive(finished.id()), "it had left the list");
-        let mut late = sleep();
+        let mut late = wait();
         let _late = helpers.list(&late);
-        assert_eq!(exit_signal(&late.wait().unwrap()), Some(SIGKILL), "started after the quit");
+        assert!(ends(&late), "started after the quit");
         kill_group(finished.id(), SIGKILL);
-        let _ = finished.wait();
+        for child in [&mut first, &mut finished, &mut late] {
+            child.wait().unwrap();
+        }
     }
-
 
     /// A program that starts another, says its process id, and waits for it.
     fn parent_of_one() -> Command {

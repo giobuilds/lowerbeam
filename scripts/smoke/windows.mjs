@@ -2,49 +2,56 @@
 /**
  * Installs the built Windows app, uses it, and removes it again.
  *
- *   node scripts/smoke-windows.mjs [--artifacts dir] [path to the installer]
- *   node scripts/smoke-windows.mjs --store [--artifacts dir]
+ *   node scripts/smoke/windows.mjs [--artifacts dir] [path to the installer]
+ *   node scripts/smoke/windows.mjs --store [--artifacts dir]
+ *   node scripts/smoke/windows.mjs --sandbox [--artifacts dir] [path to the installer]
+ *   node scripts/smoke/windows.mjs --app [--artifacts dir] [path to lowerbeam.exe]
+ *
+ * It does what checks.mjs has every system do, as linux.mjs does on Linux, and
+ * checks the parts only Windows has: the installer, the save window with a PDF,
+ * the sandbox a coding run's commands are in, and the uninstaller, which must
+ * leave the person's data alone unless it is told to delete it.
  *
  * With --store it is the Microsoft Store package that scripts/msix.mjs made,
  * and the llama.cpp in it is used too. CI signs a copy with a certificate it
  * makes and trusts for the run, and installs that. Your computer is not asked
  * to trust one: there the package's folder is registered, which takes
- * Developer Mode (Windows Settings, For developers).
+ * Developer Mode (Windows Settings, For developers). The program is the one the
+ * installer has, so what every system does is not done again.
  *
- * What scripts/smoke.mjs does on Linux, for the parts only Windows has: the
- * installer, the window, the save window with a PDF, the sandbox a coding run's
- * commands are in, and the uninstaller, which must leave the person's data alone
- * unless it is told to delete it.
+ * With --sandbox it installs the app for a coding run and no more. CI does that
+ * on a Windows that has the sandbox, and sets LOWERBEAM_REQUIRE_SANDBOX, which
+ * makes a missing sandbox a failure. With --app it installs nothing, and only
+ * does what every system does, with a program that was just built.
  *
  * The app goes to a temporary folder and keeps its data in another. Only the
  * last step uses the folder a person's data is in, and it is skipped where
  * there is one. The installer still writes its Start menu entry and its line in
  * Installed apps, and the uninstaller takes them out, so it refuses to run
- * where Lowerbeam is installed. The app's window opens on your desktop for a
- * few seconds.
+ * where Lowerbeam is installed. The app's window opens on your desktop a few
+ * times, for a minute in all. Nothing is opened in your browser.
  *
  * Run it from an ordinary terminal, not as an administrator: see POLICIES.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { createServer as createSocket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import { layout, sdk } from './msix.mjs'
-import { tinyModel } from './tiny-model.mjs'
+import { layout, sdk } from '../msix.mjs'
+import { tinyModel } from '../tiny-model.mjs'
+import * as shared from './checks.mjs'
+import { cleanUp, cleanups, failed as sharedFailed, fixtures, freePort, isRunning, must, repo, runAll, startWeb, waitFor } from './checks.mjs'
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
 const flag = args.indexOf('--artifacts')
 const artifacts = flag >= 0 ? resolve(args.splice(flag, 2)[1] ?? 'smoke-artifacts') : null
-const store = args.includes('--store')
-if (store) args.splice(args.indexOf('--store'), 1)
+const [store, onlySandbox, bare] = ['--store', '--sandbox', '--app'].map((name) => args.includes(name) && args.splice(args.indexOf(name), 1).length > 0)
 const { version } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
 const bundles = join(repo, 'src-tauri/target/release/bundle')
-const installer = args[0] ? resolve(args[0]) : store ? join(bundles, 'msix', `Lowerbeam_${version}_x64.msix`) : join(bundles, 'nsis', `Lowerbeam_${version}_x64-setup.exe`)
+const given = args[0] && resolve(args[0])
+const installer = given ?? (store ? join(bundles, 'msix', `Lowerbeam_${version}_x64.msix`) : join(bundles, 'nsis', `Lowerbeam_${version}_x64-setup.exe`))
 
 const INSTALLED = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lowerbeam'
 /** Where it was installed, which an uninstall leaves for the next install to offer. */
@@ -124,34 +131,6 @@ if ($env:CI) {
 }
 `
 
-function must(ok, why) {
-  if (!ok) throw new Error(typeof why === 'string' ? why : JSON.stringify(why))
-}
-
-async function waitFor(what, fn, timeoutMs = 20000) {
-  const start = Date.now()
-  let last
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const value = await fn()
-      if (value) return value
-    } catch (err) {
-      last = err
-    }
-    await delay(100)
-  }
-  throw new Error(`${what}: nothing after ${timeoutMs / 1000} s${last ? ` (${last.message})` : ''}`)
-}
-
-function freePort() {
-  return new Promise((done) => {
-    const socket = createSocket().listen(0, '127.0.0.1', () => {
-      const { port } = socket.address()
-      socket.close(() => done(port))
-    })
-  })
-}
-
 const inRegistry = (key) => {
   try {
     execFileSync('reg', ['query', key], { stdio: 'ignore' })
@@ -204,10 +183,10 @@ const POLICIES = 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2'
 // By its full name: Git Bash has a whoami of its own. These are the high and system integrity levels.
 const whoami = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe')
 const elevated = /S-1-16-(12288|16384)/.test(execFileSync(whoami, ['/groups'], { encoding: 'utf8' }))
-const policies = []
+const policies = new Set()
 function setPolicy(name, value) {
   execFileSync('reg', ['add', `${POLICIES}\\${name}`, '/v', 'lowerbeam.exe', '/t', 'REG_SZ', '/d', value, '/f'], { stdio: 'ignore' })
-  policies.push(name)
+  policies.add(name)
 }
 
 /** Run an installer or uninstaller. NSIS wants /D= last and unquoted, spaces and all. */
@@ -219,57 +198,192 @@ const run = (program, line) =>
   })
 
 /** The page, through WebView2's debugging port. */
-async function openPage(port, app) {
-  const target = await waitFor('the window', async () => {
-    must(app.exitCode === null, `the app ended with ${app.exitCode}`)
-    const pages = await fetch(`http://127.0.0.1:${port}/json`).then((res) => res.json())
-    return pages.find((page) => page.type === 'page' && page.url.includes('tauri.localhost'))
-  }, 60000)
-  const socket = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise((done, fail) => {
-    socket.onopen = done
-    socket.onerror = () => fail(new Error('the debugging port refused'))
-  })
-  let id = 0
-  const waiting = new Map()
-  const errors = []
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data)
-    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description ?? 'an error')
-    waiting.get(message.id)?.(message)
-    waiting.delete(message.id)
-  }
-  const send = (method, params = {}) =>
-    new Promise((done) => {
-      waiting.set(++id, done)
-      socket.send(JSON.stringify({ id, method, params }))
+class Page extends shared.Page {
+  errors = []
+  nextId = 1
+  pending = new Map()
+
+  static async open(port, app) {
+    const target = await waitFor('the window', async () => {
+      if (app.exitCode !== null) throw Object.assign(new Error(`the app ended with ${app.exitCode}`), { fatal: true })
+      const pages = await fetch(`http://127.0.0.1:${port}/json`).then((res) => res.json())
+      return pages.find((page) => page.type === 'page' && page.url.includes('tauri.localhost'))
+    }, 60000)
+    const page = new Page()
+    page.socket = new WebSocket(target.webSocketDebuggerUrl)
+    page.socket.onmessage = ({ data }) => page.receive(JSON.parse(data))
+    page.socket.onclose = () => {
+      for (const waiting of page.pending.values()) waiting.fail(new Error('the debugging port closed'))
+      page.pending.clear()
+    }
+    await new Promise((done, fail) => {
+      page.socket.onopen = done
+      page.socket.onerror = () => fail(new Error('the debugging port refused'))
     })
-  await send('Runtime.enable')
-  const evaluate = async (expression) => {
-    const { result } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? 'the page threw')
-    return result.result.value
+    await page.send('Runtime.enable')
+    return page
   }
-  return {
-    errors,
-    evaluate,
-    call: (method, ...params) => evaluate(`window.llama.${method}(...${JSON.stringify(params)})`),
-    screenshot: async () => Buffer.from((await send('Page.captureScreenshot')).result.data, 'base64')
+
+  receive({ id, method, params, result, error }) {
+    if (method === 'Runtime.exceptionThrown') this.errors.push(params.exceptionDetails.exception?.description ?? 'an error')
+    const waiting = this.pending.get(id)
+    this.pending.delete(id)
+    if (error) waiting?.fail(new Error(error.message))
+    else waiting?.done(result)
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++
+    return new Promise((done, fail) => {
+      if (this.socket.readyState !== WebSocket.OPEN) return fail(new Error('the debugging port is closed'))
+      this.pending.set(id, { done, fail })
+      this.socket.send(JSON.stringify({ id, method, params }))
+    })
+  }
+
+  async evaluate(expression) {
+    const { result, exceptionDetails } = await this.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? 'the page threw')
+    return result.value
+  }
+
+  async screenshot() {
+    return Buffer.from((await this.send('Page.captureScreenshot')).data, 'base64')
   }
 }
 
-must(existsSync(installer), `There is nothing at ${installer}. Build it with npm run tauri:${store ? 'store' : 'build'}.`)
-must(!isInstalled(), 'Lowerbeam is installed here, and this would remove it.')
+/** Starts the app with its window's storage in `storage` and a debugging port open. */
+function startApp(storage, port, env) {
+  const debugging = `--remote-debugging-port=${port}`
+  if (elevated) {
+    setPolicy('UserDataFolder', storage)
+    setPolicy('AdditionalBrowserArguments', debugging)
+  }
+  return spawn(program, [], {
+    env: { ...process.env, ...env, WEBVIEW2_USER_DATA_FOLDER: storage, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging },
+    stdio: ['ignore', 'ignore', 'pipe']
+  })
+}
+
+/** Types `path` into the save window that app `pid` opens, and saves. */
+function answerSaveWindow(pid, path) {
+  const script = join(root, 'answer.ps1')
+  writeFileSync(script, ANSWER)
+  const answer = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
+    env: { ...process.env, SMOKE_PID: String(pid), SMOKE_PATH: path },
+    stdio: ['ignore', 'ignore', 'pipe']
+  })
+  let said = ''
+  answer.stderr.on('data', (chunk) => (said += chunk))
+  return new Promise((done, fail) => {
+    answer.once('exit', (code) => (code === 0 ? done() : fail(new Error(`the save window was not answered ${said}`))))
+  })
+}
+
+/** The processes for which `where` holds, as Windows lists them. */
+const processesWhere = (where, env) =>
+  JSON.parse(powershell(`ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Where-Object { ${where} } | Select-Object ProcessId, CommandLine)`, env) || '[]')
+
+/** One data folder, with everything Windows would put elsewhere in the person's profile beside it. */
+class Session extends shared.Session {
+  artifacts = artifacts
+  expectedStderr = [/^\s*$/]
+
+  static async create(name, web, settings) {
+    const session = new Session()
+    await session.setUp(name, root, settings)
+    // Deleting all app data deletes these two as well, so they must not be the person's.
+    const local = await session.folder('local')
+    const temp = await session.folder('temp')
+    session.storage = join(local, 'dev.lowerbeam.tauri')
+    session.pageStorage = join(session.storage, 'EBWebView/Default/Local Storage/leveldb')
+    for (const file of ['fake-llama', 'mock-mcp'].flatMap((stand) => [`${stand}.cmd`, `${stand}.mjs`])) copyFileSync(join(fixtures, file), join(session.root, file))
+    session.llama = join(session.root, 'fake-llama.cmd')
+    session.mcp = join(session.root, 'mock-mcp.cmd')
+    await session.saveSettings()
+    session.port = await freePort()
+    session.env = {
+      LOCALAPPDATA: local,
+      TEMP: temp,
+      TMP: temp,
+      // The stand-ins run in Node.
+      PATH: `${dirname(process.execPath)};${process.env.PATH}`,
+      LOWERBEAM_DATA_DIR: session.data,
+      LOWERBEAM_UPDATE_URL: `${web.url}/feed`,
+      FAKE_LOAD_MS: '200'
+    }
+    return session
+  }
+
+  async start() {
+    this.app = startApp(this.storage, this.port, this.env)
+    this.app.stderr.on('data', (chunk) => (this.stderr += chunk))
+    const { pid } = this.app
+    cleanups.push(() => isRunning(pid) && spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' }))
+    return this.open()
+  }
+
+  async open() {
+    this.page = await Page.open(this.port, this.app)
+    await this.page.shows('Chat')
+    return this.page
+  }
+
+  /** Asks the window to close, as its title bar's button does. */
+  async close() {
+    const { app, page } = this
+    if (app.exitCode === null) {
+      execFileSync('taskkill', ['/PID', String(app.pid)], { stdio: 'ignore' })
+      await waitFor('the app to end', () => app.exitCode !== null, 10000)
+    }
+    must(app.exitCode === 0, `the app ended with ${app.exitCode}`)
+    must(page.errors.length === 0, page.errors)
+    page.socket.close()
+  }
+
+  /** Follow the app into the process it started in its own place. */
+  async restarted() {
+    const old = this.app.pid
+    this.page.socket.close()
+    const [{ ProcessId: pid }] = await waitFor('the app to start again', () => {
+      const found = processesWhere(`$_.Name -eq 'lowerbeam.exe' -and $_.ParentProcessId -eq ${old}`)
+      return found.length && found
+    })
+    cleanups.push(() => isRunning(pid) && spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' }))
+    // Not our child, so how it ends is not known, only that it does.
+    this.app = { pid, get exitCode() { return isRunning(pid) ? null : 0 } }
+    return this.open()
+  }
+
+  /** Programs started from this session's folder, and the window's own. */
+  async processes() {
+    const found = processesWhere("$_.ProcessId -ne $PID -and \"$($_.CommandLine)\".Contains($env:SMOKE_ROOT)", { SMOKE_ROOT: this.root })
+    return found.map(({ ProcessId: pid, CommandLine: command }) => ({ pid, command }))
+  }
+
+  async saving(name, how) {
+    const [made] = await Promise.all([how(), answerSaveWindow(this.app.pid, join(this.saved, name))])
+    return made
+  }
+}
+
+must(bare || existsSync(installer), `There is nothing at ${installer}. Build it with npm run tauri:${store ? 'store' : 'build'}.`)
+must(bare || !isInstalled(), 'Lowerbeam is installed here, and this would remove it.')
 must(!elevated || process.env.CI, 'This is running as an administrator, where WebView2 cannot be tested. Run it from an ordinary terminal.')
 
 // With a space, as most people's folders have.
 // Spelled in full: TEMP can be the short C:\Users\RUNNER~1, which the save
 // window does not answer with. An app from the Store gets a private copy of
 // AppData, where TEMP is, so what it writes there would not be found.
-const root = realpathSync.native(mkdtempSync(join(store ? join(repo, 'src-tauri/target') : tmpdir(), 'lowerbeam smoke-')))
+const parent = store ? join(repo, 'src-tauri/target') : tmpdir()
+mkdirSync(parent, { recursive: true })
+const root = realpathSync.native(mkdtempSync(join(parent, 'lowerbeam smoke-')))
 /** Where the app is. Windows chooses for a package, and gives its program a name to start it by. */
 let place = join(root, 'app')
-const program = store ? join(process.env.LOCALAPPDATA, 'Microsoft/WindowsApps/lowerbeam.exe') : join(place, 'lowerbeam.exe')
+const program = bare
+  ? (given ?? join(repo, 'src-tauri/target/release/lowerbeam.exe'))
+  : store ? join(process.env.LOCALAPPDATA, 'Microsoft/WindowsApps/lowerbeam.exe') : join(place, 'lowerbeam.exe')
+must(!bare || existsSync(program), `There is no app at ${program}.`)
 const data = join(root, 'data')
 const web = { served: 0 }
 const remembered = inRegistry(REMEMBERED)
@@ -283,7 +397,7 @@ let stderr = ''
 let failed = false
 
 async function check(what, fn) {
-  if (failed) return
+  if (failed || bare) return
   try {
     await fn()
     console.log(`  ok   ${what}`)
@@ -324,23 +438,9 @@ await check('installs without asking for an administrator', async () => {
 
 await check('opens its window and answers', async () => {
   const port = await freePort()
-  const profile = join(root, 'webview')
-  const debugging = `--remote-debugging-port=${port}`
-  if (elevated) {
-    setPolicy('UserDataFolder', profile)
-    setPolicy('AdditionalBrowserArguments', debugging)
-  }
-  app = spawn(program, [], {
-    env: {
-      ...process.env,
-      LOWERBEAM_DATA_DIR: data,
-      WEBVIEW2_USER_DATA_FOLDER: profile,
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging
-    },
-    stdio: ['ignore', 'ignore', 'pipe']
-  })
+  app = startApp(join(root, 'webview'), port, { LOWERBEAM_DATA_DIR: data })
   app.stderr.on('data', (chunk) => (stderr += chunk))
-  page = await openPage(port, app)
+  page = await Page.open(port, app)
   await waitFor('the tabs', () => page.evaluate("['Chat', 'Server', 'Coding'].every((tab) => document.body.innerText.includes(tab))"))
   const about = await page.call('app.about')
   must(about.version === version, about)
@@ -381,10 +481,11 @@ if (store)
   })
 
 // A Windows without the sandbox keeps Edit and run off, and says why.
-const box = failed ? null : await page.call('coding.sandbox')
-if (box && !box.ok) console.log(`  --   skipped the coding run: ${box.reason}`)
+const box = failed || bare ? null : await page.call('coding.sandbox')
+if (box && !box.ok && !process.env.LOWERBEAM_REQUIRE_SANDBOX) console.log(`  --   skipped the coding run: ${box.reason}`)
 else
   await check('runs the commands of a coding run in the sandbox, and nothing leaves the copy', async () => {
+    must(box.ok, box.reason)
     const llama = join(root, 'llama.cmd')
     writeFileSync(llama, `@"${process.execPath}" "${join(repo, 'src-tauri/tests/fixtures/fake-llama.mjs')}" %*\r\n`)
     const project = join(root, 'my project')
@@ -423,12 +524,12 @@ else
     await page.call('server.stop')
   })
 
-await check('runs commands on the command line', async () => {
+if (!onlySandbox) await check('runs commands on the command line', async () => {
   const help = execFileSync(program, ['run', '--help'], { encoding: 'utf8' })
   must(help.startsWith('lowerbeam run --task'), help)
 })
 
-await check('saves a PDF, loading nothing from the network', async () => {
+if (!onlySandbox) await check('saves a PDF, loading nothing from the network', async () => {
   const server = createServer((_, res) => {
     web.served++
     res.end()
@@ -439,18 +540,7 @@ await check('saves a PDF, loading nothing from the network', async () => {
   const rows = Array.from({ length: 200 }, (_, i) => `<p>Line ${i}</p>`).join('') + `<p hidden>${'x'.repeat(2 ** 21)}</p>`
   const body = `<h1>The plan ✓</h1><img src="http://127.0.0.1:${server.address().port}/pixel.png">${rows}`
   try {
-    const script = join(root, 'answer.ps1')
-    writeFileSync(script, ANSWER)
-    const answer = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], {
-      env: { ...process.env, SMOKE_PID: String(app.pid), SMOKE_PATH: target },
-      stdio: ['ignore', 'ignore', 'pipe']
-    })
-    let said = ''
-    answer.stderr.on('data', (chunk) => (said += chunk))
-    const answered = new Promise((done, fail) => {
-      answer.once('exit', (code) => (code === 0 ? done() : fail(new Error(`the save window was not answered ${said}`))))
-    })
-    const [path] = await Promise.all([page.call('chat.savePdf', 'plan.pdf', body), answered])
+    const [path] = await Promise.all([page.call('chat.savePdf', 'plan.pdf', body), answerSaveWindow(app.pid, target)])
     must(path === target, path)
   } finally {
     server.close()
@@ -467,6 +557,16 @@ await check('closes without an error', async () => {
   await waitFor('the app to end', () => app.exitCode !== null)
   must(app.exitCode === 0, `it ended with ${app.exitCode}`)
 })
+
+if (!failed && !store && !onlySandbox) {
+  const web = await startWeb()
+  console.log('\nWhat every system does, but for the links and forms that open in the browser, which would be yours.')
+  await runAll((name, settings) => Session.create(name, web, settings), web).catch((err) => {
+    failed = true
+    console.log(err.message)
+  })
+  console.log()
+}
 
 /** Has the app make the folder a person's data is in. It then finds no project to work on. */
 function useOwnData() {
@@ -491,7 +591,9 @@ await check('uninstalls, and keeps the data', async () => {
 })
 
 // Windows asks nothing about the data when it removes a package.
-if (!store && hasOwnData) console.log('  --   skipped deleting the data too: there is Lowerbeam data on this computer')
+if (onlySandbox || bare) {
+  // The installer's own test does it.
+} else if (!store && hasOwnData) console.log('  --   skipped deleting the data too: there is Lowerbeam data on this computer')
 else if (!store)
   await check('uninstalls with the data when told to', async () => {
     await run(installer, `/S /D=${place}`)
@@ -504,6 +606,7 @@ else if (!store)
   })
 
 // Whatever failed, nothing is left behind.
+await cleanUp()
 if (app && app.exitCode === null) {
   try {
     execFileSync('taskkill', ['/F', '/T', '/PID', String(app.pid)], { stdio: 'ignore' })
@@ -511,13 +614,16 @@ if (app && app.exitCode === null) {
     // It ended by itself.
   }
 }
-if (store) {
+if (bare) {
+  // Nothing was installed.
+} else if (store) {
   if (isInstalled()) removePackage()
 } else if (isInstalled() && existsSync(join(place, 'uninstall.exe'))) await run(join(place, 'uninstall.exe'), `/S _?=${place}`).catch(() => {})
-if (!remembered && inRegistry(REMEMBERED)) execFileSync('reg', ['delete', REMEMBERED, '/f'], { stdio: 'ignore' })
-if (!hasOwnData) rmSync(ownData, { recursive: true, force: true })
+if (!bare && !remembered && inRegistry(REMEMBERED)) execFileSync('reg', ['delete', REMEMBERED, '/f'], { stdio: 'ignore' })
+if (!bare && !hasOwnData) rmSync(ownData, { recursive: true, force: true })
 for (const name of policies) execFileSync('reg', ['delete', `${POLICIES}\\${name}`, '/v', 'lowerbeam.exe', '/f'], { stdio: 'ignore' })
 if (process.env.SMOKE_KEEP) console.log(`kept ${root}`)
 else rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
+failed ||= sharedFailed() > 0
 console.log(failed ? '\nfailed' : '\nall passed')
 process.exit(failed ? 1 : 0)
