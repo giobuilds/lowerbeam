@@ -31,6 +31,11 @@ Everything but the window's browser storage is in one folder, `~/.config/Lowerbe
 only: files are created 0600 and folders 0700, and anything older is
 tightened when the app starts.
 
+On Windows, which releases do not include yet, the folder is
+`%USERPROFILE%\.lowerbeam`, the window's browser storage is in
+`%LOCALAPPDATA%\dev.lowerbeam.tauri`, and who may read them is decided by the
+permissions of your user folder.
+
 | Path | What it holds | How to delete it |
 | --- | --- | --- |
 | `settings.json` | Your settings: model folders, MCP server configurations (including any environment values or headers you gave them), the SearXNG URL, prompt presets, the memory notes sent at the start of a chat or coding run, download history, update and retention choices, whether the app's own network requests are switched off, the official llama.cpp build you downloaded (its tag, backend and digest), whether to look once a day for a newer one, the earlier build kept so you can go back, and the **Local API key in plain text** | About → Data → *Delete all app data* |

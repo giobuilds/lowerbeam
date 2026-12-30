@@ -54,8 +54,10 @@ signed, so Windows warns about it. It installs for one person, into
 `%LOCALAPPDATA%\Lowerbeam`, and needs no administrator. What only Windows
 builds use is in `tauri.windows.conf.json` and `windows/`.
 
-Data is kept in `%LOCALAPPDATA%\Lowerbeam\Data`, which only
+Data is kept in `%USERPROFILE%\.lowerbeam`, which only
 `LOWERBEAM_DATA_DIR` moves. Who may read it is left to the folder it is in.
-Uninstalling keeps it, unless the box to delete the app's data is ticked.
+Uninstalling keeps it, unless the box to delete the app's data is ticked. The
+first Windows builds kept it in `%LOCALAPPDATA%\Lowerbeam\Data`:
+move that folder yourself to keep your chats.
 
 Coding's *edit and run* mode is off: it needs bubblewrap.

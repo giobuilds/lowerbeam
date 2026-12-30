@@ -7,10 +7,8 @@
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
-    SetShellVarContext current
     ; Not RMDir /r: rmdir removes a link to a folder and leaves the folder alone.
-    nsExec::Exec '"$SYSDIR\cmd.exe" /d /c rmdir /s /q "$LOCALAPPDATA\Lowerbeam\Data"'
+    nsExec::Exec '"$SYSDIR\cmd.exe" /d /c rmdir /s /q "$PROFILE\.lowerbeam"'
     Pop $0
-    RMDir "$LOCALAPPDATA\Lowerbeam"
   ${EndIf}
 !macroend
