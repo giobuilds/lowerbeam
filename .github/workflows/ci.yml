@@ -218,7 +218,8 @@ jobs:
       - run: npm test
       - run: npm run tauri:frontend
 
-      # Coding's run mode needs bubblewrap, so its tests are Linux's alone.
+      # Where this Windows lacks the sandbox of Coding's run mode, its tests are
+      # skipped. The app test below says whether it has it.
       - name: Test the Tauri shell
         working-directory: src-tauri
         run: cargo test

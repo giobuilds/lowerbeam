@@ -1,14 +1,18 @@
 //! Running a command from a coding run, inside a box.
 //!
-//! The box is bubblewrap: a mount namespace with the system toolchain read
+//! On Linux the box is bubblewrap: a mount namespace with the system toolchain read
 //! only, the workspace copy read-write, the project's dependency tree read
 //! only at the workspace path, a private /tmp, and no network at all — the
 //! model server on loopback is unreachable from inside. A pid namespace so
 //! the tree is the whole tree, and --die-with-parent so nothing outlives the
-//! run.
+//! run. On Windows it is Windows' own, in `sandbox_windows.rs`; what the two
+//! share is here.
 //!
 //! What it is not: a VM. Kernel and hardware are shared. It is the second
 //! layer, for a process that bypasses the tool API; the grant is the first.
+
+// The bubblewrap half is compiled there too, and not used.
+#![cfg_attr(windows, allow(dead_code))]
 
 use crate::coding::GrantTerms;
 use crate::grant::secret_reason;
@@ -58,13 +62,11 @@ pub fn probe() -> &'static Probe {
     PROBE.get_or_init(probe_now)
 }
 
+#[cfg(windows)]
+use crate::sandbox_windows::probe as probe_now;
+
+#[cfg(unix)]
 fn probe_now() -> Probe {
-    // Nothing on Windows contains a command yet, so nothing is run there,
-    // whatever a `bwrap` on PATH may be.
-    if cfg!(windows) {
-        let reason = "Running commands is not available on Windows yet, because nothing here can contain them.".to_string();
-        return Probe { ok: false, bubblewrap: None, user_namespaces: false, landlock: false, toolchain: reason.clone(), reason: Some(reason) };
-    }
     let bubblewrap = Command::new("bwrap")
         .arg("--version")
         .output()
@@ -132,7 +134,7 @@ pub struct SandboxCommand<'a> {
     pub workspace: &'a Path,
     /// The project the copy was taken from; its dependency tree is lent, read only.
     pub project_root: &'a Path,
-    /// Run with `sh -c`; the model gives a line, not an argv.
+    /// Run by a shell, PowerShell on Windows; the model gives a line, not an argv.
     pub command: &'a str,
     pub timeout: Duration,
     /// Kept per stream; anything past it is dropped, and the drop is reported.
@@ -173,8 +175,18 @@ pub fn run_in_sandbox(cmd: &SandboxCommand, stop: &AtomicBool) -> Result<Sandbox
     if !probe.ok {
         return Err(probe.reason.clone().unwrap_or_else(|| "no sandbox".into()));
     }
-    run_with(cmd, stop, &bwrap_args(cmd.workspace, cmd.project_root, cmd.terms)?)
+    #[cfg(windows)]
+    let mut done = crate::sandbox_windows::run(cmd, stop)?;
+    #[cfg(unix)]
+    let mut done = run_with(cmd, stop, &bwrap_args(cmd.workspace, cmd.project_root, cmd.terms)?)?;
+    if done.exit_code != Some(0) && [&done.stdout, &done.stderr].iter().any(|text| text.contains(".vite-temp")) {
+        done.stderr.push_str(VITE_NOTE);
+    }
+    Ok(done)
 }
+
+/// Vite puts its config in node_modules to load it, unless told not to.
+const VITE_NOTE: &str = "\nNote from Lowerbeam: node_modules is read-only here, and Vite and Vitest write to it to load their config. With `--configLoader runner` they do not.\n";
 
 fn run_with(cmd: &SandboxCommand, stop: &AtomicBool, args: &[String]) -> Result<SandboxResult, String> {
     // pipefail: `npm test | tail -50` is how a model keeps output short, and
@@ -543,11 +555,23 @@ pub fn find_node(path: &str, cwd: Option<&Path>) -> FoundNode {
     found
 }
 
+/// fnm on Windows puts its node on PATH in a terminal only, where the app is
+/// not started from. This is the one a new terminal would have.
+fn fnm_default() -> Option<PathBuf> {
+    let dir = std::env::var_os("FNM_DIR").or_else(|| Some(Path::new(&std::env::var_os("APPDATA")?).join("fnm").into()))?;
+    Some(Path::new(&dir).join("aliases").join("default").join("node.exe")).filter(|node| node.is_file())
+}
+
 fn locate_node(path: &str, cwd: Option<&Path>) -> FoundNode {
-    let Some(candidate) = path.split(':').filter(|dir| !dir.is_empty()).map(|dir| Path::new(dir).join("node")).find(|p| p.exists()) else {
+    let candidate = if cfg!(windows) {
+        Some(crate::process::find_program("node", Some(path))).filter(|node| node.is_absolute()).or_else(fnm_default)
+    } else {
+        path.split(':').filter(|dir| !dir.is_empty()).map(|dir| Path::new(dir).join("node")).find(|p| p.exists())
+    };
+    let Some(candidate) = candidate else {
         return FoundNode { node: None, note: "No node was found on PATH, so commands run with the system's tools only.".into() };
     };
-    let output = Command::new(&candidate)
+    let output = crate::process::quiet(&mut Command::new(&candidate))
         .args(["-p", "process.execPath"])
         .current_dir(cwd.map(Path::to_path_buf).unwrap_or_else(real_home))
         .env("PATH", path)
@@ -667,6 +691,7 @@ mod tests {
         assert_eq!(system.args[1], "/usr/local");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_command_runs_in_the_copy_and_reports_its_exit_code() {
         if !boxed() {
@@ -686,6 +711,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_box_cannot_see_home_write_the_system_or_reach_loopback() {
         if !boxed() {
@@ -716,6 +742,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_timeout_kills_the_whole_tree_and_output_is_capped() {
         if !boxed() {
@@ -757,6 +784,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_stop_cancels_a_running_command() {
         if !boxed() {
@@ -783,6 +811,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_projects_dependencies_are_lent_read_only_with_credentials_masked() {
         if !boxed() {
@@ -802,6 +831,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_install_adds_to_the_projects_dependencies_in_the_copy_and_never_writes_the_project() {
         if !boxed() || !overlay_supported() {

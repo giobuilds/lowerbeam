@@ -51,6 +51,8 @@ mod recorder;
 mod repeat_guard;
 mod repo_map;
 mod sandbox;
+#[cfg(windows)]
+mod sandbox_windows;
 mod text_tools;
 mod slots;
 mod snapshot;

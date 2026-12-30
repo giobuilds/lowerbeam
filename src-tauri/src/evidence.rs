@@ -134,7 +134,8 @@ pub fn classify_failures(before: &[String], after: &[String]) -> Value {
     })
 }
 
-/// A trailing `| head -50` or `2>&1 | tail -30` does not make it a different test run.
+/// A trailing `| head -50`, `2>&1 | tail -30` or PowerShell's `| Select-Object -Last 30`
+/// does not make it a different test run.
 pub fn same_command(a: &str, b: &str) -> bool {
     normalise_command(a) == normalise_command(b)
 }
@@ -142,8 +143,14 @@ pub fn same_command(a: &str, b: &str) -> bool {
 pub(crate) fn normalise_command(command: &str) -> String {
     let mut text = command.trim_end().to_string();
     if let Some(pipe) = text.rfind('|') {
-        let tail = text[pipe + 1..].trim_start();
-        if (tail.starts_with("head") || tail.starts_with("tail")) && tail[4..].chars().next().is_none_or(|c| !c.is_alphanumeric()) {
+        let tail = text[pipe + 1..].trim().to_ascii_lowercase();
+        let words: Vec<&str> = tail.split_whitespace().collect();
+        let shortens = match words[..] {
+            ["select-object" | "select", "-first" | "-last", count] => count.parse::<u32>().is_ok(),
+            [first, ..] => (first.starts_with("head") || first.starts_with("tail")) && !first[4..].starts_with(|c: char| c.is_alphanumeric()),
+            [] => false,
+        };
+        if shortens {
             text.truncate(pipe);
             text = text.trim_end().to_string();
         }
@@ -278,6 +285,8 @@ mod tests {
     fn a_trailing_head_or_tail_is_the_same_command() {
         assert!(same_command("npm test 2>&1 | tail -30", "npm  test"));
         assert!(same_command("cargo test | head -50", "cargo test"));
+        assert!(same_command("npm test 2>&1 | Select-Object -Last 30", "npm test"));
+        assert!(!same_command("npm test | Select-Object Name", "npm test"));
         assert!(!same_command("cargo test | grep x", "cargo test"));
     }
 

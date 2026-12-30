@@ -12,8 +12,9 @@
  * Developer Mode (Windows Settings, For developers).
  *
  * What scripts/smoke.mjs does on Linux, for the parts only Windows has: the
- * installer, the window, the save window with a PDF, and the uninstaller,
- * which must leave the person's data alone unless it is told to delete it.
+ * installer, the window, the save window with a PDF, the sandbox a coding run's
+ * commands are in, and the uninstaller, which must leave the person's data alone
+ * unless it is told to delete it.
  *
  * The app goes to a temporary folder and keeps its data in another. Only the
  * last step uses the folder a person's data is in, and it is skipped where
@@ -376,6 +377,49 @@ if (store)
     const body = JSON.stringify({ messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8, ignore_eos: true })
     const { usage } = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', body }).then((res) => res.json())
     must(usage?.completion_tokens === 8, usage ?? 'no answer')
+    await page.call('server.stop')
+  })
+
+// A Windows without the sandbox keeps Edit and run off, and says why.
+const box = failed ? null : await page.call('coding.sandbox')
+if (box && !box.ok) console.log(`  --   skipped the coding run: ${box.reason}`)
+else
+  await check('runs the commands of a coding run in the sandbox, and nothing leaves the copy', async () => {
+    const llama = join(root, 'llama.cmd')
+    writeFileSync(llama, `@"${process.execPath}" "${join(repo, 'src-tauri/tests/fixtures/fake-llama.mjs')}" %*\r\n`)
+    const project = join(root, 'my project')
+    mkdirSync(join(project, 'node_modules/said'), { recursive: true })
+    writeFileSync(join(project, 'note.txt'), 'hello from the project\n')
+    writeFileSync(join(project, 'node_modules/said/index.js'), "module.exports = 'from a package'\n")
+    writeFileSync(join(project, 'use.cjs'), "console.log(require('said'))\n")
+    const secret = join(root, 'secret.txt')
+    writeFileSync(secret, 'kept from the model\n')
+    const files = () => readdirSync(project, { recursive: true }).sort().join()
+    const before = files()
+
+    await page.call('binary.select', llama)
+    await page.call('server.start', { modelPath: join(root, 'fake.gguf'), autoFit: false, gpuLayers: 0, contextSize: 8192, flashAttn: false, noWarmup: false, cacheTypeK: 'f16', cacheTypeV: 'f16', parallel: 1, threads: -1, mmprojPath: null })
+    await waitFor('the stand-in for a model', async () => (await page.call('server.status')).phase === 'ready')
+    const commands = [
+      'cat note.txt && echo made > made.txt',
+      `cat '${secret}'`,
+      `echo out > '${join(root, 'out.txt')}'`,
+      box.toolchain.startsWith('Node is lent') ? 'node use.cjs' : 'echo "from a package"'
+    ]
+    const task = ['Try this.', ...commands.map((command) => `Run ${command}`)].join('\n')
+    const { id } = await page.call('coding.start', { projectRoot: project, task, mode: 'run' })
+    const { outcome, answer } = await waitFor('the run', async () => (await page.call('coding.get', id)).find((event) => event.type === 'run.finished'), 60000)
+    must(outcome === 'answered', outcome)
+    must(answer.includes('hello from the project') && answer.includes('from a package'), answer)
+    must(!answer.includes('kept from the model') && !existsSync(join(root, 'out.txt')), `it got out: ${answer}`)
+    const { files: changed } = await page.call('coding.changes', id)
+    must(changed.map((file) => file.path).join() === 'made.txt', changed)
+    must(files() === before, `the project has ${files()}`)
+    await page.call('coding.apply', id, {})
+    must(existsSync(join(project, 'made.txt')), 'the change was not applied')
+
+    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Coding').click()")
+    await waitFor('Edit and run in the Coding tab', () => page.evaluate("[...document.querySelectorAll('option[value=run]')].some((el) => !el.disabled)"))
     await page.call('server.stop')
   })
 
