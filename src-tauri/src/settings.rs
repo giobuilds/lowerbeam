@@ -800,7 +800,7 @@ mod tests {
         assert_eq!(saved["managedBuild"]["tag"], "b1234");
         assert_eq!(saved["llamaUpdateOffer"]["tag"], "b1300");
         assert_eq!(saved["mcpServers"][0]["env"]["TOKEN"], "x");
-        assert_eq!(saved["mcpServers"][0]["sandbox"], json!({ "folders": [{ "path": "/notes", "write": true }] }));
+        assert_eq!(saved["mcpServers"][0]["sandbox"], json!({ "folders": [{ "path": "/notes", "write": true }], "internet": false }));
         assert_eq!(saved["localApi"]["apiKey"], "secret");
         assert_eq!(saved["downloadHistory"][0]["state"], "done");
         assert_eq!(saved["retentionDays"], 30);

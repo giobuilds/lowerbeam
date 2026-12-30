@@ -67,8 +67,8 @@ t('keeps the sandbox of a server, and refuses one with a limit it does not know'
   const server = { id: 'notes', name: 'Notes', command: 'notes', args: [], enabled: true }
   const parsed = mcpServersSchema.parse([server, { ...server, sandbox: { folders: [{ path: '/notes' }] } }])
   assert.equal(parsed[0]!.sandbox, undefined)
-  assert.deepEqual(parsed[1]!.sandbox, { folders: [{ path: '/notes', write: false }] })
-  assert.throws(() => mcpServersSchema.parse([{ ...server, sandbox: { folders: [], network: true } }]))
+  assert.deepEqual(parsed[1]!.sandbox, { folders: [{ path: '/notes', write: false }], internet: false })
+  assert.throws(() => mcpServersSchema.parse([{ ...server, sandbox: { folders: [], everything: true } }]))
 })
 
 console.log(`\n${pass} assertions passed`)

@@ -650,7 +650,7 @@ async function commands(session, check, web, { run, git, original, note }) {
   await check('runs an MCP server in the sandbox, where there is one', async () => {
     const box = await page.call('coding.sandbox')
     const { configs } = await page.call('mcp.list')
-    const boxed = { id: 'boxed', name: 'Boxed', command: session.mcp, args: [], enabled: true, sandbox: { folders: [] } }
+    const boxed = { id: 'boxed', name: 'Boxed', command: session.mcp, args: [], enabled: true, sandbox: { folders: [], internet: true } }
     await page.call('mcp.save', [...configs, boxed])
     const state = (await page.call('mcp.list')).states.find((s) => s.id === 'boxed')
     if (box.ok && box.servers) {

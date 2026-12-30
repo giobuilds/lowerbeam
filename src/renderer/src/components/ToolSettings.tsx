@@ -364,7 +364,8 @@ function SandboxRow({
   onChange: (sandbox: McpSandbox | undefined) => void
 }): React.JSX.Element {
   const folders = sandbox?.folders ?? []
-  const setFolders = (next: McpFolder[]): void => onChange({ folders: next })
+  const internet = sandbox?.internet ?? false
+  const setFolders = (next: McpFolder[]): void => onChange({ folders: next, internet })
   const add = async (): Promise<void> => {
     const path = await window.llama.coding.pickReadRoot()
     if (path && !folders.some((folder) => folder.path === path)) setFolders([...folders, { path, write: false }])
@@ -378,7 +379,7 @@ function SandboxRow({
             type="checkbox"
             checked={sandbox !== undefined}
             disabled={busy || (!sandbox && !box?.ok)}
-            onChange={() => onChange(sandbox ? undefined : { folders: [] })}
+            onChange={() => onChange(sandbox ? undefined : { folders: [], internet: false })}
           />
           Run in the sandbox
         </label>
@@ -388,9 +389,15 @@ function SandboxRow({
         <p className="text-amber-200">Runs outside the sandbox: it can read and change whatever you can, and use the network.</p>
       ) : (
         <>
+          <label className="flex w-fit items-center gap-1.5">
+            <input type="checkbox" checked={internet} disabled={busy} onChange={() => onChange({ folders, internet: !internet })} />
+            Allow internet
+          </label>
           <p>
-            It has no network, a folder of its own, and the folders below. A server that downloads itself, such as one
-            started with npx or uvx, does not start in the sandbox yet.
+            {internet
+              ? 'It reaches the internet, not your local network or other programs on this computer.'
+              : 'It has no network. A server that downloads itself, such as one started with npx or uvx, needs internet.'}{' '}
+            It has a folder of its own, and the folders below.
           </p>
           <ul className="mt-1 space-y-1">
             {folders.map((folder) => (

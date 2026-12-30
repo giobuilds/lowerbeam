@@ -112,6 +112,8 @@ pub fn run_in_sandbox(cmd: &SandboxCommand, stop: &AtomicBool) -> Result<Sandbox
     Ok(done)
 }
 
+pub use platform::{Gateway, Opening};
+
 /// An MCP server to be started in a box of its own, for as long as it runs.
 pub struct ServerBox<'a> {
     pub program: &'a str,
@@ -124,12 +126,14 @@ pub struct ServerBox<'a> {
     /// The app's data folder, which no server is lent.
     pub data_dir: &'a Path,
     pub folders: &'a [crate::mcp::McpFolder],
+    pub internet: bool,
 }
 
 /// The command that starts a server in its box, to be given pipes and started
-/// by a thread that outlives it. There is no way from here to a server outside
+/// by a thread that outlives it, and the way to the internet to open in it if it
+/// is to have one. There is no way from here to a server outside
 /// one: what cannot be boxed is an error.
-pub fn server_command(server: &ServerBox) -> Result<std::process::Command, String> {
+pub fn server_command(server: &ServerBox) -> Result<(std::process::Command, Option<Opening>), String> {
     let probe = probe();
     if !probe.ok {
         return Err(format!("Not started, because the sandbox does not work here: {}", probe.reason.as_deref().unwrap_or("no sandbox")));

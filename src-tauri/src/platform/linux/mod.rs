@@ -8,6 +8,7 @@ pub mod context_menu;
 pub mod desktop;
 mod distro;
 pub mod folders;
+mod gateway;
 pub mod instance;
 pub mod llama;
 pub mod memory;
