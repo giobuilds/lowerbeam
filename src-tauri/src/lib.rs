@@ -61,6 +61,7 @@ mod web;
 mod grant;
 mod mcp;
 mod mcp_http;
+mod mcp_package;
 mod work_check;
 mod workspace;
 mod updater;
@@ -71,7 +72,7 @@ mod commands_phase5;
 #[cfg(test)]
 mod lifecycle_it;
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bridge::shell_info;
 use commands::apply_theme;
@@ -88,7 +89,7 @@ use tauri::{Emitter, Manager, RunEvent};
 pub struct AppState {
     pub settings: std::sync::Arc<SettingsStore>,
     pub profiles: std::sync::Arc<ProfileStore>,
-    pub network: NetworkGate,
+    pub network: Arc<NetworkGate>,
     pub quit: QuitHooks,
     pub zoom: Mutex<f64>,
     pub runtime: OnceLock<std::sync::Arc<Runtime>>,
@@ -163,7 +164,7 @@ pub fn run() {
 
     let settings = SettingsStore::open(paths::settings_path(&data_dir));
     let profiles = ProfileStore::open(paths::profiles_path(&data_dir));
-    let network = NetworkGate::new(settings.offline());
+    let network = Arc::new(NetworkGate::new(settings.offline()));
     let theme = settings.theme();
 
     let state = AppState {

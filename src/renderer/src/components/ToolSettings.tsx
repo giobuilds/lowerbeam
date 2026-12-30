@@ -279,6 +279,8 @@ function ServerRow({
           </span>
         )}
 
+        {status === 'downloading' && <span className="text-[11px] text-muted">Downloading…</span>}
+
         <label className="ml-auto flex items-center gap-1.5 text-[11px] text-muted">
           <input type="checkbox" checked={config.enabled} disabled={busy} onChange={onToggle} />
           Enabled
@@ -317,6 +319,12 @@ function ServerRow({
       )}
 
       {!web && <SandboxRow name={config.name} sandbox={config.sandbox} box={box} busy={busy} onChange={onSandbox} />}
+
+      {config.sandbox && state?.package && (
+        <p className="mt-1 text-[11px] text-muted">
+          Keeps to {state.package.name} {state.package.version}, which is on this computer.
+        </p>
+      )}
 
       {state?.error && <p className="mt-1 text-[11px] text-rose-300">{state.error}</p>}
 
@@ -396,7 +404,7 @@ function SandboxRow({
           <p>
             {internet
               ? 'It reaches the internet, not your local network or other programs on this computer.'
-              : 'It has no network. A server that downloads itself, such as one started with npx or uvx, needs internet.'}{' '}
+              : 'It has no network. One started with npx or uvx is downloaded once, before it starts, and then needs none.'}{' '}
             It has a folder of its own, and the folders below.
           </p>
           <ul className="mt-1 space-y-1">
@@ -562,7 +570,7 @@ function StatusDot({ status }: { status: McpServerState['status'] }): React.JSX.
   const colour =
     status === 'ready'
       ? 'bg-emerald-400'
-      : status === 'starting'
+      : status === 'starting' || status === 'downloading'
         ? 'bg-amber-300'
         : status === 'failed'
           ? 'bg-rose-400'

@@ -12,18 +12,22 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::sandbox::{Gateway, Opening};
 use crate::mcp_http::HttpServer;
+use crate::mcp_package::{self, Installed, Request};
+use crate::network::{NetReason, NetworkGate, OFFLINE_MESSAGE};
 use crate::process::{exit_signal, has_ended, kill_group, spawn_group, SIGTERM};
+use crate::sandbox::{Gateway, Opening, ServerBox};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a server that comes as a package may take to download.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// A list longer than this is a server repeating itself.
 pub const MAX_PAGES: usize = 50;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -95,6 +99,14 @@ pub struct McpServerState {
     pub tools: Vec<ToolDefinition>,
     pub server_name: Option<String>,
     pub log: Vec<String>,
+    /// The package a server in the sandbox is run from.
+    pub package: Option<McpPackage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct McpPackage {
+    pub name: String,
+    pub version: String,
 }
 
 pub fn is_http_command(command: &str) -> bool {
@@ -146,6 +158,13 @@ pub struct McpServer {
     pub config: McpServerConfig,
     /// The app's data folder, where a server in the sandbox has its own.
     data_dir: Option<PathBuf>,
+    /// Asked before a download, which the app makes and not the server.
+    network: Arc<NetworkGate>,
+    package: Mutex<Option<McpPackage>>,
+    /// Goes up at each stop, for a start that is under way to see.
+    stops: AtomicU64,
+    /// Held while a package is being downloaded.
+    downloading: Mutex<()>,
     status: Mutex<String>,
     error: Mutex<Option<String>>,
     tools: Mutex<Vec<ToolDefinition>>,
@@ -162,6 +181,10 @@ impl McpServer {
         Self {
             config,
             data_dir: None,
+            network: Arc::new(NetworkGate::new(false)),
+            package: Mutex::new(None),
+            stops: AtomicU64::new(0),
+            downloading: Mutex::new(()),
             status: Mutex::new("stopped".into()),
             error: Mutex::new(None),
             tools: Mutex::new(Vec::new()),
@@ -174,8 +197,9 @@ impl McpServer {
         }
     }
 
-    pub fn keeping_in(mut self, data_dir: Option<PathBuf>) -> Self {
+    pub fn keeping_in(mut self, data_dir: Option<PathBuf>, network: Arc<NetworkGate>) -> Self {
         self.data_dir = data_dir;
+        self.network = network;
         self
     }
 
@@ -192,6 +216,7 @@ impl McpServer {
             tools: self.tools.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             server_name: self.server_name.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             log: self.log.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            package: self.package.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         }
     }
 
@@ -217,11 +242,18 @@ impl McpServer {
             }
             return self.start_http();
         }
+        let stops = self.stops.load(Ordering::SeqCst);
         self.set_status("starting", None);
         let failed = |why: String| {
             self.set_status("failed", Some(why.clone()));
             Err(why)
         };
+        match self.have_package(&|| self.stops.load(Ordering::SeqCst) != stops) {
+            Ok(()) => {}
+            // It was stopped meanwhile, and that has been said.
+            Err(why) if self.stops.load(Ordering::SeqCst) != stops => return Err(why),
+            Err(why) => return failed(why),
+        }
         let stop = match self.spawn_stdio() {
             Ok(stop) => stop,
             Err(why) => return failed(why),
@@ -235,6 +267,96 @@ impl McpServer {
                 failed(why)
             }
         }
+    }
+
+    /// The package this server is run from, when it is in the sandbox and comes as one.
+    fn wanted_package(&self) -> Result<Option<(Request, Vec<String>, PathBuf)>, String> {
+        let (Some(_), Some(data_dir)) = (&self.config.sandbox, &self.data_dir) else { return Ok(None) };
+        Ok(mcp_package::read(&self.config.command, &self.config.args)?.map(|(request, args)| (request, args, mcp_package::folder(data_dir, &self.config.id))))
+    }
+
+    /// Download the package, unless it is there already.
+    fn have_package(&self, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+        let Some((request, _, dir)) = self.wanted_package()? else { return Ok(()) };
+        let installed = match mcp_package::installed(&dir, &request) {
+            Some(installed) => installed,
+            None => {
+                let _held = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
+                let _shown = self.network.hold(NetReason::McpPackage)?;
+                self.set_status("downloading", None);
+                let got = self.download(&request, &dir, stopped).and_then(|()| mcp_package::settle(&request, &dir));
+                if got.is_err() {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                let got = got?;
+                if stopped() {
+                    return Err("The server was stopped.".into());
+                }
+                self.set_status("starting", None);
+                got
+            }
+        };
+        *self.package.lock().unwrap_or_else(|e| e.into_inner()) = Some(McpPackage { name: installed.request.name, version: installed.version });
+        Ok(())
+    }
+
+    /// In a box with the internet and nothing of the person's. The thread that
+    /// starts it stays until it ends, as the box needs.
+    fn download(&self, request: &Request, dir: &Path, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+        let data_dir = self.data_dir.as_deref().ok_or("there is no data folder")?;
+        let _ = std::fs::remove_dir_all(dir);
+        self.log.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let none = HashMap::new();
+        let (program, args, own) = mcp_package::download(request, dir, self.config.env.as_ref().unwrap_or(&none));
+        let env = server_env(&own);
+        let (mut cmd, opening) =
+            crate::sandbox::server_command(&ServerBox { program, args: &args, env: &env, own: &own, home: dir, data_dir, folders: &[], internet: true, package: None })?;
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+        let child = spawn_group(&mut cmd);
+        drop(cmd);
+        let mut child = child.map_err(|e| format!("{program} could not be started: {e}."))?;
+        let reading = child.stderr.take().map(|stderr| listen_to(stderr, self.log.clone()));
+        let end = |child: &mut Child| {
+            kill_group(child.id(), SIGTERM);
+            let _ = child.kill();
+            let _ = child.wait();
+        };
+        let log = self.log.clone();
+        let _gateway = match opening.map(|opening| opening.open(move |line| add_line(&log, line))).transpose() {
+            Ok(gateway) => gateway,
+            Err(e) => {
+                end(&mut child);
+                return Err(format!("{} could not be downloaded: {e}.", request.name));
+            }
+        };
+        let until = Instant::now() + DOWNLOAD_TIMEOUT;
+        let status = loop {
+            let why = if stopped() {
+                "The server was stopped.".to_string()
+            } else if self.network.is_offline() {
+                OFFLINE_MESSAGE.to_string()
+            } else if Instant::now() > until {
+                format!("{} was not downloaded within {} minutes.", request.name, DOWNLOAD_TIMEOUT.as_secs() / 60)
+            } else {
+                match child.try_wait() {
+                    Ok(None) => {
+                        thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                    Ok(Some(status)) => break status,
+                    Err(e) => e.to_string(),
+                }
+            };
+            end(&mut child);
+            return Err(why);
+        };
+        if let Some(reading) = reading {
+            let _ = reading.join();
+        }
+        if !status.success() {
+            return Err(format!("{} could not be downloaded. The output says why.", request.spec));
+        }
+        Ok(())
     }
 
     /// Start the program. What comes back tells it from one started later.
@@ -296,16 +418,11 @@ impl McpServer {
         // Kept as it arrives: a server that fails to start says why here.
         let log_r = self.log.clone();
         log_r.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        let listening = thread::spawn(move || {
-            for line in BufReader::new(stderr).split(b'\n') {
-                let Ok(line) = line else { break };
-                let line = String::from_utf8_lossy(&line).trim().to_string();
-                if line.is_empty() {
-                    continue;
-                }
-                add_line(&log_r, line);
-            }
-        });
+        if let Some(installed) = self.installed()?.filter(|installed| !installed.scripts.is_empty()) {
+            let line = format!("Lowerbeam: the install script of {} was not run. If the server does not work, that can be why.", installed.scripts.join(", "));
+            add_line(&log_r, line);
+        }
+        let listening = listen_to(stderr, log_r);
         let log = self.log.clone();
         let gateway = match opening.map(|opening| opening.open(move |line| add_line(&log, line))) {
             None => None,
@@ -338,9 +455,17 @@ impl McpServer {
         let env = server_env(own);
         if let Some(sandbox) = &self.config.sandbox {
             let data_dir = self.data_dir.as_deref().ok_or("Not started: there is no folder to keep the server's files in.")?;
-            return crate::sandbox::server_command(&crate::sandbox::ServerBox {
-                program: &self.config.command,
-                args: &self.config.args,
+            let package = self.wanted_package()?;
+            let installed = self.installed()?;
+            let (program, args, package) = match (&package, &installed) {
+                (Some((_, args, dir)), Some(installed)) => (installed.program.to_string_lossy(), args, Some(dir.as_path())),
+                (Some((request, ..)), None) => return Err(format!("{} is not downloaded.", request.name)),
+                (None, _) => (self.config.command.as_str().into(), &self.config.args, None),
+            };
+            return crate::sandbox::server_command(&ServerBox {
+                program: &program,
+                args,
+                package,
                 env: &env,
                 own,
                 home: &own_folder(data_dir, &self.config.id),
@@ -353,6 +478,10 @@ impl McpServer {
         let mut cmd = crate::process::command(crate::process::find_program(&self.config.command, path));
         cmd.args(&self.config.args).env_clear().envs(&env);
         Ok((cmd, None))
+    }
+
+    fn installed(&self) -> Result<Option<Installed>, String> {
+        Ok(self.wanted_package()?.and_then(|(request, _, dir)| mcp_package::installed(&dir, &request)))
     }
 
     fn holds(&self, stop: &Arc<AtomicBool>) -> bool {
@@ -477,7 +606,12 @@ impl McpServer {
     /// whatever it was doing, and comes back when the network does.
     pub fn set_offline(self: &Arc<Self>, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
-        if !self.config.enabled || !is_http_command(&self.config.command) {
+        if !self.config.enabled {
+            return;
+        }
+        // Of those on this computer, only one whose download Offline stopped waits for this.
+        let waits = self.error.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(OFFLINE_MESSAGE);
+        if !is_http_command(&self.config.command) && (offline || !waits) {
             return;
         }
         if offline {
@@ -550,6 +684,9 @@ impl McpServer {
     }
 
     pub fn stop(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        // A download sees that and ends. The next one uses the same folder.
+        drop(self.downloading.lock().unwrap_or_else(|e| e.into_inner()));
         let live = {
             let mut held = self.stdio.lock().unwrap_or_else(|e| e.into_inner());
             self.mark("stopped", None);
@@ -655,6 +792,19 @@ fn finish(live: &mut LiveStdio) -> Option<ExitStatus> {
     status.filter(|_| by_itself)
 }
 
+/// Keep what a program says on stderr, as it arrives.
+fn listen_to(stderr: std::process::ChildStderr, log: Arc<Mutex<Vec<String>>>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        for line in BufReader::new(stderr).split(b'\n') {
+            let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line).trim().to_string();
+            if !line.is_empty() {
+                add_line(&log, line);
+            }
+        }
+    })
+}
+
 /// Add to a server's recent output, which has room for 40 lines.
 fn add_line(log: &Mutex<Vec<String>>, line: String) {
     let mut held = log.lock().unwrap_or_else(|e| e.into_inner());
@@ -714,6 +864,7 @@ pub struct McpRegistry {
     servers: Mutex<Vec<Arc<McpServer>>>,
     persist: Box<dyn Fn(&[McpServerConfig]) + Send + Sync>,
     data_dir: Option<PathBuf>,
+    network: Arc<NetworkGate>,
     on_state: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -723,13 +874,15 @@ impl McpRegistry {
             servers: Mutex::new(Vec::new()),
             persist: Box::new(persist),
             data_dir: None,
+            network: Arc::new(NetworkGate::new(false)),
             on_state: Mutex::new(None),
         }
     }
 
     /// Servers in the sandbox get their folders in the app's data folder.
-    pub fn keeping_in(mut self, data_dir: PathBuf) -> Self {
+    pub fn keeping_in(mut self, data_dir: PathBuf, network: Arc<NetworkGate>) -> Self {
         self.data_dir = Some(data_dir);
+        self.network = network;
         self
     }
 
@@ -761,7 +914,7 @@ impl McpRegistry {
                     }
                     stopping.push(existing);
                 }
-                let server = Arc::new(McpServer::new(config.clone()).keeping_in(self.data_dir.clone()));
+                let server = Arc::new(McpServer::new(config.clone()).keeping_in(self.data_dir.clone(), self.network.clone()));
                 let notify = self.on_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if let Some(notify) = notify {
                     server.set_listener(notify);
@@ -778,6 +931,7 @@ impl McpRegistry {
             // One of the same name later is another server, and does not get this one's files.
             if let Some(data_dir) = self.data_dir.as_ref().filter(|_| !configs.iter().any(|config| config.id == server.config.id)) {
                 let _ = std::fs::remove_dir_all(own_folder(data_dir, &server.config.id));
+                let _ = std::fs::remove_dir_all(mcp_package::folder(data_dir, &server.config.id));
             }
         }
         for server in starting {

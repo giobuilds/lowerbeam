@@ -279,6 +279,10 @@ pub fn server_command(server: &ServerBox) -> Result<(Command, Option<Opening>), 
     }
     let home = path_str(server.home);
     push(&mut args, &["--bind", &home, &home]);
+    if let Some(package) = server.package {
+        push(&mut args, &["--ro-bind", &path_str(package), &path_str(package)]);
+        seen.push(package.to_path_buf());
+    }
     // A folder inside another goes on top of it, with its own access.
     let mut folders: Vec<_> = server.folders.iter().collect();
     folders.sort_by_key(|folder| Path::new(&folder.path).components().count());
@@ -478,6 +482,7 @@ mod tests {
     use super::*;
     use crate::mcp::{McpFolder, McpRegistry, McpSandbox, McpServer, McpServerConfig};
     use crate::sandbox::{available_for_tests, may_lend, run_in_sandbox};
+    use crate::network::NetworkGate;
     use std::sync::Arc;
 
     fn scratch(label: &str) -> PathBuf {
@@ -762,7 +767,7 @@ done
     }
 
     fn started(config: McpServerConfig, data_dir: PathBuf) -> (Arc<McpServer>, Result<(), String>) {
-        let server = Arc::new(McpServer::new(config).keeping_in(Some(data_dir)));
+        let server = Arc::new(McpServer::new(config).keeping_in(Some(data_dir), Arc::new(NetworkGate::new(false))));
         // From a thread that ends, as the app does it.
         let starting = server.clone();
         let result = std::thread::spawn(move || starting.start(false).map(|_| ())).join().unwrap();
@@ -857,6 +862,47 @@ done
     }
 
     #[test]
+    fn a_downloaded_server_runs_without_npx_or_a_network_and_cannot_change_itself() {
+        if !boxed() {
+            return;
+        }
+        let base = scratch("package");
+        let mut config = shell_server(&base, &[]);
+        let package = base.join("data/mcp-packages/sh");
+        let program = package.join("node_modules/.bin/server");
+        for (path, text) in [
+            (&program, SHELL_SERVER),
+            (&package.join("node_modules/server/package.json"), r#"{"version":"1.2.3","bin":"x.sh"}"#),
+            (&package.join("package-lock.json"), r#"{"packages":{"node_modules/server":{"hasInstallScript":true}}}"#),
+        ] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        set_mode(&program, 0o755).unwrap();
+        config.command = "npx".into();
+        config.args = vec!["-y".into(), "server".into(), "an argument".into()];
+        let (request, _) = crate::mcp_package::read(&config.command, &config.args).unwrap().unwrap();
+        crate::mcp_package::settle(&request, &package).unwrap();
+
+        let (server, result) = started(config.clone(), base.join("data"));
+        result.unwrap_or_else(|e| panic!("{e}: {:?}", server.state().log));
+        assert_eq!(server.state().package.unwrap().version, "1.2.3");
+        assert!(server.state().log[0].contains("install script"), "{:?}", server.state().log);
+        let run = |command: &str| server.call("sh__run", &serde_json::json!({ "text": command })).content;
+        assert!(run("echo $1").contains("an argument"));
+        run(&format!("echo x >> {}", path_str(&program)));
+        assert_eq!(fs::read_to_string(&program).unwrap(), SHELL_SERVER);
+        server.stop();
+
+        // Another version is another download, and Offline means none.
+        config.args[1] = "server@2".into();
+        let offline = Arc::new(McpServer::new(config).keeping_in(Some(base.join("data")), Arc::new(NetworkGate::new(true))));
+        assert_eq!(offline.start(true).unwrap_err(), crate::network::OFFLINE_MESSAGE);
+        assert_eq!(offline.state().status, "failed");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_server_that_cannot_be_boxed_is_not_started() {
         if !boxed() {
             return;
@@ -906,7 +952,7 @@ done
         let base = scratch("moved");
         let inside = shell_server(&base, &[]);
         let outside = McpServerConfig { sandbox: None, ..inside.clone() };
-        let registry = McpRegistry::new(|_| {}).keeping_in(base.join("data"));
+        let registry = McpRegistry::new(|_| {}).keeping_in(base.join("data"), Arc::new(NetworkGate::new(false)));
         registry.apply_wait(vec![outside], false);
         let own = base.join("data/mcp/sh");
         assert!(!own.exists());
