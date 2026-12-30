@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { shownArgs, type ApprovalAsked } from '@shared/coding.js'
+import { askedWhere, shownArgs, type ApprovalAsked } from '@shared/coding.js'
 import { useCodingStore } from '../state/codingStore.js'
 
 /** Longer than this, a value is cut until the person asks for the rest. */
@@ -30,7 +30,7 @@ export function ApprovalCard({ runId, asked }: { runId: string; asked: ApprovalA
       </div>
       <p className="mt-2 text-muted">
         <span className="font-mono text-slate-200">{asked.tool}</span> on <span className="text-slate-200">{asked.server}</span>,{' '}
-        {asked.web ? 'an online service' : 'a program on this computer that runs outside the sandbox'}.
+        {askedWhere(asked)}.
       </p>
       {asked.about && (
         <p className="mt-0.5 line-clamp-2 text-[11px] text-muted" title={asked.about}>

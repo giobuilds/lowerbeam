@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { DEFAULT_TERMS, groupCodingConversations, shownArgs, waitingFor, type CodingRunSummary, type CodingStartRequest, type JournalEvent } from '../../src/shared/coding.js'
+import { DEFAULT_TERMS, groupCodingConversations, askedWhere, shownArgs, waitingFor, type CodingRunSummary, type CodingStartRequest, type JournalEvent } from '../../src/shared/coding.js'
 import { readCollapsedProjects, subscribeToCoding, useCodingStore } from '../../src/renderer/src/state/codingStore.js'
 
 const saved: CodingRunSummary[] = []
@@ -158,4 +158,8 @@ assert.deepEqual(shownArgs({ title: 'One\ntwo', count: 2, API_KEY: 'k', accessTo
   ['accessToken', '(hidden: it looks like a secret)'],
   ['list', '[\n  "a"\n]']
 ])
-console.log('51 assertions passed')
+assert.equal(askedWhere({ web: true }), 'an online service')
+assert.equal(askedWhere({ web: false, sandbox: null }), 'a program on this computer that runs outside the sandbox')
+const lent = { internet: true, folders: [{ path: '/notes', write: true }, { path: '/read', write: false }] }
+assert.equal(askedWhere({ web: false, sandbox: lent }), 'a program in the sandbox that can reach the internet and change /notes')
+console.log('54 assertions passed')

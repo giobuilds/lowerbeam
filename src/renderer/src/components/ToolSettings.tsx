@@ -338,7 +338,7 @@ function ServerRow({
 
       {!web && <SandboxRow name={config.name} args={config.args} sandbox={config.sandbox} box={box} busy={busy} onChange={onSandbox} />}
 
-      <OfferedIn places={config.offeredIn ?? ['chat']} boxed={config.sandbox !== undefined} busy={busy} onPlace={onPlace} />
+      <OfferedIn places={config.offeredIn ?? ['chat']} sandbox={config.sandbox} busy={busy} onPlace={onPlace} />
 
       {config.sandbox && state?.package && (
         <VersionRow id={config.id} installed={state.package} enabled={config.enabled} busy={busy || status === 'downloading'} offline={offline} />
@@ -379,15 +379,24 @@ const PLACES: Array<{ place: McpPlace; label: string }> = [
   { place: 'build', label: 'Edit and run' }
 ]
 
+/** When the person is asked before a call. Coding's side of it is `reaches_out` in mcp.rs. */
+function asksWhen(places: McpPlace[], sandbox: McpSandbox | undefined): string {
+  if (!sandbox || !places.some((place) => place !== 'chat')) return 'You are asked before each call.'
+  const asks = sandbox.internet || sandbox.folders.some((folder) => folder.write)
+  return `In Coding, each run starts its own and lends it the files the run works on. ${
+    asks ? 'You are asked before each call.' : 'Chat asks before each call. Coding does not: without internet and with folders it only reads, nothing can leave the sandbox.'
+  }`
+}
+
 /** Where a model is offered this server: Chat, and the modes of Coding. */
 function OfferedIn({
   places,
-  boxed,
+  sandbox,
   busy,
   onPlace
 }: {
   places: McpPlace[]
-  boxed: boolean
+  sandbox: McpSandbox | undefined
   busy: boolean
   onPlace: (place: McpPlace, on: boolean) => void
 }): React.JSX.Element {
@@ -395,17 +404,14 @@ function OfferedIn({
     <div role="group" aria-label="Offered in" className="mt-1 text-[11px] text-muted">
       <div className="flex flex-wrap items-center gap-x-3">
         <span>Offered in</span>
-        {PLACES.map(({ place, label }) => {
-          const not = boxed && place !== 'chat'
-          return (
-            <label key={place} className={`flex items-center gap-1 ${not ? 'opacity-50' : ''}`}>
-              <input type="checkbox" checked={!not && places.includes(place)} disabled={busy || not} onChange={(e) => onPlace(place, e.target.checked)} />
-              {label}
-            </label>
-          )
-        })}
+        {PLACES.map(({ place, label }) => (
+          <label key={place} className="flex items-center gap-1">
+            <input type="checkbox" checked={places.includes(place)} disabled={busy} onChange={(e) => onPlace(place, e.target.checked)} />
+            {label}
+          </label>
+        ))}
       </div>
-      <p className="mt-0.5">{boxed ? 'Coding cannot use a server in the sandbox yet.' : 'You are asked before each call.'}</p>
+      <p className="mt-0.5">{asksWhen(places, sandbox)}</p>
     </div>
   )
 }

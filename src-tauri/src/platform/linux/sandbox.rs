@@ -261,7 +261,8 @@ pub const SYSTEM_ONLY: &[&str] = &["/dev", "/proc", "/sys", "/run", "/tmp/.X11-u
 const ABOUT: &[&str] = &["/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/localtime", "/etc/hosts"];
 
 /// A box for a server: the system read only, a home of its own, the folders the
-/// person named, the program itself, and no network. With `internet` there is a
+/// person named, the program itself, and no network. For a coding run there is
+/// also its copy, which is where it starts. With `internet` there is a
 /// gateway to open in it once it is started; until then its program waits.
 pub fn server_command(server: &ServerBox) -> Result<(Command, Option<Opening>), String> {
     fs::create_dir_all(server.home).and_then(|()| set_mode(server.home, 0o700)).map_err(|e| format!("The server's own folder could not be made: {e}"))?;
@@ -286,11 +287,43 @@ pub fn server_command(server: &ServerBox) -> Result<(Command, Option<Opening>), 
     // A folder inside another goes on top of it, with its own access.
     let mut folders: Vec<_> = server.folders.iter().collect();
     folders.sort_by_key(|folder| Path::new(&folder.path).components().count());
+    let mut copies = Vec::new();
     for folder in folders {
         let dir = Path::new(&folder.path);
+        if let Some(work) = server.work {
+            // The project by another name, or a folder it is in: there too
+            // the server finds the copy.
+            let (real, project) = (real(dir), real(&work.project));
+            if let Ok(inside) = real.strip_prefix(&project) {
+                let from = work.copy.join(inside);
+                if from.is_dir() {
+                    copies.push((from, dir.to_path_buf()));
+                }
+                continue;
+            }
+            if let Ok(inside) = project.strip_prefix(&real) {
+                copies.push((work.copy.clone(), dir.join(inside)));
+            }
+        }
         push(&mut args, &[if folder.write { "--bind" } else { "--ro-bind" }, &folder.path, &folder.path]);
         args.extend(mask_secrets(dir, dir)?.args);
         seen.push(dir.to_path_buf());
+    }
+    if let Some(work) = server.work {
+        // Last, so that it covers whatever a folder above shows of the project.
+        copies.push((work.copy.clone(), work.project.clone()));
+        copies.push((work.copy.clone(), work.copy.clone()));
+        let deps = work.project.join("node_modules");
+        for (from, at) in copies {
+            push(&mut args, &[if work.write { "--bind" } else { "--ro-bind" }, &path_str(&from), &path_str(&at)]);
+            args.extend(mask_secrets(&from, &at)?.args);
+            if from == work.copy && work.copy != work.project && deps.is_dir() {
+                let at = at.join("node_modules");
+                push(&mut args, &["--ro-bind", &path_str(&deps), &path_str(&at)]);
+                args.extend(mask_secrets(&deps, &at)?.args);
+            }
+            seen.push(at);
+        }
     }
 
     let program = find_on(server.program, &path, node.as_ref().map(|node| node.bin.as_path()))
@@ -328,9 +361,14 @@ pub fn server_command(server: &ServerBox) -> Result<(Command, Option<Opening>), 
         args.extend(more);
         opening = Some(made);
     }
-    push(&mut args, &["--chdir", &home, "--", &path_str(&program)]);
+    let start_in = server.work.map_or(home, |work| path_str(&work.copy));
+    push(&mut args, &["--chdir", &start_in, "--", &path_str(&program)]);
     boxed.args(args).args(server.args).env_clear().envs(env);
     Ok((boxed, opening))
+}
+
+fn real(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Where `name` is: as given when it is a path, or the first program of that
@@ -480,8 +518,8 @@ pub fn node_on(path: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::{McpFolder, McpRegistry, McpSandbox, McpServer, McpServerConfig};
-    use crate::sandbox::{available_for_tests, may_lend, run_in_sandbox};
+    use crate::mcp::{McpFolder, McpPlace, McpRegistry, McpSandbox, McpServer, McpServerConfig};
+    use crate::sandbox::{available_for_tests, may_lend, run_in_sandbox, ServerWork};
     use crate::network::NetworkGate;
     use std::sync::Arc;
 
@@ -827,6 +865,106 @@ done
         let last = fs::read_to_string(base.join("out/beat")).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(fs::read_to_string(base.join("out/beat")).unwrap(), last, "it still runs");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A coding run's own server: it starts in the copy, finds the copy where
+    /// the project is, by whatever name, and leaves nothing behind.
+    #[test]
+    fn a_runs_server_sees_the_copy_and_never_the_project() {
+        use crate::coding::{Opened, OutsideTools};
+        if !boxed() {
+            return;
+        }
+        let base = scratch("run-server");
+        let at = path_str(&base);
+        let (project, copy) = (base.join("code/project"), base.join("data/coding/workspaces/one"));
+        for (dir, text) in [(&project, "the project"), (&copy, "the copy")] {
+            fs::create_dir_all(dir.join("src")).unwrap();
+            fs::write(dir.join("src/a.txt"), text).unwrap();
+        }
+        fs::create_dir_all(project.join("node_modules/dep")).unwrap();
+        fs::write(project.join("node_modules/dep/index.js"), "a dependency").unwrap();
+        fs::write(base.join("code/beside.txt"), "beside it").unwrap();
+        std::os::unix::fs::symlink(base.join("code"), base.join("link")).unwrap();
+        std::os::unix::fs::symlink(project.join("src"), base.join("inner")).unwrap();
+        let mut config = shell_server(&base, &[]);
+        let folder = |name: &str| McpFolder { path: path_str(&base.join(name)), write: true };
+        config.sandbox = Some(McpSandbox { internet: false, folders: vec![folder("code"), folder("link"), folder("inner")] });
+        config.offered_in = Some(vec![McpPlace::Ask, McpPlace::Edit]);
+        let registry = Arc::new(McpRegistry::new(|_| {}).keeping_in(base.join("data"), Arc::new(NetworkGate::new(false))));
+        registry.apply_wait(vec![config.clone()], false);
+        let go = std::sync::atomic::AtomicBool::new(false);
+
+        let open = |copy: &Path, mode: &str| {
+            let work = ServerWork { copy: copy.to_path_buf(), project: project.clone(), write: mode != "inspect" };
+            let Opened { tools, failed } = registry.clone().open(&work, mode, &go);
+            assert!(failed.is_empty(), "{failed:?}");
+            tools
+        };
+        let editing = open(&copy, "edit");
+        let offered = editing.tools();
+        assert_eq!((offered.len(), offered[0].web, offered[0].sandbox.is_some()), (1, false, true));
+        let run = |command: String| editing.call("sh__run", &serde_json::json!({ "text": command })).content;
+        assert!(run("pwd; cat src/a.txt".into()).contains(&format!("{} the copy", path_str(&copy))));
+        for name in ["code/project/src", "link/project/src", "inner"] {
+            assert_eq!(run(format!("cat {at}/{name}/a.txt")).trim(), "the copy", "{name}");
+            run(format!("echo x > {at}/{name}/{}", name.replace('/', "-")));
+        }
+        assert_eq!(fs::read_dir(project.join("src")).unwrap().count(), 1, "the project was changed");
+        assert_eq!(fs::read_dir(copy.join("src")).unwrap().count(), 4);
+        assert!(run(format!("cat {at}/link/beside.txt")).contains("beside it"));
+        assert!(run("cat node_modules/dep/index.js; echo x > node_modules/dep/new".into()).contains("a dependency"));
+        assert!(!project.join("node_modules/dep/new").exists());
+
+        // Nothing it keeps reaches the server Chat has, or the next run.
+        run("echo kept > $HOME/state".into());
+        assert!(!base.join("data/mcp/sh/state").exists());
+        editing.close();
+        assert_eq!(fs::read_dir(base.join("data/mcp/.runs")).unwrap().count(), 0);
+        assert!(!editing.call("sh__run", &serde_json::json!({ "text": "echo here" })).ok);
+
+        let reading = open(&project, "inspect");
+        let run = |command: String| reading.call("sh__run", &serde_json::json!({ "text": command })).content;
+        assert!(run("cat src/a.txt; cat $HOME/state".into()).starts_with("the project"));
+        for name in ["code/project/src", "link/project/src", "inner"] {
+            run(format!("echo x > {at}/{name}/new"));
+        }
+        assert_eq!(fs::read_dir(project.join("src")).unwrap().count(), 1, "Inspect changed the project");
+
+        // Switched off in the list, it is no longer called, though it still runs.
+        registry.apply(vec![McpServerConfig { enabled: false, ..config }], false);
+        assert_eq!(reading.call("sh__run", &serde_json::json!({ "text": "echo here" })).summary, "Not run");
+        reading.close();
+        assert!(open(&copy, "run").tools().is_empty(), "it is not offered there");
+        registry.shutdown();
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn stop_does_not_wait_for_a_runs_server_to_start() {
+        use crate::coding::OutsideTools;
+        if !boxed() {
+            return;
+        }
+        let base = scratch("run-stop");
+        let mut config = shell_server(&base, &[]);
+        fs::write(base.join("server.sh"), "#!/bin/sh\nsleep 30\n").unwrap();
+        config.offered_in = Some(vec![McpPlace::Ask]);
+        let registry = Arc::new(McpRegistry::new(|_| {}).keeping_in(base.join("data"), Arc::new(NetworkGate::new(false))));
+        registry.apply(vec![config], false);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let later = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            later.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        let work = ServerWork { copy: base.join("notes"), project: base.join("notes"), write: false };
+        let started = std::time::Instant::now();
+        let opened = registry.clone().open(&work, "inspect", &stop);
+        opened.tools.close();
+        assert!(started.elapsed() < Duration::from_secs(5) && opened.tools.tools().is_empty());
+        registry.shutdown();
         let _ = fs::remove_dir_all(&base);
     }
 
