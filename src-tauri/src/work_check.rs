@@ -41,6 +41,9 @@ pub struct WorkCheck {
 const NOT_RUNNERS: &[&str] = &[
     "awk", "cat", "cd", "chmod", "cp", "diff", "echo", "find", "git", "grep", "head", "less", "ls", "mkdir", "mv", "rg", "rm", "sed", "tail", "test",
     "touch", "tree", "wc", "which",
+    // The same in PowerShell and Windows.
+    "add-content", "copy-item", "dir", "findstr", "gc", "gci", "get-childitem", "get-content", "get-item", "move-item", "new-item", "out-file",
+    "remove-item", "select-string", "set-content", "set-location", "sls", "test-path", "type", "where", "write-host", "write-output",
 ];
 const TEST_WORDS: &[&str] =
     &["test", "tests", "unittest", "pytest", "jest", "vitest", "mocha", "ava", "rspec", "spec", "tox", "nox", "ctest", "phpunit", "nextest"];
@@ -55,7 +58,7 @@ fn is_test_command(command: &str) -> bool {
 /// Whether a command starts something other than the usual file commands.
 fn runs_a_program(command: &str) -> bool {
     let first = command.split_whitespace().find(|word| !word.contains('='));
-    first.is_some_and(|program| !NOT_RUNNERS.contains(&program.rsplit('/').next().unwrap_or(program)))
+    first.is_some_and(|program| !NOT_RUNNERS.contains(&program.rsplit('/').next().unwrap_or(program).to_ascii_lowercase().as_str()))
 }
 
 /// The command without what only changes how much it prints.

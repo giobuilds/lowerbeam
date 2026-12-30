@@ -12,6 +12,8 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
 
 pub use platform::{exit_signal, find_program, has_ended, is_alive, kill_group, quiet, spawn_group, SIGKILL, SIGTERM};
+#[cfg(windows)]
+pub use platform::hold_in_job;
 
 #[cfg(unix)]
 mod platform {
@@ -133,15 +135,24 @@ mod platform {
     pub fn spawn_group(cmd: &mut Command) -> io::Result<Child> {
         let job = new_job()?;
         let child = quiet(cmd).spawn()?;
+        // Refused for a program that has already ended, which needs no job.
+        let _ = hold(job, &child, child.id());
+        Ok(child)
+    }
+
+    /// Put a program in a job of its own, for `kill_group` to find by its process id.
+    pub fn hold_in_job(process: &OwnedHandle, pid: u32) -> io::Result<()> {
+        hold(new_job()?, process, pid)
+    }
+
+    fn hold(job: OwnedHandle, process: &impl AsRawHandle, pid: u32) -> io::Result<()> {
         let mut held = jobs();
         // A job whose programs have all ended has nothing left to hold.
         held.retain(|_, job| has_programs(job));
-        // Refused for a program that has already ended, which needs no job.
         // SAFETY: both handles are open for the length of the call.
-        if unsafe { AssignProcessToJobObject(raw(&job), raw(&child)) }.is_ok() {
-            held.insert(child.id(), job);
-        }
-        Ok(child)
+        unsafe { AssignProcessToJobObject(raw(&job), raw(process)) }?;
+        held.insert(pid, job);
+        Ok(())
     }
 
     fn new_job() -> io::Result<OwnedHandle> {

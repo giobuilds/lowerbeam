@@ -60,7 +60,22 @@ Uninstalling keeps it, unless the box to delete the app's data is ticked. The
 first Windows builds kept it in `%LOCALAPPDATA%\Lowerbeam\Data`:
 move that folder yourself to keep your chats.
 
-Coding's *edit and run* mode is off: it needs bubblewrap.
+Coding's *edit and run* mode needs Windows 11, version 24H2 or later, with the
+updates of August 2026 or newer. Commands run in Windows PowerShell, inside a
+sandbox that is part of Windows (`src/sandbox_windows.rs`). Without it the mode
+is off, and the app says why. As on Linux, a command can change its copy of the
+project and nothing else, and has the network only when you allow it. Some
+things are different from Linux:
+
+- A command can see the names of folders on the way to the project, and the
+  environment variables you have saved in Windows. If you keep keys or tokens
+  there, commands can read them.
+- Git Bash does not start in the sandbox, and Rust projects cannot be linked.
+- Vite and Vitest write to `node_modules` to load their config, which is
+  read-only. They work with `--configLoader runner`.
+- Where packages are links, as with pnpm and workspaces, some programs cannot
+  open them. Allowing the network and dependency installs lets the run install
+  its own.
 
 ### The Microsoft Store package
 

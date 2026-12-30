@@ -62,9 +62,10 @@ You do not need a GPU or a model to work on most of the app, but you will
 need a llama.cpp build to try the server. Lowerbeam can download the official
 one for you on first run.
 
-The *edit and run* coding mode and its tests need bubblewrap. The
+The *edit and run* coding mode and its tests need bubblewrap on Linux. The
 Requirements section of the [README](README.md) explains how to install it
-and what Ubuntu needs.
+and what Ubuntu needs. On Windows they use a sandbox that is part of Windows 11,
+and the tests are skipped where it is missing.
 
 To build the packages, run `npm run tauri:build`, which writes the AppImage,
 RPM and deb under `src-tauri/target/release/bundle/`. On Fedora the RPM also
@@ -93,7 +94,7 @@ skips the Tauri package jobs; anything that can change the app still builds it.
 npm run typecheck   # TypeScript, for the renderer and shared modules
 npm test            # unit suites, which need nothing but a checkout
 npm run build       # type check, then a production renderer build
-(cd src-tauri && cargo test)   # the Rust side; needs bubblewrap
+(cd src-tauri && cargo test)   # the Rust side; on Linux it needs bubblewrap
 ```
 
 `npm test -- planner` runs only the suites whose name contains `planner`.

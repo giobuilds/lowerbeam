@@ -53,7 +53,7 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 
 ## Requirements
 
-**Linux on x86_64 only.** Releases are an AppImage, an RPM and a deb. Windows and macOS are not supported yet (coding run mode needs bubblewrap).
+**Linux on x86_64 only.** Releases are an AppImage, an RPM and a deb. Windows and macOS are not supported yet. The Windows app is a trial that you can [build yourself](src-tauri/README.md#windows).
 
 | | Needed |
 | --- | --- |
