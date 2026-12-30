@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { isWebServer, isInherited, parseEnvLines, serverEnv } from '@shared/mcpEnv.js'
+import { isWebServer, isInherited, parseEnvLines, serverEnv, unseenPaths } from '@shared/mcpEnv.js'
 
 let n = 0; const ok = (m: string) => { n++; console.log('  ok', m) }
 
@@ -26,6 +26,13 @@ console.log('\nheaders for a server on the web')
   assert.deepEqual(parseEnvLines(typed, true), { env: { Authorization: 'Bearer a=b:c', 'X-Api-Key': 'k' } }); ok('either way of writing one is read, and the value is kept whole')
   assert.ok('problem' in parseEnvLines(typed)); ok('an environment still takes only NAME=value')
   assert.ok(isWebServer('https://example.com/mcp') && isWebServer(' HTTP://localhost:1/mcp') && !isWebServer('npx https-server')); ok('a web address is told from a command')
+}
+console.log('a server in the sandbox is told of a folder it cannot see')
+{
+  const args = ['-y', 'server@1', '/home/me/notes/', '/home/me/notes', '/home/me/notes-old', '--root=/x', '/']
+  assert.deepEqual(unseenPaths(args, []), ['/home/me/notes', '/home/me/notes-old']); ok('each full path is named once')
+  assert.deepEqual(unseenPaths(args, [{ path: '/home/me/notes' }]), ['/home/me/notes-old']); ok('a folder does not cover one whose name begins the same')
+  assert.deepEqual(unseenPaths(args, [{ path: '/home/me' }]), []); ok('a folder covers what is in it')
 }
 
 console.log(`\n${n} assertions passed`)

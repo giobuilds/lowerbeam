@@ -3,7 +3,7 @@ import type { McpFolder, McpSandbox, McpServerConfig, McpServerState, McpSnapsho
 import { useChatStore } from '../state/chatStore.js'
 import { splitCommand, slug } from '@shared/command.js'
 import { hostOf } from '@shared/url.js'
-import { INHERITED_ENV, envLines, isWebServer, parseEnvLines } from '@shared/mcpEnv.js'
+import { INHERITED_ENV, envLines, isWebServer, parseEnvLines, unseenPaths } from '@shared/mcpEnv.js'
 import { Field, inputClass } from './Field.js'
 import { useDialog } from './useDialog.js'
 
@@ -157,7 +157,7 @@ function McpServers({
   const [adding, setAdding] = useState(false)
   const [box, setBox] = useState<SandboxProbe | null>(null)
   useEffect(() => {
-    void window.llama.coding.sandbox().then(setBox)
+    void window.llama.coding.sandbox().then(setBox, () => setBox({ ok: false, reason: null, toolchain: '', servers: false }))
   }, [])
   const { configs, states } = snapshot
   const stateFor = (id: string): McpServerState | undefined => states.find((s) => s.id === id)
@@ -185,6 +185,8 @@ function McpServers({
           <button
             type="button"
             onClick={() => setAdding(true)}
+            // Where a new one runs depends on whether there is a sandbox.
+            disabled={!box}
             className="ml-auto rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-slate-200"
           >
             Add server
@@ -205,7 +207,7 @@ function McpServers({
       {configs.length === 0 && !adding && (
         <p className="mt-2 text-[11px] text-muted">
           None configured. A server is any command that speaks MCP over stdin and stdout, such as{' '}
-          <code className="text-slate-300">npx -y @modelcontextprotocol/server-filesystem ~/notes</code>, or the web
+          <code className="text-slate-300">npx -y @modelcontextprotocol/server-filesystem /home/you/notes</code>, or the web
           address of one that is online.
         </p>
       )}
@@ -228,6 +230,7 @@ function McpServers({
 
       {adding && (
         <AddServer
+          box={box}
           existing={configs}
           onCancel={() => setAdding(false)}
           onAdd={async (config) => {
@@ -318,7 +321,7 @@ function ServerRow({
         />
       )}
 
-      {!web && <SandboxRow name={config.name} sandbox={config.sandbox} box={box} busy={busy} onChange={onSandbox} />}
+      {!web && <SandboxRow name={config.name} args={config.args} sandbox={config.sandbox} box={box} busy={busy} onChange={onSandbox} />}
 
       {config.sandbox && state?.package && (
         <p className="mt-1 text-[11px] text-muted">
@@ -360,12 +363,14 @@ type SandboxProbe = Awaited<ReturnType<typeof window.llama.coding.sandbox>>
 /** Where a server on this computer runs, and the folders it may use when that is the sandbox. */
 function SandboxRow({
   name,
+  args,
   sandbox,
   box,
   busy,
   onChange
 }: {
   name: string
+  args: string[]
   sandbox: McpSandbox | undefined
   box: SandboxProbe | null
   busy: boolean
@@ -437,6 +442,19 @@ function SandboxRow({
               </li>
             ))}
           </ul>
+          {unseenPaths(args, folders).map((path) => (
+            <p key={path} className="mt-1 text-amber-200">
+              The command names <code>{path}</code>, which the server cannot see.{' '}
+              <button
+                type="button"
+                disabled={busy || folders.length >= 20}
+                onClick={() => setFolders([...folders, { path, write: false }])}
+                className="underline disabled:opacity-50"
+              >
+                Let it read this folder
+              </button>
+            </p>
+          ))}
           <button type="button" disabled={busy || folders.length >= 20} onClick={() => void add()} className="mt-1 hover:text-slate-200 disabled:opacity-50">
             Add folder
           </button>
@@ -447,10 +465,12 @@ function SandboxRow({
 }
 
 function AddServer({
+  box,
   existing,
   onAdd,
   onCancel
 }: {
+  box: SandboxProbe | null
   existing: McpServerConfig[]
   onAdd: (config: McpServerConfig) => Promise<void>
   onCancel: () => void
@@ -459,6 +479,9 @@ function AddServer({
   const [command, setCommand] = useState('')
   const [envText, setEnvText] = useState('')
   const [problem, setProblem] = useState('')
+  // In the sandbox wherever there is one, even when it does not work now: to
+  // run a server outside it is for the person to choose.
+  const [sandbox, setSandbox] = useState<McpSandbox | undefined>(box?.servers ? { folders: [], internet: false } : undefined)
 
   const web = isWebServer(command)
 
@@ -473,7 +496,7 @@ function AddServer({
     const parsed = parseEnvLines(envText, web)
     if ('problem' in parsed) return setProblem(parsed.problem)
     const env = Object.keys(parsed.env).length ? { env: parsed.env } : {}
-    void onAdd({ id, name: called, command: bin, args, ...env, enabled: true })
+    void onAdd({ id, name: called, command: bin, args, ...env, enabled: true, ...(sandbox && !web ? { sandbox } : {}) })
   }
 
   return (
@@ -514,6 +537,9 @@ function AddServer({
           className={`${inputClass} block w-full font-mono text-xs`}
         />
       </Field>
+      {!web && (
+        <SandboxRow name={name.trim() || 'the server'} args={splitCommand(command).slice(1)} sandbox={sandbox} box={box} busy={false} onChange={setSandbox} />
+      )}
       {problem && <p className="text-[11px] text-rose-300">{problem}</p>}
       <div className="flex gap-2">
         <button
