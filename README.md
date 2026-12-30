@@ -63,7 +63,7 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 | GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU) |
 | Memory | Enough for the model you launch; the Server tab says what fits first |
 
-**For *Edit and run* only**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them Inspect and Edit still work, and the app says which part is missing.
+**For *Edit and run*, and MCP servers in the sandbox**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them everything else still works, and the app says which part is missing.
 
 - The deb and the RPM bring bubblewrap with them. For the AppImage, install it: `sudo dnf install bubblewrap`, `sudo pacman -S bubblewrap` or `sudo apt install bubblewrap`.
 - **Ubuntu 24.04** has AppArmor refuse user namespaces to programs it has no rule for (26.04 has a rule for bubblewrap already). The deb installs a rule for Lowerbeam alone, so there is nothing to do. **On Ubuntu 24.04, prefer the deb**: an AppImage can't install one. To use the AppImage there, turn on Ubuntu's own rule for bubblewrap, then quit Lowerbeam and open it again:

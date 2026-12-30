@@ -540,6 +540,19 @@ export interface McpServerConfig {
   args: string[]
   env?: Record<string, string>
   enabled: boolean
+  /** The box a local server runs in, with no network. Absent, it runs outside and reaches what the person can. */
+  sandbox?: McpSandbox
+}
+
+export interface McpSandbox {
+  /** Folders of the person's it may use, beside its own. */
+  folders: McpFolder[]
+}
+
+export interface McpFolder {
+  path: string
+  /** It may change what is in there, not only read it. */
+  write: boolean
 }
 
 export interface McpServerState {

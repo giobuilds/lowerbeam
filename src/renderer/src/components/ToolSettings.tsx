@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { McpServerConfig, McpServerState, McpSnapshot } from '@shared/types.js'
+import type { McpFolder, McpSandbox, McpServerConfig, McpServerState, McpSnapshot } from '@shared/types.js'
 import { useChatStore } from '../state/chatStore.js'
 import { splitCommand, slug } from '@shared/command.js'
 import { hostOf } from '@shared/url.js'
@@ -155,6 +155,10 @@ function McpServers({
   onSave: (configs: McpServerConfig[]) => Promise<void>
 }): React.JSX.Element {
   const [adding, setAdding] = useState(false)
+  const [box, setBox] = useState<SandboxProbe | null>(null)
+  useEffect(() => {
+    void window.llama.coding.sandbox().then(setBox)
+  }, [])
   const { configs, states } = snapshot
   const stateFor = (id: string): McpServerState | undefined => states.find((s) => s.id === id)
 
@@ -163,6 +167,9 @@ function McpServers({
   }
   const remove = (id: string): void => {
     void onSave(configs.filter((c) => c.id !== id))
+  }
+  const setSandbox = (id: string, sandbox: McpSandbox | undefined): void => {
+    void onSave(configs.map((c) => (c.id === id ? { ...c, sandbox } : c)))
   }
   const setEnv = (id: string, env: Record<string, string>): Promise<void> =>
     onSave(configs.map((c) => (c.id === id ? { ...c, env } : c)))
@@ -210,6 +217,8 @@ function McpServers({
             config={config}
             state={stateFor(config.id)}
             busy={busy}
+            box={box}
+            onSandbox={(sandbox) => setSandbox(config.id, sandbox)}
             onToggle={() => toggle(config.id)}
             onRemove={() => remove(config.id)}
             onSaveEnv={(env) => setEnv(config.id, env)}
@@ -235,6 +244,8 @@ function ServerRow({
   config,
   state,
   busy,
+  box,
+  onSandbox,
   onToggle,
   onRemove,
   onSaveEnv
@@ -242,6 +253,8 @@ function ServerRow({
   config: McpServerConfig
   state: McpServerState | undefined
   busy: boolean
+  box: SandboxProbe | null
+  onSandbox: (sandbox: McpSandbox | undefined) => void
   onToggle: () => void
   onRemove: () => void
   onSaveEnv: (env: Record<string, string>) => Promise<void>
@@ -303,6 +316,8 @@ function ServerRow({
         />
       )}
 
+      {!web && <SandboxRow name={config.name} sandbox={config.sandbox} box={box} busy={busy} onChange={onSandbox} />}
+
       {state?.error && <p className="mt-1 text-[11px] text-rose-300">{state.error}</p>}
 
       {state && state.log.length > 0 && (
@@ -329,6 +344,90 @@ function ServerRow({
         </p>
       )}
     </li>
+  )
+}
+
+type SandboxProbe = Awaited<ReturnType<typeof window.llama.coding.sandbox>>
+
+/** Where a server on this computer runs, and the folders it may use when that is the sandbox. */
+function SandboxRow({
+  name,
+  sandbox,
+  box,
+  busy,
+  onChange
+}: {
+  name: string
+  sandbox: McpSandbox | undefined
+  box: SandboxProbe | null
+  busy: boolean
+  onChange: (sandbox: McpSandbox | undefined) => void
+}): React.JSX.Element {
+  const folders = sandbox?.folders ?? []
+  const setFolders = (next: McpFolder[]): void => onChange({ folders: next })
+  const add = async (): Promise<void> => {
+    const path = await window.llama.coding.pickReadRoot()
+    if (path && !folders.some((folder) => folder.path === path)) setFolders([...folders, { path, write: false }])
+  }
+  return (
+    <div className="mt-1 text-[11px] leading-snug text-muted">
+      {/* One already in the sandbox can always be taken out, or a server that no longer starts could not be. */}
+      {(box?.servers || sandbox) && (
+        <label className="flex w-fit items-center gap-1.5">
+          <input
+            type="checkbox"
+            checked={sandbox !== undefined}
+            disabled={busy || (!sandbox && !box?.ok)}
+            onChange={() => onChange(sandbox ? undefined : { folders: [] })}
+          />
+          Run in the sandbox
+        </label>
+      )}
+      {box?.servers && !box.ok && <p className="text-amber-200">The sandbox does not work here: {box.reason}</p>}
+      {!sandbox ? (
+        <p className="text-amber-200">Runs outside the sandbox: it can read and change whatever you can, and use the network.</p>
+      ) : (
+        <>
+          <p>
+            It has no network, a folder of its own, and the folders below. A server that downloads itself, such as one
+            started with npx or uvx, does not start in the sandbox yet.
+          </p>
+          <ul className="mt-1 space-y-1">
+            {folders.map((folder) => (
+              <li key={folder.path} className="flex items-center gap-2">
+                <code className="min-w-0 truncate text-slate-300" title={folder.path}>
+                  {folder.path}
+                </code>
+                <select
+                  aria-label={`What ${name} may do in ${folder.path}`}
+                  value={folder.write ? 'write' : 'read'}
+                  disabled={busy}
+                  onChange={(e) =>
+                    setFolders(folders.map((f) => (f.path === folder.path ? { ...f, write: e.target.value === 'write' } : f)))
+                  }
+                  className="ml-auto rounded border border-edge bg-ink px-1 py-0.5"
+                >
+                  <option value="read">Read only</option>
+                  <option value="write">Can change</option>
+                </select>
+                <button
+                  type="button"
+                  aria-label={`Remove ${folder.path}`}
+                  disabled={busy}
+                  onClick={() => setFolders(folders.filter((f) => f.path !== folder.path))}
+                  className="hover:text-rose-300 disabled:opacity-50"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" disabled={busy || folders.length >= 20} onClick={() => void add()} className="mt-1 hover:text-slate-200 disabled:opacity-50">
+            Add folder
+          </button>
+        </>
+      )}
+    </div>
   )
 }
 

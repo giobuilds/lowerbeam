@@ -432,7 +432,8 @@ export function createLlamaMock(): LlamaGuiApi {
         canned({
           ok: false,
           reason: 'Tauri Phase 0 mock: coding is not wired yet.',
-          toolchain: ''
+          toolchain: '',
+          servers: false
         }),
       capability: async (_model?: string | null): Promise<CapabilityStatus> => canned({ state: 'none' }),
       capabilityOf: async (_modelPath: string): Promise<CapabilityStatus> => canned({ state: 'none' }),

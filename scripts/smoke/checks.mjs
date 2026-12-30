@@ -647,6 +647,21 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('mcp.save', [http, { ...mock, enabled: true }])
   })
 
+  await check('runs an MCP server in the sandbox, where there is one', async () => {
+    const box = await page.call('coding.sandbox')
+    const { configs } = await page.call('mcp.list')
+    const boxed = { id: 'boxed', name: 'Boxed', command: session.mcp, args: [], enabled: true, sandbox: { folders: [] } }
+    await page.call('mcp.save', [...configs, boxed])
+    const state = (await page.call('mcp.list')).states.find((s) => s.id === 'boxed')
+    if (box.ok && box.servers) {
+      const said = await page.call('tools.run', 'boxed__echo', { text: 'from the box' }, true)
+      must(said.ok && said.content.includes('from the box'), { said, state })
+    } else {
+      must(state.status === 'failed' && state.error.startsWith('Not started'), state)
+    }
+    await page.call('mcp.save', configs)
+  })
+
   await check('says so when an MCP server crashes, and starts it again', async () => {
     const { configs } = await page.call('mcp.list')
     const crashed = await page.call('tools.run', 'mock__echo', { text: 'crash' }, true)

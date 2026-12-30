@@ -1,11 +1,11 @@
 //! The box of a coding run on Linux: bubblewrap. What it is for, and what it
 //! shares with Windows, is in `sandbox.rs` one level up.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::thread;
@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use super::distro::apparmor_restricts_userns;
 use crate::coding::GrantTerms;
 use crate::process::{command, kill_group, spawn_group, SIGKILL};
-use crate::sandbox::{find_node, mask_secrets, path_str, real_home, Probe, SandboxCommand, SandboxResult, DEPS_DIR};
+use crate::perms::{mode_of, set_mode};
+use crate::sandbox::{find_node, mask_secrets, path_str, real_home, Probe, SandboxCommand, SandboxResult, ServerBox, DEPS_DIR};
 
 /// Where a person finds out how to make the box work on their system.
 const SEE_REQUIREMENTS: &str = "See Requirements in the README: https://github.com/giobuilds/lowerbeam#requirements";
@@ -164,6 +165,21 @@ fn push(args: &mut Vec<String>, items: &[&str]) {
     args.extend(items.iter().map(|s| s.to_string()));
 }
 
+/// What of the system a program needs beside /usr. The last two are where the
+/// certificates in /etc/ssl really are on Arch and on openSUSE.
+const SYSTEM: &[&str] = &[
+    "/lib64", "/lib", "/bin", "/sbin", "/etc/alternatives", "/etc/ld.so.cache", "/etc/resolv.conf", "/etc/ssl", "/etc/pki", "/etc/ca-certificates",
+    "/var/lib/ca-certificates",
+];
+
+fn lend_system(args: &mut Vec<String>, paths: &[&str]) {
+    for path in paths {
+        if Path::new(path).exists() {
+            push(args, &["--ro-bind", path, path]);
+        }
+    }
+}
+
 /// The box's shape. Bound in: the system read only, the node the user's
 /// shell would run (without the home folder), the workspace read-write, and
 /// the project's node_modules read only at the workspace path. Nothing else
@@ -189,12 +205,7 @@ pub fn bwrap_args(workspace: &Path, project_root: &Path, terms: &GrantTerms) -> 
             "--setenv", "TERM", "dumb", "--setenv", "CI", "1",
         ],
     );
-    // The last two are where the certificates in /etc/ssl really are on Arch and on openSUSE.
-    for dir in ["/lib64", "/lib", "/bin", "/sbin", "/etc/alternatives", "/etc/ld.so.cache", "/etc/resolv.conf", "/etc/ssl", "/etc/pki", "/etc/ca-certificates", "/var/lib/ca-certificates"] {
-        if Path::new(dir).exists() {
-            push(&mut args, &["--ro-bind", dir, dir]);
-        }
-    }
+    lend_system(&mut args, SYSTEM);
 
     let mut path = vec!["/usr/local/bin".to_string(), "/usr/bin".into(), "/bin".into()];
     // From the project, so a version manager picks the version the project pins.
@@ -234,6 +245,101 @@ pub fn bwrap_args(workspace: &Path, project_root: &Path, terms: &GrantTerms) -> 
     }
     push(&mut args, &["--chdir", &ws]);
     Ok(args)
+}
+
+// ------------------------------------------------- an MCP server
+
+/// MCP servers can run in this box.
+pub const BOXES_SERVERS: bool = true;
+
+/// Never lent to a server: devices, the kernel's own files, and the sockets of
+/// the desktop and of system services, which work even through a read-only mount.
+pub const SYSTEM_ONLY: &[&str] = &["/dev", "/proc", "/sys", "/run", "/tmp/.X11-unix"];
+
+/// What a server may ask about the computer: who runs it, and the time zone.
+const ABOUT: &[&str] = &["/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/localtime", "/etc/hosts"];
+
+/// A box for a server: the system read only, a home of its own, the folders the
+/// person named, the program itself, and no network.
+pub fn server_command(server: &ServerBox) -> Result<Command, String> {
+    fs::create_dir_all(server.home).and_then(|()| set_mode(server.home, 0o700)).map_err(|e| format!("The server's own folder could not be made: {e}"))?;
+    let path = server.env.get("PATH").cloned().unwrap_or_default();
+    let node = find_node(&path, None).node.map(|node| lend_node(&node, &real_home()));
+
+    let mut args = Vec::new();
+    push(&mut args, &["--ro-bind", "/usr", "/usr", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--unshare-all", "--die-with-parent", "--new-session"]);
+    lend_system(&mut args, SYSTEM);
+    lend_system(&mut args, ABOUT);
+    let mut seen: Vec<PathBuf> = ["/usr", "/lib64", "/lib", "/bin", "/sbin"].iter().map(PathBuf::from).collect();
+    if let Some(node) = &node {
+        seen.extend(node.args.windows(2).filter(|pair| pair[0] == "--ro-bind").map(|pair| PathBuf::from(&pair[1])));
+        args.extend(node.args.iter().cloned());
+    }
+    let home = path_str(server.home);
+    push(&mut args, &["--bind", &home, &home]);
+    // A folder inside another goes on top of it, with its own access.
+    let mut folders: Vec<_> = server.folders.iter().collect();
+    folders.sort_by_key(|folder| Path::new(&folder.path).components().count());
+    for folder in folders {
+        let dir = Path::new(&folder.path);
+        push(&mut args, &[if folder.write { "--bind" } else { "--ro-bind" }, &folder.path, &folder.path]);
+        args.extend(mask_secrets(dir, dir)?.args);
+        seen.push(dir.to_path_buf());
+    }
+
+    let program = find_on(server.program, &path, node.as_ref().map(|node| node.bin.as_path()))
+        .ok_or_else(|| format!("There is no program called {} on this computer.", server.program))?;
+    // uvx starts the uv beside it.
+    let beside = (program.file_name().is_some_and(|name| name == "uvx")).then(|| program.with_file_name("uv")).filter(|uv| uv.exists());
+    for file in std::iter::once(&program).chain(&beside) {
+        lend_file(&mut args, file, &seen);
+    }
+
+    // Its own settings win. They go through the environment and not the command
+    // line, which every program on the computer can read.
+    let mut env: HashMap<String, String> = server.env.clone();
+    env.retain(|name, _| !name.starts_with("XDG_") && name != "SHELL");
+    env.insert("HOME".into(), home.clone());
+    env.insert("TMPDIR".into(), "/tmp".into());
+    env.insert("PATH".into(), node.iter().map(|node| path_str(&node.bin)).chain([path]).collect::<Vec<_>>().join(":"));
+    env.extend(server.own.iter().filter(|(name, _)| *name != "PATH").map(|(name, value)| (name.clone(), value.clone())));
+
+    // What tells the loader to load a file would work on bubblewrap too, outside
+    // the box. Those are set inside it only.
+    for name in env.keys().filter(|name| name.starts_with("LD_") || name.starts_with("GLIBC_")).cloned().collect::<Vec<_>>() {
+        let value = env.remove(&name).unwrap_or_default();
+        push(&mut args, &["--setenv", &name, &value]);
+    }
+
+    let bwrap = find_on("bwrap", &std::env::var("PATH").unwrap_or_default(), None).unwrap_or_else(|| "bwrap".into());
+    push(&mut args, &["--chdir", &home, "--", &path_str(&program)]);
+    let mut boxed = command(bwrap);
+    boxed.args(args).args(server.args).env_clear().envs(env);
+    Ok(boxed)
+}
+
+/// Where `name` is: as given when it is a path, or the first program of that
+/// name on `path`. Node's own tools are taken from the node that is lent, since
+/// what PATH names can be a version manager's stand-in that works only at home.
+fn find_on(name: &str, path: &str, node: Option<&Path>) -> Option<PathBuf> {
+    let runs = |at: &PathBuf| fs::metadata(at).is_ok_and(|meta| meta.is_file() && mode_of(&meta) & 0o111 != 0);
+    if name.contains('/') {
+        return std::path::absolute(name).ok().filter(runs);
+    }
+    let lent = node.filter(|_| ["node", "npm", "npx"].contains(&name)).map(|bin| bin.join(name)).filter(runs);
+    lent.or_else(|| path.split(':').filter(|dir| dir.starts_with('/')).map(|dir| Path::new(dir).join(name)).find(runs))
+}
+
+/// Lend one file, under the name it was found by, unless it can be seen already.
+fn lend_file(args: &mut Vec<String>, file: &Path, seen: &[PathBuf]) {
+    let hidden = |path: &Path| !seen.iter().any(|root| path.starts_with(root));
+    let real = fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    if hidden(&real) {
+        push(args, &["--ro-bind", &path_str(&real), &path_str(&real)]);
+    }
+    if real != file && hidden(file) {
+        push(args, &["--symlink", &path_str(&real), &path_str(file)]);
+    }
 }
 
 /// Whether this kernel mounts an overlay for an unprivileged user inside
@@ -359,7 +465,9 @@ pub fn node_on(path: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sandbox::{available_for_tests, run_in_sandbox};
+    use crate::mcp::{McpFolder, McpRegistry, McpSandbox, McpServer, McpServerConfig};
+    use crate::sandbox::{available_for_tests, may_lend, run_in_sandbox};
+    use std::sync::Arc;
 
     fn scratch(label: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -599,6 +707,173 @@ mod tests {
         assert!(!done.stdout.contains("SECRET"), "{done:?}");
         assert!(!project.join("node_modules/added").exists(), "the project is never written");
         assert!(ws.join(DEPS_DIR).join("upper/added/x").exists(), "the install lands beside the copy's files");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A server whose one tool runs what it is told and says what came of it.
+    const SHELL_SERVER: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) result='{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"sh","version":"0"}}' ;;
+    *'"tools/list"'*) result='{"tools":[{"name":"run","description":"Run","inputSchema":{"type":"object"}}]}' ;;
+    *'"tools/call"'*)
+      text=$(printf '%s' "$line" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')
+      said=$(eval "$text" 2>&1 | tr '\n"\\\t' '    ')
+      result="{\"content\":[{\"type\":\"text\",\"text\":\"$said\"}]}" ;;
+    *) continue ;;
+  esac
+  printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}"
+done
+"#;
+
+    /// `base` with a server, the app's data folder, and two folders to lend.
+    fn shell_server(base: &Path, env: &[(&str, &str)]) -> McpServerConfig {
+        for dir in ["data", "notes", "out", "other"] {
+            fs::create_dir_all(base.join(dir)).unwrap();
+        }
+        fs::write(base.join("notes/a.md"), "my note").unwrap();
+        fs::write(base.join("notes/.env"), "KEY=hush").unwrap();
+        fs::write(base.join("other/b.md"), "not lent").unwrap();
+        let program = base.join("server.sh");
+        fs::write(&program, SHELL_SERVER).unwrap();
+        set_mode(&program, 0o755).unwrap();
+        let folder = |name: &str, write| McpFolder { path: path_str(&base.join(name)), write };
+        McpServerConfig {
+            id: "sh".into(),
+            name: "Sh".into(),
+            command: path_str(&program),
+            args: vec![],
+            env: Some(env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()),
+            enabled: true,
+            sandbox: Some(McpSandbox { folders: vec![folder("notes", false), folder("out", true)] }),
+        }
+    }
+
+    fn started(config: McpServerConfig, data_dir: PathBuf) -> (Arc<McpServer>, Result<(), String>) {
+        let server = Arc::new(McpServer::new(config).keeping_in(Some(data_dir)));
+        // From a thread that ends, as the app does it.
+        let starting = server.clone();
+        let result = std::thread::spawn(move || starting.start(false).map(|_| ())).join().unwrap();
+        (server, result)
+    }
+
+    #[test]
+    fn a_server_in_the_box_reaches_its_own_folder_and_the_lent_ones_and_nothing_else() {
+        if !boxed() {
+            return;
+        }
+        let base = scratch("server");
+        let at = path_str(&base);
+        let (server, result) = started(shell_server(&base, &[("TOKEN", "s3cret"), ("LD_LIBRARY_PATH", "/nowhere")]), base.join("data"));
+        result.unwrap_or_else(|e| panic!("{e}: {:?}", server.state().log));
+        // The thread that started it is gone by now, and the box is not.
+        std::thread::sleep(Duration::from_millis(300));
+        let run = |command: String| {
+            let said = server.call("sh__run", &serde_json::json!({ "text": command }));
+            assert!(said.ok, "{command}: {}", said.content);
+            said.content
+        };
+
+        assert!(run(format!("cat {at}/notes/a.md")).contains("my note"));
+        assert!(!run(format!("cat {at}/notes/.env")).contains("hush"), "credentials are hidden");
+        run(format!("echo x > {at}/notes/new; echo x > {at}/notes/a.md; echo x > {at}/out/new"));
+        assert!(!base.join("notes/new").exists());
+        assert_eq!(fs::read_to_string(base.join("notes/a.md")).unwrap(), "my note");
+        assert!(base.join("out/new").exists());
+
+        assert!(!run(format!("cat {at}/other/b.md")).contains("not lent"));
+        fs::write(base.join("data/settings.json"), "a key").unwrap();
+        let mut hidden = vec![base.join("data/settings.json")];
+        hidden.extend([".bashrc", ".profile", ".gitconfig", ".ssh"].iter().map(|name| real_home().join(name)).filter(|path| path.exists()));
+        for path in hidden {
+            assert!(run(format!("test -e {} && echo seen || echo hidden", path_str(&path))).contains("hidden"), "{}", path.display());
+        }
+        run("echo kept > $HOME/state".into());
+        assert_eq!(fs::read_to_string(base.join("data/mcp/sh/state")).unwrap().trim(), "kept");
+
+        let devices = run("cat /proc/net/dev".into());
+        assert_eq!(devices.matches(':').count(), 1, "only the box's own loopback: {devices}");
+        assert!(devices.contains("lo:"), "{devices}");
+
+        assert!(run("echo $TOKEN $LD_LIBRARY_PATH".into()).contains("s3cret /nowhere"));
+        let pid = server.pid().unwrap();
+        let shown = fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap();
+        assert!(!shown.contains("s3cret"), "every program can read this");
+        assert!(!fs::read_to_string(format!("/proc/{pid}/environ")).unwrap().contains("LD_LIBRARY_PATH"), "it would work outside the box");
+
+        // What it started ends with it.
+        run(format!("(while :; do date +%N > {at}/out/beat; sleep 0.05; done) > /dev/null 2>&1 &"));
+        server.stop();
+        assert!(!crate::process::is_alive(pid));
+        std::thread::sleep(Duration::from_millis(300));
+        let last = fs::read_to_string(base.join("out/beat")).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(fs::read_to_string(base.join("out/beat")).unwrap(), last, "it still runs");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_boxed_is_not_started() {
+        if !boxed() {
+            return;
+        }
+        let base = scratch("unboxed");
+        let mut config = shell_server(&base, &[]);
+        fs::write(&config.command, format!("#!/bin/sh\ntouch {}/ran\n", path_str(&base.join("out")))).unwrap();
+        config.sandbox.as_mut().unwrap().folders.push(McpFolder { path: path_str(&base.join("gone")), write: false });
+        let (server, result) = started(config.clone(), base.join("data"));
+        assert!(result.unwrap_err().contains("is not there"));
+        assert_eq!(server.state().status, "failed");
+        assert!(!base.join("out/ran").exists());
+
+        config.sandbox = Some(McpSandbox::default());
+        config.command = "no-such-server".into();
+        assert_eq!(started(config, base.join("data")).1.unwrap_err(), "There is no program called no-such-server on this computer.");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn folders_that_hold_everything_are_not_lent_to_a_server() {
+        let base = scratch("lend");
+        let (home, data) = (base.join("home"), base.join("home/.config/app"));
+        fs::create_dir_all(data.join("mcp/one")).unwrap();
+        fs::create_dir_all(home.join("notes")).unwrap();
+        std::os::unix::fs::symlink(&home, base.join("link")).unwrap();
+        let refused = |dir: &Path| may_lend(dir, &home, &data).unwrap_err();
+        assert_eq!(may_lend(&home.join("notes"), &home, &data), Ok(()));
+        for dir in [&home, &base, Path::new("/"), &base.join("link")] {
+            assert!(refused(dir).contains("whole home folder"), "{}", dir.display());
+        }
+        for dir in [&data, &home.join(".config"), &data.join("mcp/one")] {
+            assert!(refused(dir).contains("own data"), "{}", dir.display());
+        }
+        for dir in ["/run", "/proc", "/dev", "/sys"] {
+            assert!(refused(Path::new(dir)).contains("belongs to the system"), "{dir}");
+        }
+        assert!(refused(Path::new("notes")).contains("not a full path"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_removed_server_leaves_no_files_and_one_moved_into_the_box_restarts_there() {
+        if !boxed() {
+            return;
+        }
+        let base = scratch("moved");
+        let inside = shell_server(&base, &[]);
+        let outside = McpServerConfig { sandbox: None, ..inside.clone() };
+        let registry = McpRegistry::new(|_| {}).keeping_in(base.join("data"));
+        registry.apply_wait(vec![outside], false);
+        let own = base.join("data/mcp/sh");
+        assert!(!own.exists());
+        registry.apply_wait(vec![inside.clone()], false);
+        assert_eq!(registry.states()[0].status, "ready", "{:?}", registry.states()[0].error);
+        assert!(own.exists());
+        registry.apply_wait(vec![McpServerConfig { enabled: false, ..inside }], false);
+        assert!(own.exists(), "switched off, it keeps its files");
+        registry.apply_wait(vec![], false);
+        assert!(!own.exists());
         let _ = fs::remove_dir_all(&base);
     }
 }

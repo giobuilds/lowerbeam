@@ -220,7 +220,8 @@ export interface LlamaGuiApi {
     undo: (runId: string) => Promise<ApplyResult>
     discard: (runId: string) => Promise<null>
     remove: (runId: string) => Promise<null>
-    sandbox: () => Promise<{ ok: boolean; reason: string | null; toolchain: string }>
+    /** `servers` is whether MCP servers can run in it too. */
+    sandbox: () => Promise<{ ok: boolean; reason: string | null; toolchain: string; servers: boolean }>
     capability: (model?: string | null) => Promise<CapabilityStatus>
     capabilityOf: (modelPath: string) => Promise<CapabilityStatus>
     evidence: (runId: string) => Promise<Evidence | null>

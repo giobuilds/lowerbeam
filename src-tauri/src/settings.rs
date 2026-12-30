@@ -385,6 +385,12 @@ fn normalize_mcp(value: Option<&Value>) -> Result<Value, String> {
             server.insert("env".into(), Value::Object(cleaned));
         }
         server.insert("enabled".into(), Value::Bool(enabled));
+        // Checked whole, and an error when it is not understood: a server whose
+        // limits are dropped would run without any.
+        if let Some(sandbox) = object.get("sandbox").filter(|sandbox| !sandbox.is_null()) {
+            let sandbox: crate::mcp::McpSandbox = serde_json::from_value(sandbox.clone()).map_err(|e| format!("mcpServers.{index}.sandbox: {e}"))?;
+            server.insert("sandbox".into(), json!(sandbox));
+        }
         out.push(Value::Object(server));
     }
     Ok(Value::Array(out))
@@ -760,7 +766,8 @@ mod tests {
                 "command": "mcp-files",
                 "args": ["--root", "/tmp"],
                 "env": { "TOKEN": "x" },
-                "enabled": true
+                "enabled": true,
+                "sandbox": { "folders": [{ "path": "/notes", "write": true }] }
             }],
             "searxngUrl": "https://search.example",
             "promptPresets": [{ "id": "p1", "name": "Brief", "text": "Be brief." }],
@@ -793,6 +800,7 @@ mod tests {
         assert_eq!(saved["managedBuild"]["tag"], "b1234");
         assert_eq!(saved["llamaUpdateOffer"]["tag"], "b1300");
         assert_eq!(saved["mcpServers"][0]["env"]["TOKEN"], "x");
+        assert_eq!(saved["mcpServers"][0]["sandbox"], json!({ "folders": [{ "path": "/notes", "write": true }] }));
         assert_eq!(saved["localApi"]["apiKey"], "secret");
         assert_eq!(saved["downloadHistory"][0]["state"], "done");
         assert_eq!(saved["retentionDays"], 30);
