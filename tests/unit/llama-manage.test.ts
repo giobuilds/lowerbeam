@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { downloadRecovery, managedLabel, showFirstRunOffer } from '../../src/shared/llamaOffer.js'
+import { bundledLabel, downloadRecovery, managedLabel, showFirstRunOffer } from '../../src/shared/llamaOffer.js'
 import { llamaInstallSchema } from '../../src/shared/schema.js'
 
 let n = 0
@@ -19,7 +19,8 @@ console.log('when a binary is already there')
     'Lowerbeam-managed · llama serve 0.6.0-dev (build 11429, commit abc) · Vulkan'
   )
   assert.equal(managedLabel('0.4.0', 'llama-server', 'cpu'), 'Lowerbeam-managed · llama-server 0.4.0 · CPU')
-  ok('the managed build is labelled with its program, version and backend')
+  assert.equal(bundledLabel('1.2.0-dev (build 13368)'), 'Included with Lowerbeam · llama serve 1.2.0-dev (build 13368)')
+  ok('the managed build is labelled with its program, version and backend, and the included one as included')
 
   const offline = downloadRecovery("Couldn't reach GitHub.", { backend: 'vulkan', channel: 'pinned' })
   assert.equal(offline.retry, true)

@@ -2,7 +2,8 @@
 //!
 //! Offline mode and a disabled updateChecks setting refuse every outbound
 //! request. A development build never checks unless LOWERBEAM_UPDATE_URL
-//! points at loopback. A new release is announced, never downloaded: the
+//! points at loopback, and the Microsoft Store version never does: the Store
+//! updates it. A new release is announced, never downloaded: the
 //! person gets it from its page, or from their package manager.
 
 use serde::Serialize;
@@ -29,7 +30,7 @@ pub struct UpdateState {
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
 fn can_check(packaged: bool) -> bool {
-    packaged || test_feed().is_some()
+    crate::store::package().is_none() && (packaged || test_feed().is_some())
 }
 
 pub fn test_feed() -> Option<String> {
@@ -81,7 +82,11 @@ impl Updater {
     pub fn new(enabled: bool, offline: Arc<AtomicBool>, packaged: bool) -> Self {
         Self {
             state: Mutex::new(UpdateState {
-                phase: if can_check(packaged) { "idle".into() } else { "unsupported".into() },
+                phase: match crate::store::package() {
+                    Some(_) => "store".into(),
+                    None if can_check(packaged) => "idle".into(),
+                    None => "unsupported".into(),
+                },
                 version: None,
                 url: None,
                 error: None,

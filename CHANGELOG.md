@@ -23,6 +23,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Lowerbeam builds and runs on Windows 11, as a trial. It installs and drives llama.cpp’s Windows builds, on the CPU or through Vulkan, and has an installer for one person. Your chats and settings are in `.lowerbeam` in your user folder, and uninstalling keeps them unless you say otherwise. Releases do not include it yet, and Coding’s edit and run mode stays off there because it needs bubblewrap. The README in `src-tauri` says how to build it.
+- A Microsoft Store package of the Windows app can be built, with an official llama.cpp build inside. It downloads no llama.cpp and leaves updates to the Store, and you can still choose a llama.cpp of your own. It is not in the Store yet.
 - Coding project headings now collapse and expand their conversations, show conversation counts and active/working status, and remember the collapsed projects on this device.
 - Coding shows the last reported context usage, per-slot token limit and per-turn token totals from the run journal. Snapshot compaction shows when it starts, succeeds or is refused; the readout doesn’t invent a new token count before the next response.
 - Coding now keeps project conversations rather than one sidebar entry per prompt. Follow-up turns use bounded history from the saved run journals, remain grouped after restart, and show earlier answers and reviewable changes in a scrollable timeline. New conversations and project folders stay separate.

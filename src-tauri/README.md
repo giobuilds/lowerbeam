@@ -61,3 +61,28 @@ first Windows builds kept it in `%LOCALAPPDATA%\Lowerbeam\Data`:
 move that folder yourself to keep your chats.
 
 Coding's *edit and run* mode is off: it needs bubblewrap.
+
+### The Microsoft Store package
+
+The same app in an MSIX package, with an official llama.cpp build inside. Not in
+the Store yet. It needs the Windows SDK too.
+
+```powershell
+npm run tauri:store     # src-tauri/target/release/bundle/msix/
+npm run test:app:store  # installs it, uses it and removes it; needs Developer Mode
+```
+
+- `scripts/msix.mjs` makes it, from `windows/store/`. The Store signs what it
+  publishes, so the package is not signed.
+- `windows/store/llama.json` names the llama.cpp build and its sha256.
+  `node scripts/msix.mjs pin` moves it to the build llama.cpp recommends now.
+  The archive is used as published, without the programs the app does not start,
+  and with Visual C++'s runtime, which it needs and does not include.
+- The app knows this version by the manifest beside it (`src/store.rs`). It then
+  uses the llama.cpp in the package, downloads none, and leaves updates to the
+  Store. A build of your own can still be chosen.
+- The Store wants a first number above 0, so 0.21.0 is 1.21.0.0 there.
+- `windows/store/AppxManifest.xml` holds a stand-in identity until the name is
+  reserved in Partner Center, which gives the real one.
+- Data is in the same folder as the other Windows version's. Windows does not
+  offer to delete it when it removes the app: About → Data does that.

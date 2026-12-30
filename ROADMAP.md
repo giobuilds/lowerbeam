@@ -84,7 +84,7 @@ Worth doing, not yet scheduled. Tell us in Discussions if one matters to you.
 
 ## Not planned
 
-- Bundling, forking or patching llama.cpp. Lowerbeam uses the official builds.
+- Forking or patching llama.cpp. Lowerbeam uses the official builds. Only the Microsoft Store version will have one inside, so that it does not have to download a program.
 - Fine-tuning or training models.
 - A plugin system. MCP servers already let you add tools.
 

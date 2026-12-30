@@ -206,6 +206,43 @@ export function OfficialBuild({
   )
 }
 
+/**
+ * What the Microsoft Store version shows in its place: llama.cpp comes with
+ * it, so nothing is downloaded, and a build of your own can still be used.
+ */
+export function IncludedBuild({ missing, disabled }: { missing: boolean; disabled: boolean }): React.JSX.Element {
+  const adopt = useServerStore((s) => s.adoptBinaries)
+  const [error, setError] = useState<string | null>(null)
+  const pick = async (): Promise<void> => {
+    setError(null)
+    try {
+      const selected = await window.llama.official.pick()
+      if (selected) adopt(selected)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+  return (
+    <div className="text-[11px]">
+      {missing && (
+        <p role="alert" className="mb-1.5 rounded-md border border-rose-800 bg-rose-950/50 p-2 leading-snug text-rose-200">
+          The llama.cpp that comes with Lowerbeam did not start. Repair or reinstall Lowerbeam, or use your own build.
+        </p>
+      )}
+      <button
+        type="button"
+        disabled={disabled}
+        title={disabled ? 'Stop the server before changing the binary.' : undefined}
+        onClick={() => void pick()}
+        className="text-accent hover:underline disabled:opacity-40"
+      >
+        Use my own llama.cpp…
+      </button>
+      {error && <p className="mt-1 text-rose-300">{error}</p>}
+    </div>
+  )
+}
+
 /** Open the official build's folder, or remove it after one confirmation. */
 export function ManagedBuildRow({
   path,

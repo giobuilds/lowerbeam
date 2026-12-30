@@ -129,6 +129,8 @@ export interface LlamaGuiApi {
   }
   official: {
     managed: () => Promise<ManagedBuild | null>
+    /** The path of the llama.cpp that comes with the app. Null in every version but the Microsoft Store's. */
+    bundled: () => Promise<string | null>
     install: (choice: { backend: 'vulkan' | 'cpu'; channel: 'pinned' | 'newest' }) => Promise<BinarySelection>
     cancel: () => Promise<null>
     open: () => Promise<null>

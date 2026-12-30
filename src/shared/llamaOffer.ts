@@ -16,6 +16,11 @@ export function managedLabel(version: string, kind: string, backend: ManagedBuil
   return `Lowerbeam-managed · ${program} ${version} · ${which}`
 }
 
+/** "Included with Lowerbeam · llama serve 1.2.0-dev (build 13368)", in the Microsoft Store version */
+export function bundledLabel(version: string): string {
+  return `Included with Lowerbeam · llama serve ${version}`
+}
+
 export interface DownloadChoice {
   backend: 'vulkan' | 'cpu'
   channel: 'pinned' | 'newest'

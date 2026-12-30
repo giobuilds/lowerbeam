@@ -125,6 +125,7 @@ export function About({ onClose }: { onClose: () => void }): React.JSX.Element {
 function UpdateRow({ state, onChange }: { state: UpdateState | null; onChange: (s: UpdateState) => void }): React.JSX.Element {
   if (!state) return <span className="text-muted">—</span>
   if (state.phase === 'unsupported') return <span className="text-muted">Not checked in a development build.</span>
+  if (state.phase === 'store') return <span className="text-muted">The Microsoft Store updates Lowerbeam, and the llama.cpp in it.</span>
   const status =
     state.phase === 'checking'
       ? 'Checking…'

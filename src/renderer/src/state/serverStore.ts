@@ -35,6 +35,8 @@ interface ServerState {
   binaries: BinaryInfo[]
   /** The official build, when one has been downloaded and probed. */
   managed: ManagedBuild | null
+  /** The llama.cpp that comes with the app, in the Microsoft Store version. */
+  bundled: string | null
   devices: GpuDevice[]
   models: ModelEntryView[]
   modelsLoading: boolean
@@ -117,6 +119,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
   binary: null,
   binaries: [],
   managed: null,
+  bundled: null,
   devices: [],
   models: [],
   modelsLoading: false,
@@ -144,13 +147,14 @@ export const useServerStore = create<ServerState>((set, get) => ({
   error: null,
 
   async init() {
-    const [status, binary, binaries, managed] = await Promise.all([
+    const [status, binary, binaries, managed, bundled] = await Promise.all([
       window.llama.server.status(),
       window.llama.binary.info(),
       window.llama.binary.list(),
-      window.llama.official.managed()
+      window.llama.official.managed(),
+      window.llama.official.bundled()
     ])
-    set({ status, binary, binaries, managed, devices: binary.devices })
+    set({ status, binary, binaries, managed, bundled, devices: binary.devices })
     // An adopted router is shown as the router it is.
     if (status.router) {
       set({

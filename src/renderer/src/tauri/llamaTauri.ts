@@ -109,6 +109,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     },
     official: {
       managed: () => cmd('official', 'managed', {}),
+      bundled: () => cmd('official', 'bundled', {}),
       install: (choice) => cmd('official', 'install', { choice }),
       cancel: () => cmd('official', 'cancel', {}),
       open: () => cmd('official', 'open', {}),
