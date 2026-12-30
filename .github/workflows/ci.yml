@@ -7,7 +7,8 @@
 # the AppImage, RPM and deb, and last the built app itself, started on a
 # virtual display and used (scripts/smoke.mjs). On Windows, the types, the unit
 # tier and the Rust tests again, then the installer, which is run, and the app
-# it installs used (scripts/smoke-windows.mjs). Cargo's registry and dependency artifacts are
+# it installs used (scripts/smoke-windows.mjs), and the same for the Microsoft
+# Store package (scripts/msix.mjs). Cargo's registry and dependency artifacts are
 # cached between runs. A pull request that touches only docs or tests skips
 # the Tauri jobs: those files cannot change the shell or the packages.
 name: CI
@@ -59,7 +60,7 @@ jobs:
           tauri=false
           while IFS= read -r file; do
             case "$file" in
-              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|scripts/smoke-windows.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
+              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|scripts/smoke-windows.mjs|scripts/msix.mjs|scripts/tiny-model.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
                 tauri=true
                 ;;
             esac
@@ -240,12 +241,31 @@ jobs:
         timeout-minutes: 5
         run: npm run test:app:windows -- --artifacts smoke-artifacts
 
-      - name: Say that the app test failed
-        if: steps.smoke.outcome == 'failure'
-        run: echo "::warning title=Windows app smoke test failed::See the “Install and use the app” step and the windows-smoke-artifacts download."
+      # The app is the one built above. It is not signed: the Store does that.
+      - name: Make the Microsoft Store package
+        run: node scripts/msix.mjs
+
+      - name: Keep the Microsoft Store package
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-store-package
+          path: src-tauri/target/release/bundle/msix/*.msix
+          if-no-files-found: error
+          retention-days: 7
+
+      # New, so it does not decide the result yet either.
+      - name: Install and use the Microsoft Store package
+        id: store
+        continue-on-error: true
+        timeout-minutes: 5
+        run: npm run test:app:store -- --artifacts smoke-artifacts/store
+
+      - name: Say that an app test failed
+        if: steps.smoke.outcome == 'failure' || steps.store.outcome == 'failure'
+        run: echo "::warning title=Windows app smoke test failed::See the two “Install and use” steps and the windows-smoke-artifacts download."
 
       - name: Keep the screenshot and stderr of a failed app test
-        if: steps.smoke.outcome == 'failure'
+        if: steps.smoke.outcome == 'failure' || steps.store.outcome == 'failure'
         uses: actions/upload-artifact@v5
         with:
           name: windows-smoke-artifacts

@@ -24,9 +24,28 @@ pub fn binary_to_probe(settings: &Value, env_path: Option<&str>) -> Option<Strin
     chosen
 }
 
+/// The settings as this version of the app reads them.
+pub fn for_this_version(settings: Value) -> Value {
+    if crate::store::package().is_some() { without_managed(settings) } else { settings }
+}
+
+/// The settings without the official build another version downloaded. Both
+/// versions use one data folder, and in the Microsoft Store's nothing would
+/// update that build, while the newer one in the package stayed unused.
+fn without_managed(mut settings: Value) -> Value {
+    if let Some(managed) = managed_from_settings(&settings) {
+        if settings["binaryPath"] == managed.path.as_str() {
+            settings["binaryPath"] = Value::Null;
+        }
+        settings["managedBuild"] = Value::Null;
+    }
+    settings
+}
+
 /// Every llama.cpp binary that can be found, and the one the app would use:
 /// the one named in settings if it is among them, otherwise the first.
 pub fn choose_binary(settings: &Value) -> (Vec<crate::types::BinaryInfo>, crate::types::BinaryInfo) {
+    let settings = &for_this_version(settings.clone());
     let env_path = std::env::var("LLAMA_SERVER_PATH").ok();
     let discovered = crate::probe::probe_all(binary_to_probe(settings, env_path.as_deref()).as_deref());
     let chosen = settings
@@ -188,6 +207,17 @@ fn civil_from_days(days: i64) -> (i32, u32, u32) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_downloaded_build_is_left_out_and_a_chosen_one_kept() {
+        let managed = json!({ "tag": "b1200", "backend": "vulkan", "path": "/data/llama", "digest": "a", "installedAt": "2026-12-01T00:00:00.000Z" });
+        let left = without_managed(json!({ "binaryPath": "/data/llama", "managedBuild": managed, "theme": "dark" }));
+        assert_eq!(binary_to_probe(&left, None), None);
+        assert!(managed_from_settings(&left).is_none());
+        assert_eq!(left["theme"], "dark");
+        let left = without_managed(json!({ "binaryPath": "/opt/chosen", "managedBuild": managed }));
+        assert_eq!(binary_to_probe(&left, None).as_deref(), Some("/opt/chosen"));
+    }
 
     #[test]
     fn explicit_path_beats_env_and_managed() {

@@ -303,7 +303,13 @@ pub async fn gpu_sensors(app: AppHandle) -> Value {
 
 #[tauri::command(async)]
 pub fn official_managed(state: State<AppState>) -> Value {
-    ok(crate::llama_manage::managed_from_settings(&state.settings.current()))
+    ok(crate::llama_manage::managed_from_settings(&crate::llama_manage::for_this_version(state.settings.current())))
+}
+
+/// The path of the llama.cpp that comes with the app, in the Microsoft Store version.
+#[tauri::command(async)]
+pub fn official_bundled() -> Value {
+    ok(crate::store::llama())
 }
 
 #[tauri::command(async)]

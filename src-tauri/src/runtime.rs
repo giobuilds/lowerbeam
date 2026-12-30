@@ -215,7 +215,9 @@ impl Runtime {
             kind: known,
         })?;
         self.supervisor.set_binary(info.clone())?;
-        settings.patch(&serde_json::json!({ "binaryPath": path }))?;
+        // The one in the package is what is used when none is named.
+        let named = (crate::store::llama().as_deref() != Some(path)).then_some(path);
+        settings.patch(&serde_json::json!({ "binaryPath": named }))?;
         let mut discovered = self.discovered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = discovered.iter_mut().find(|b| b.path == path) {
             *slot = info.clone();
@@ -644,6 +646,7 @@ impl Runtime {
         backend: &str,
         channel: &str,
     ) -> Result<BinarySelection, String> {
+        crate::store::assert_may_download_llama()?;
         if network.is_offline() {
             return Err(crate::network::OFFLINE_MESSAGE.into());
         }
@@ -721,6 +724,7 @@ impl Runtime {
     /// Install the pinned build the check offered. Settings change only after
     /// the new binary has passed its probe; the replaced build is kept to go back to.
     pub fn install_llama_update(&self, settings: &SettingsStore, network: &NetworkGate, app: &AppHandle) -> Result<BinarySelection, String> {
+        crate::store::assert_may_download_llama()?;
         if network.is_offline() {
             return Err(crate::network::OFFLINE_MESSAGE.into());
         }

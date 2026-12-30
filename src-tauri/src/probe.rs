@@ -27,6 +27,11 @@ pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
             seen.insert(path.to_string());
         }
     }
+    if let Some(path) = crate::store::llama().filter(|path| is_executable(path)) {
+        if seen.insert(path.clone()) {
+            found.push(Candidate { path, kind: "unified".into() });
+        }
+    }
     let home = crate::paths::home_dir().map(|home| home.display().to_string()).unwrap_or_default();
     // On Windows `/usr/bin` is a folder anyone on the computer may make.
     #[cfg(windows)]

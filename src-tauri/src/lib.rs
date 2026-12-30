@@ -57,6 +57,7 @@ mod snapshot;
 mod speculation;
 mod spec_measure;
 mod speed;
+mod store;
 mod quit;
 mod runtime;
 mod settings;
@@ -218,6 +219,7 @@ pub fn run() {
             commands::binary_devices,
             commands::gpu_sensors,
             commands::official_managed,
+            commands::official_bundled,
             commands::official_install,
             commands::official_cancel,
             commands::official_open,
@@ -430,7 +432,7 @@ mod threading_tests {
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
         "coding_cancel_measure", "coding_get", "coding_list", "coding_measure_state", "data_erased", "downloads_cancel",
         "downloads_clear_finished", "downloads_forget", "downloads_list", "local_api_get", "local_api_set", "logs_since",
-        "mcp_list", "network_get", "network_set_offline", "official_cancel", "official_managed", "official_open",
+        "mcp_list", "network_get", "network_set_offline", "official_bundled", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
         "profiles_list", "profiles_put", "profiles_shared",
         "reader_open_external", "search_get_backend",

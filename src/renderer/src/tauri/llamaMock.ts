@@ -279,6 +279,7 @@ export function createLlamaMock(): LlamaGuiApi {
     },
     official: {
       managed: async (): Promise<ManagedBuild | null> => canned(null),
+      bundled: async (): Promise<string | null> => canned(null),
       install: async () => selection(),
       cancel: async () => canned(null),
       open: async () => canned(null),

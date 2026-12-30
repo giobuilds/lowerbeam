@@ -36,8 +36,9 @@ work.
 ## What Lowerbeam will not do
 
 Lowerbeam drives the llama.cpp you have, or the official release it downloads
-for you. It does not fork llama.cpp, patch it or bundle it into the app, and
-pull requests that do are not accepted. Fine-tuning and training models are
+for you. It does not fork or patch llama.cpp, and pull requests that do are not
+accepted. The planned Microsoft Store version is the only one that includes
+llama.cpp, as an official build left as it is. Fine-tuning and training models are
 also out of scope. Bugs in llama.cpp itself belong in
 [its own tracker](https://github.com/ggml-org/llama.cpp/issues).
 
@@ -109,7 +110,8 @@ Run it if your change touches the Rust side or `window.llama`.
 
 `npm run test:app:windows` is the one for Windows. It installs the built
 installer into a temporary folder, uses the app and uninstalls it, and does show
-a window. It stops where Lowerbeam is already installed.
+a window. It stops where Lowerbeam is already installed. `npm run test:app:store`
+does the same with the Microsoft Store package.
 
 The tests use no framework. Each suite in `tests/unit/` is a `.test.ts` file
 that imports the app's own modules and uses `node:assert`, so the existing

@@ -556,10 +556,11 @@ export interface McpServerState {
 
 /**
  * Whether there is a newer Lowerbeam. A release is announced, not downloaded.
- * `unsupported` is a build that never checks.
+ * `unsupported` is a build that never checks, and `store` is the Microsoft
+ * Store's, which the Store updates.
  */
 export interface UpdateState {
-  phase: 'unsupported' | 'idle' | 'checking' | 'available' | 'error'
+  phase: 'unsupported' | 'store' | 'idle' | 'checking' | 'available' | 'error'
   version: string | null
   /** The release's page. */
   url: string | null

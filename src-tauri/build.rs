@@ -30,6 +30,7 @@ fn main() {
             "binary_health_check",
             "binary_devices",
             "gpu_sensors",
+            "official_bundled",
             "official_managed",
             "official_install",
             "official_cancel",

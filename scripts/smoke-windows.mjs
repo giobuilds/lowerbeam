@@ -3,6 +3,13 @@
  * Installs the built Windows app, uses it, and removes it again.
  *
  *   node scripts/smoke-windows.mjs [--artifacts dir] [path to the installer]
+ *   node scripts/smoke-windows.mjs --store [--artifacts dir]
+ *
+ * With --store it is the Microsoft Store package that scripts/msix.mjs made,
+ * and the llama.cpp in it is used too. CI signs a copy with a certificate it
+ * makes and trusts for the run, and installs that. Your computer is not asked
+ * to trust one: there the package's folder is registered, which takes
+ * Developer Mode (Windows Settings, For developers).
  *
  * What scripts/smoke.mjs does on Linux, for the parts only Windows has: the
  * installer, the window, the save window with a PDF, and the uninstaller,
@@ -18,20 +25,25 @@
  * Run it from an ordinary terminal, not as an administrator: see POLICIES.
  */
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createSocket } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { layout, sdk } from './msix.mjs'
+import { tinyModel } from './tiny-model.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
 const flag = args.indexOf('--artifacts')
 const artifacts = flag >= 0 ? resolve(args.splice(flag, 2)[1] ?? 'smoke-artifacts') : null
-const bundles = join(repo, 'src-tauri/target/release/bundle/nsis')
-const installer = args[0] ? resolve(args[0]) : join(bundles, readdirSync(bundles).find((name) => name.endsWith('-setup.exe')) ?? '')
+const store = args.includes('--store')
+if (store) args.splice(args.indexOf('--store'), 1)
+const { version } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
+const bundles = join(repo, 'src-tauri/target/release/bundle')
+const installer = args[0] ? resolve(args[0]) : store ? join(bundles, 'msix', `Lowerbeam_${version}_x64.msix`) : join(bundles, 'nsis', `Lowerbeam_${version}_x64-setup.exe`)
 
 const INSTALLED = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lowerbeam'
 /** Where it was installed, which an uninstall leaves for the next install to offer. */
@@ -147,7 +159,38 @@ const inRegistry = (key) => {
     return false
   }
 }
-const isInstalled = () => inRegistry(INSTALLED)
+
+const powershell = (script, env = {}) =>
+  execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; ${script}`], {
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe']
+  }).trim()
+
+/** The Store package's name and publisher. */
+const [, packageName, publisher] = /<Identity Name="([^"]+)" Publisher="([^"]+)"/.exec(readFileSync(join(repo, 'src-tauri/windows/store/AppxManifest.xml'), 'utf8'))
+const packageFolder = () => powershell(`(Get-AppxPackage -Name '${packageName}').InstallLocation`)
+const isInstalled = () => (store ? packageFolder() !== '' : inRegistry(INSTALLED))
+
+/** Makes a certificate for SMOKE_PUBLISHER, has the computer trust it, and says which it is. */
+const TRUST = `
+$cert = New-SelfSignedCertificate -Type Custom -Subject $env:SMOKE_PUBLISHER -KeyUsage DigitalSignature -CertStoreLocation Cert:\\CurrentUser\\My -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
+Export-Certificate -Cert $cert -FilePath $env:SMOKE_CERTIFICATE | Out-Null
+Import-Certificate -FilePath $env:SMOKE_CERTIFICATE -CertStoreLocation Cert:\\LocalMachine\\TrustedPeople | Out-Null
+$cert.Thumbprint`
+
+function installPackage() {
+  if (!process.env.CI) {
+    powershell(`Add-AppxPackage -Register '${join(layout, 'AppxManifest.xml')}'`)
+    return
+  }
+  const signed = join(root, 'Lowerbeam.msix')
+  copyFileSync(installer, signed)
+  const thumbprint = powershell(TRUST, { SMOKE_PUBLISHER: publisher, SMOKE_CERTIFICATE: join(root, 'test.cer') })
+  execFileSync(sdk('signtool.exe'), ['sign', '/fd', 'SHA256', '/sha1', thumbprint, signed], { stdio: 'ignore' })
+  powershell(`Add-AppxPackage -Path '${signed}'`)
+}
+const removePackage = () => powershell(`Get-AppxPackage -Name '${packageName}' | Remove-AppxPackage`)
 
 /**
  * WebView2 ignores WEBVIEW2_* in a program that runs as an administrator, as
@@ -214,21 +257,25 @@ async function openPage(port, app) {
   }
 }
 
-must(existsSync(installer), `There is no installer at ${installer}. Build it with npm run tauri:build.`)
+must(existsSync(installer), `There is nothing at ${installer}. Build it with npm run tauri:${store ? 'store' : 'build'}.`)
 must(!isInstalled(), 'Lowerbeam is installed here, and this would remove it.')
 must(!elevated || process.env.CI, 'This is running as an administrator, where WebView2 cannot be tested. Run it from an ordinary terminal.')
 
 // With a space, as most people's folders have.
 // Spelled in full: TEMP can be the short C:\Users\RUNNER~1, which the save
-// window does not answer with.
-const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lowerbeam smoke-')))
-const place = join(root, 'app')
+// window does not answer with. An app from the Store gets a private copy of
+// AppData, where TEMP is, so what it writes there would not be found.
+const root = realpathSync.native(mkdtempSync(join(store ? join(repo, 'src-tauri/target') : tmpdir(), 'lowerbeam smoke-')))
+/** Where the app is. Windows chooses for a package, and gives its program a name to start it by. */
+let place = join(root, 'app')
+const program = store ? join(process.env.LOCALAPPDATA, 'Microsoft/WindowsApps/lowerbeam.exe') : join(place, 'lowerbeam.exe')
 const data = join(root, 'data')
 const web = { served: 0 }
 const remembered = inRegistry(REMEMBERED)
 /** Where a person's data is, and their window's storage. Nothing here may touch what was there before. */
 const ownData = join(homedir(), '.lowerbeam')
-const hasOwnData = existsSync(ownData) || existsSync(join(process.env.LOCALAPPDATA, 'dev.lowerbeam.tauri'))
+const inUse = (dir) => existsSync(dir) && readdirSync(dir).length > 0
+const hasOwnData = inUse(ownData) || inUse(join(process.env.LOCALAPPDATA, 'dev.lowerbeam.tauri'))
 let app
 let page
 let stderr = ''
@@ -262,8 +309,14 @@ async function check(what, fn) {
 }
 
 await check('installs without asking for an administrator', async () => {
-  await run(installer, `/S /D=${place}`)
-  must(existsSync(join(place, 'lowerbeam.exe')) && existsSync(join(place, 'uninstall.exe')), readdirSync(place))
+  if (store) {
+    installPackage()
+    place = packageFolder()
+    must(existsSync(join(place, 'lowerbeam.exe')), readdirSync(place))
+  } else {
+    await run(installer, `/S /D=${place}`)
+    must(existsSync(join(place, 'lowerbeam.exe')) && existsSync(join(place, 'uninstall.exe')), readdirSync(place))
+  }
   must(readdirSync(join(place, 'measure', 'corpus')).length > 0, 'the files the app measures with are missing')
   must(isInstalled(), 'it is not in Installed apps')
 })
@@ -276,7 +329,7 @@ await check('opens its window and answers', async () => {
     setPolicy('UserDataFolder', profile)
     setPolicy('AdditionalBrowserArguments', debugging)
   }
-  app = spawn(join(place, 'lowerbeam.exe'), [], {
+  app = spawn(program, [], {
     env: {
       ...process.env,
       LOWERBEAM_DATA_DIR: data,
@@ -288,15 +341,46 @@ await check('opens its window and answers', async () => {
   app.stderr.on('data', (chunk) => (stderr += chunk))
   page = await openPage(port, app)
   await waitFor('the tabs', () => page.evaluate("['Chat', 'Server', 'Coding'].every((tab) => document.body.innerText.includes(tab))"))
-  const { version } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
   const about = await page.call('app.about')
   must(about.version === version, about)
   await page.call('network.setOffline', true)
   must(readdirSync(data).includes('settings.json'), readdirSync(data))
 })
 
+if (store)
+  await check('uses the llama.cpp that comes with it, and downloads none', async () => {
+    const included = join(place, 'llama.cpp', 'llama.exe')
+    const { tag } = JSON.parse(readFileSync(join(repo, 'src-tauri/windows/store/llama.json'), 'utf8'))
+    const binary = await page.call('binary.info')
+    must(binary.path === included && binary.version.includes(`build ${tag.slice(1)}`), `${binary.path} ${binary.version}`)
+    must((await page.call('official.bundled')) === included, 'the page is told of another one')
+    must((await page.call('update.state')).phase === 'store', 'it looks for new versions itself')
+    const refused = await page.call('official.install', { backend: 'cpu', channel: 'pinned' }).then(() => 'nothing', (err) => err.message)
+    must(refused.includes('comes with llama.cpp'), `a download was answered with ${refused}`)
+    // Its folder has the version in its name, so it must not be written down.
+    await page.call('binary.select', included)
+    must(!JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')).binaryPath, 'its path was saved')
+
+    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Server').click()")
+    await waitFor('the Server panel', () => page.evaluate("document.body.innerText.includes('Included with Lowerbeam')"))
+    must(!(await page.evaluate("document.body.innerText.includes('Download official build')")), 'the panel offers a download')
+
+    const model = join(root, 'tiny.gguf')
+    writeFileSync(model, tinyModel())
+    await page.call('server.start', { modelPath: model, autoFit: false, gpuLayers: 0, contextSize: 512, flashAttn: false, noWarmup: false, cacheTypeK: 'f16', cacheTypeV: 'f16', parallel: 1, threads: -1, mmprojPath: null })
+    const { port } = await waitFor('the model', async () => {
+      const status = await page.call('server.status')
+      must(status.phase !== 'crashed', status.error)
+      return status.phase === 'ready' && status
+    }, 60000)
+    const body = JSON.stringify({ messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8, ignore_eos: true })
+    const { usage } = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', body }).then((res) => res.json())
+    must(usage?.completion_tokens === 8, usage ?? 'no answer')
+    await page.call('server.stop')
+  })
+
 await check('runs commands on the command line', async () => {
-  const help = execFileSync(join(place, 'lowerbeam.exe'), ['run', '--help'], { encoding: 'utf8' })
+  const help = execFileSync(program, ['run', '--help'], { encoding: 'utf8' })
   must(help.startsWith('lowerbeam run --task'), help)
 })
 
@@ -340,22 +424,34 @@ await check('closes without an error', async () => {
   must(app.exitCode === 0, `it ended with ${app.exitCode}`)
 })
 
+/** Has the app make the folder a person's data is in. It then finds no project to work on. */
+function useOwnData() {
+  const env = { ...process.env }
+  delete env.LOWERBEAM_DATA_DIR
+  const { stderr } = spawnSync(program, ['run', '--task', 'x', '--project', join(root, 'none')], { encoding: 'utf8', env })
+  must(existsSync(ownData), `the data is not in ${ownData}: ${stderr}`)
+}
+
 await check('uninstalls, and keeps the data', async () => {
-  // _? keeps it from working on in a copy of itself, which nothing could wait for.
-  await run(join(place, 'uninstall.exe'), `/S _?=${place}`)
-  must(!existsSync(join(place, 'lowerbeam.exe')) && !isInstalled(), 'it is still there')
+  if (store) {
+    if (!hasOwnData) useOwnData()
+    removePackage()
+    must(existsSync(ownData) || hasOwnData, `${ownData} is gone`)
+  } else {
+    // _? keeps it from working on in a copy of itself, which nothing could wait for.
+    await run(join(place, 'uninstall.exe'), `/S _?=${place}`)
+    must(!existsSync(join(place, 'lowerbeam.exe')), 'it is still there')
+  }
+  must(!isInstalled(), 'it is still in Installed apps')
   must(existsSync(join(data, 'settings.json')), 'the settings are gone')
 })
 
-if (hasOwnData) console.log('  --   skipped deleting the data too: there is Lowerbeam data on this computer')
-else
+// Windows asks nothing about the data when it removes a package.
+if (!store && hasOwnData) console.log('  --   skipped deleting the data too: there is Lowerbeam data on this computer')
+else if (!store)
   await check('uninstalls with the data when told to', async () => {
     await run(installer, `/S /D=${place}`)
-    // It makes its data folder, and then finds no project to work on.
-    const env = { ...process.env }
-    delete env.LOWERBEAM_DATA_DIR
-    const { stderr } = spawnSync(join(place, 'lowerbeam.exe'), ['run', '--task', 'x', '--project', join(root, 'none')], { encoding: 'utf8', env })
-    must(existsSync(ownData), `the data is not in ${ownData}: ${stderr}`)
+    useOwnData()
     mkdirSync(join(ownData, 'conversations'), { recursive: true })
     writeFileSync(join(ownData, 'conversations', 'chat.json'), '{}')
     await run(join(place, 'uninstall.exe'), `/S /DELETEAPPDATA _?=${place}`)
@@ -371,7 +467,9 @@ if (app && app.exitCode === null) {
     // It ended by itself.
   }
 }
-if (isInstalled() && existsSync(join(place, 'uninstall.exe'))) await run(join(place, 'uninstall.exe'), `/S _?=${place}`).catch(() => {})
+if (store) {
+  if (isInstalled()) removePackage()
+} else if (isInstalled() && existsSync(join(place, 'uninstall.exe'))) await run(join(place, 'uninstall.exe'), `/S _?=${place}`).catch(() => {})
 if (!remembered && inRegistry(REMEMBERED)) execFileSync('reg', ['delete', REMEMBERED, '/f'], { stdio: 'ignore' })
 if (!hasOwnData) rmSync(ownData, { recursive: true, force: true })
 for (const name of policies) execFileSync('reg', ['delete', `${POLICIES}\\${name}`, '/v', 'lowerbeam.exe', '/f'], { stdio: 'ignore' })

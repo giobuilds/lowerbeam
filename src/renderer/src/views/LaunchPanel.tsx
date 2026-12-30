@@ -12,15 +12,15 @@ import { VramBar } from '../components/VramBar.js'
 import { HealthCheck } from '../components/HealthCheck.js'
 import { ProfileBadge } from '../components/ProfileBadge.js'
 import { SharedProfileNote } from '../components/SharedProfileNote.js'
-import { ManagedBuildRow, OfficialBuild, OfficialUpdate } from '../components/OfficialBuild.js'
-import { managedLabel, showFirstRunOffer } from '@shared/llamaOffer.js'
+import { IncludedBuild, ManagedBuildRow, OfficialBuild, OfficialUpdate } from '../components/OfficialBuild.js'
+import { bundledLabel, managedLabel, showFirstRunOffer } from '@shared/llamaOffer.js'
 import { fileName } from '@shared/paths.js'
 
 /** Phases in which a new launch must not be attempted. */
 const LIVE_PHASES = new Set(['starting', 'loading', 'ready', 'degraded', 'stopping'])
 
 export function LaunchPanel(): React.JSX.Element {
-  const { status, binary, binaries, managed, devices, draft, busy, error, plan, fit, fitLoading, models } =
+  const { status, binary, binaries, managed, bundled, devices, draft, busy, error, plan, fit, fitLoading, models } =
     useServerStore()
   const adoptBinaries = useServerStore((s) => s.adoptBinaries)
   const setDraft = useServerStore((s) => s.setDraft)
@@ -45,7 +45,9 @@ export function LaunchPanel(): React.JSX.Element {
         <StatusBadge phase={phase} />
       </header>
 
-      {binary && showFirstRunOffer(binary.path) && <OfficialBuild prominent disabled={live} />}
+      {binary &&
+        showFirstRunOffer(binary.path) &&
+        (bundled ? <IncludedBuild missing disabled={live} /> : <OfficialBuild prominent disabled={live} />)}
 
       {status?.adopted && phase === 'ready' && (
         <p className="rounded-md border border-sky-800 bg-sky-950/40 p-2.5 text-xs text-sky-200">
@@ -360,7 +362,9 @@ export function LaunchPanel(): React.JSX.Element {
         )}
       </section>
 
-      {binary && !showFirstRunOffer(binary.path) && <OfficialBuild disabled={live} />}
+      {binary &&
+        !showFirstRunOffer(binary.path) &&
+        (bundled ? <IncludedBuild missing={false} disabled={live} /> : <OfficialBuild disabled={live} />)}
 
       {binary && binary.path !== '' && (
         <footer className="mt-auto pt-3 text-[11px] leading-relaxed text-muted">
@@ -377,22 +381,26 @@ export function LaunchPanel(): React.JSX.Element {
               >
                 {binaries.map((b) => (
                   <option key={b.path} value={b.path}>
-                    {managed && b.path === managed.path
-                      ? managedLabel(b.version, b.kind, managed.backend)
-                      : `${b.label} — ${b.path}`}
+                    {b.path === bundled
+                      ? bundledLabel(b.version)
+                      : managed && b.path === managed.path
+                        ? managedLabel(b.version, b.kind, managed.backend)
+                        : `${b.label} — ${b.path}`}
                   </option>
                 ))}
               </select>
             </Field>
-          ) : managed?.path === binary.path ? null : (
+          ) : managed?.path === binary.path || bundled === binary.path ? null : (
             <div className="truncate" title={binary.path}>
               {binary.path}
             </div>
           )}
           <div className="mt-1">
-            {managed && managed.path === binary.path
-              ? managedLabel(binary.version, binary.kind, managed.backend)
-              : `${binary.kind === 'unified' ? 'llama serve' : 'llama-server'} · build ${binary.version}`}
+            {binary.path === bundled
+              ? bundledLabel(binary.version)
+              : managed && managed.path === binary.path
+                ? managedLabel(binary.version, binary.kind, managed.backend)
+                : `${binary.kind === 'unified' ? 'llama serve' : 'llama-server'} · build ${binary.version}`}
           </div>
           {managed && (
             <ManagedBuildRow
