@@ -868,6 +868,51 @@ done
         let _ = fs::remove_dir_all(&base);
     }
 
+    /// Offline reaches Chat's server and a coding run's alike, and both run on.
+    #[test]
+    fn offline_takes_the_internet_from_the_servers_that_run() {
+        use crate::coding::OutsideTools;
+        if !boxed() {
+            return;
+        }
+        let base = scratch("offline");
+        let mut config = shell_server(&base, &[]);
+        config.sandbox.as_mut().unwrap().internet = true;
+        config.offered_in = Some(vec![McpPlace::Chat, McpPlace::Ask]);
+        fs::write(base.join("notes/ask"), "CONNECT localhost:9 HTTP/1.1\r\n\r\n").unwrap();
+        let gate = Arc::new(NetworkGate::new(false));
+        let registry = Arc::new(McpRegistry::new(|_| {}).keeping_in(base.join("data"), gate.clone()));
+        registry.apply_wait(vec![config], false);
+        let work = ServerWork { copy: base.join("notes"), project: base.join("notes"), write: false };
+        let opened = registry.clone().open(&work, "inspect", &std::sync::atomic::AtomicBool::new(false));
+        assert!(opened.failed.is_empty(), "{:?}", opened.failed);
+        let ask = format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/3128; cat {} >&3; cat <&3'", path_str(&base.join("notes/ask")));
+        let wait = "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3128; cat <&3'; echo cut";
+        let chat = |command: &str| registry.call(McpPlace::Chat, "sh__run", &serde_json::json!({ "text": command })).content;
+        let run = |command: &str| opened.tools.call("sh__run", &serde_json::json!({ "text": command })).content;
+        assert!(chat(&ask).contains("403") && run(&ask).contains("403"), "the gateway answers");
+
+        std::thread::scope(|scope| {
+            // Without Offline each of these waits for as long as the gateway does.
+            let waiting = [scope.spawn(|| chat(wait)), scope.spawn(|| run(wait))];
+            std::thread::sleep(Duration::from_millis(500));
+            let moved = std::time::Instant::now();
+            gate.set_offline(true);
+            registry.set_offline(true);
+            for one in waiting {
+                assert!(one.join().unwrap().contains("cut"));
+            }
+            assert!(moved.elapsed() < Duration::from_secs(5), "{:?}", moved.elapsed());
+        });
+        assert!(chat(&ask).contains("503") && run(&ask).contains("503"));
+        gate.set_offline(false);
+        registry.set_offline(false);
+        assert!(chat(&ask).contains("403") && run(&ask).contains("403"), "both are back");
+        opened.tools.close();
+        registry.shutdown();
+        let _ = fs::remove_dir_all(&base);
+    }
+
     /// A coding run's own server: it starts in the copy, finds the copy where
     /// the project is, by whatever name, and leaves nothing behind.
     #[test]

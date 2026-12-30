@@ -207,7 +207,7 @@ struct LiveStdio {
     /// Reads what the server says on stderr.
     listening: thread::JoinHandle<()>,
     /// Its way to the internet from the sandbox, which closes with it.
-    _gateway: Option<Gateway>,
+    gateway: Option<Gateway>,
 }
 
 pub struct McpServer {
@@ -392,7 +392,7 @@ impl McpServer {
         self.log.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let none = HashMap::new();
         let run = mcp_package::download(request, dir, self.config.env.as_ref().unwrap_or(&none));
-        match self.run_tool(run, dir, None, DOWNLOAD_TIMEOUT, stopped) {
+        match self.run_tool(run, dir, None, (DOWNLOAD_TIMEOUT, NetReason::McpPackage), stopped) {
             Ok(Some(_)) => Ok(()),
             Ok(None) => Err(format!("{} could not be downloaded. The output says why.", request.spec)),
             Err(why) => Err(why),
@@ -410,7 +410,7 @@ impl McpServer {
         let _ = std::fs::remove_dir_all(&home);
         let none = HashMap::new();
         let said = mcp_package::ask_newest(&installed, &dir, &home, self.config.env.as_ref().unwrap_or(&none))
-            .and_then(|run| self.run_tool(run, &home, Some(&dir), CHECK_TIMEOUT, &|| false));
+            .and_then(|run| self.run_tool(run, &home, Some(&dir), (CHECK_TIMEOUT, NetReason::McpUpdate), &|| false));
         let _ = std::fs::remove_dir_all(&home);
         said?
             .and_then(|said| mcp_package::update_in(installed.request.tool, &said, &installed.version).ok())
@@ -420,7 +420,7 @@ impl McpServer {
     /// Run npm or uv in a box with the internet and nothing of the person's,
     /// and give back what it says, or None when it fails. The thread that
     /// starts it stays until it ends, as the box needs.
-    fn run_tool(&self, run: mcp_package::Run, home: &Path, package: Option<&Path>, limit: Duration, stopped: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+    fn run_tool(&self, run: mcp_package::Run, home: &Path, package: Option<&Path>, (limit, reason): (Duration, NetReason), stopped: &dyn Fn() -> bool) -> Result<Option<String>, String> {
         let data_dir = self.data_dir.as_deref().ok_or("There is no data folder.")?;
         let (program, args, own) = run;
         let env = server_env(&own);
@@ -445,7 +445,7 @@ impl McpServer {
             let _ = child.wait();
         };
         let log = self.log.clone();
-        let _gateway = match opening.map(|opening| opening.open(move |line| add_line(&log, line))).transpose() {
+        let _gateway = match opening.map(|opening| opening.open((self.network.clone(), reason), move |line| add_line(&log, line))).transpose() {
             Ok(gateway) => gateway,
             Err(e) => {
                 end(&mut child);
@@ -545,7 +545,7 @@ impl McpServer {
         }
         let listening = listen_to(stderr, log_r);
         let log = self.log.clone();
-        let gateway = match opening.map(|opening| opening.open(move |line| add_line(&log, line))) {
+        let gateway = match opening.map(|opening| opening.open((self.network.clone(), NetReason::McpServer), move |line| add_line(&log, line))) {
             None => None,
             Some(Ok(gateway)) => Some(gateway),
             Some(Err(e)) => {
@@ -562,7 +562,7 @@ impl McpServer {
             pending,
             stop: stop.clone(),
             listening,
-            _gateway: gateway,
+            gateway,
         });
         // Only now, so that a program that ends at once is found in its place.
         let _ = hand.send(stdout);
@@ -701,7 +701,10 @@ impl McpServer {
             *http = Some(server.clone());
         }
         self.set_status("starting", None);
-        let connected = server.connect();
+        let connected = {
+            let _shown = self.shown();
+            server.connect()
+        };
         let mut http = self.http.lock().unwrap_or_else(|e| e.into_inner());
         if server.is_closed() || !http.as_ref().is_some_and(|held| Arc::ptr_eq(held, &server)) {
             // Stopped meanwhile, and whoever did that has said so.
@@ -725,10 +728,29 @@ impl McpServer {
         }
     }
 
+    /// Puts it in the badge while the app talks to a server on the web, and not
+    /// to one on this computer that has a web address. Offline has let go of it
+    /// by itself, so what `hold` refuses is not asked here.
+    fn shown(&self) -> Option<crate::network::HoldGuard<'_>> {
+        let url = url::Url::parse(self.config.command.trim()).ok()?;
+        let here = match url.host()? {
+            url::Host::Domain(name) => name == "localhost" || name.ends_with(".localhost"),
+            url::Host::Ipv4(ip) => ip.is_loopback(),
+            url::Host::Ipv6(ip) => ip.is_loopback(),
+        };
+        if here { None } else { self.network.hold(NetReason::McpServer).ok() }
+    }
+
     /// The Offline switch moved. A server on the web is let go at once, with
-    /// whatever it was doing, and comes back when the network does.
+    /// whatever it was doing, and comes back when the network does. One in the
+    /// sandbox runs on, without the internet it was allowed.
     pub fn set_offline(self: &Arc<Self>, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
+        if offline {
+            if let Some(gateway) = self.stdio.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|live| live.gateway.as_ref()) {
+                gateway.cut();
+            }
+        }
         if !self.saved().enabled {
             return;
         }
@@ -764,6 +786,7 @@ impl McpServer {
         let bare = tool_name.strip_prefix(&prefix).unwrap_or(tool_name);
         let result = if is_http_command(&self.config.command) {
             let server = self.http.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let _shown = self.shown();
             server.ok_or_else(|| crate::mcp_http::STOPPED.to_string()).and_then(|server| server.call(bare, args))
         } else {
             self.request_stdio("tools/call", json!({ "name": bare, "arguments": args }))
@@ -997,6 +1020,8 @@ pub struct McpRegistry {
     updating: Mutex<()>,
     /// How many coding runs have servers of their own.
     working: AtomicU64,
+    /// Those servers, for as long as they run.
+    lent: Mutex<Vec<Weak<McpServer>>>,
     on_state: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -1009,6 +1034,7 @@ impl McpRegistry {
             network: Arc::new(NetworkGate::new(false)),
             updating: Mutex::new(()),
             working: AtomicU64::new(0),
+            lent: Mutex::new(Vec::new()),
             on_state: Mutex::new(None),
         }
     }
@@ -1213,7 +1239,8 @@ impl McpRegistry {
     pub fn set_offline(&self, offline: bool) {
         // Each server reports its change, and the report reads the list.
         let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        for server in servers {
+        let lent: Vec<_> = self.lent.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(Weak::upgrade).collect();
+        for server in servers.into_iter().chain(lent) {
             server.set_offline(offline);
         }
     }
@@ -1266,6 +1293,11 @@ impl crate::coding::OutsideTools for McpRegistry {
             server.work = homes.as_ref().map(|homes| (work.clone(), homes.join(&config.id)));
             let server = Arc::new(server);
             boxed.push(server.clone());
+            {
+                let mut lent = self.lent.lock().unwrap_or_else(|e| e.into_inner());
+                lent.retain(|server| server.strong_count() > 0);
+                lent.push(Arc::downgrade(&server));
+            }
             let send = send.clone();
             let offline = self.network.is_offline();
             thread::spawn(move || {

@@ -5,7 +5,7 @@
 //! one port inside that network and answers as an HTTP proxy. It looks a name
 //! up itself, refuses this computer and the local network, and connects to
 //! exactly the addresses it checked. If any of this fails the box has no
-//! network, never an open one.
+//! network, never an open one. While the app is offline it refuses everything.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -22,12 +22,16 @@ use std::time::Duration;
 
 use url::{Host, Url};
 
+use crate::network::{NetReason, NetworkGate};
+
 const PORT: u16 = 3128;
 const MAX_HEAD: usize = 32 * 1024;
 const MAX_OPEN: usize = 100;
 const WAIT: Duration = Duration::from_secs(15);
 
 type Blocked = fn(IpAddr) -> Option<&'static str>;
+/// The gate that is asked before each connection, and what the badge says of it.
+type Network = (Arc<NetworkGate>, NetReason);
 type Note = Box<dyn Fn(String) + Send + Sync>;
 
 /// What tells a program in the box to use the gateway. Its own loopback it reaches itself.
@@ -72,12 +76,12 @@ impl Opening {
 
     /// Open the gateway in the box that was started, and let its program begin.
     /// The command must be gone by now: it holds the other ends of the pipes.
-    pub fn open(mut self, note: impl Fn(String) + Send + Sync + 'static) -> Result<Gateway, String> {
+    pub fn open(mut self, network: Network, note: impl Fn(String) + Send + Sync + 'static) -> Result<Gateway, String> {
         let mut info = String::new();
         self.info.read_to_string(&mut info).map_err(|e| e.to_string())?;
         let pid = serde_json::from_str::<serde_json::Value>(&info).ok().and_then(|info| info["child-pid"].as_i64()).ok_or("the sandbox did not start")?;
         let listener = listen_in(pid).map_err(|e| e.to_string())?;
-        let gateway = Gateway::serve(listener, crate::web::refused_address, Box::new(note)).map_err(|e| e.to_string())?;
+        let gateway = Gateway::serve(listener, crate::web::refused_address, network, Box::new(note)).map_err(|e| e.to_string())?;
         self.go.write_all(b"1").map_err(|e| e.to_string())?;
         Ok(gateway)
     }
@@ -191,14 +195,15 @@ pub struct Gateway {
 
 struct Shared {
     blocked: Blocked,
+    network: Network,
     note: Note,
     closed: AtomicBool,
     open: Mutex<HashMap<usize, Vec<TcpStream>>>,
 }
 
 impl Gateway {
-    fn serve(listener: TcpListener, blocked: Blocked, note: Note) -> io::Result<Self> {
-        let shared = Arc::new(Shared { blocked, note, closed: AtomicBool::new(false), open: Mutex::default() });
+    fn serve(listener: TcpListener, blocked: Blocked, network: Network, note: Note) -> io::Result<Self> {
+        let shared = Arc::new(Shared { blocked, network, note, closed: AtomicBool::new(false), open: Mutex::default() });
         let (accepting, serving) = (listener.try_clone()?, shared.clone());
         thread::Builder::new().name("mcp-gateway".into()).spawn(move || {
             for id in 0.. {
@@ -222,6 +227,13 @@ impl Gateway {
         })?;
         Ok(Self { shared, listener })
     }
+
+    /// End every connection through it. The next one is asked about anew.
+    pub fn cut(&self) {
+        for stream in self.shared.open.lock().unwrap_or_else(|e| e.into_inner()).values().flatten() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 impl Drop for Gateway {
@@ -229,9 +241,7 @@ impl Drop for Gateway {
         self.shared.closed.store(true, Ordering::SeqCst);
         // SAFETY: a socket of ours. This wakes the thread that waits on it.
         unsafe { libc::shutdown(self.listener.as_raw_fd(), libc::SHUT_RDWR) };
-        for stream in self.shared.open.lock().unwrap_or_else(|e| e.into_inner()).values().flatten() {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
+        self.cut();
     }
 }
 
@@ -251,6 +261,12 @@ impl Shared {
         client.set_read_timeout(Some(WAIT))?;
         let Some((head, rest)) = read_head(&mut client)? else { return refuse(&mut client, "400 Bad Request", "That is not a request for a proxy.") };
         let Some(request) = Request::parse(&head) else { return refuse(&mut client, "400 Bad Request", "That is not a request for a proxy.") };
+        // In the badge for as long as the connection lasts.
+        let Ok(_shown) = self.network.0.hold(self.network.1) else {
+            let why = format!("{} was not reached, because Lowerbeam is offline.", request.host);
+            (self.note)(format!("Lowerbeam: {why}"));
+            return refuse(&mut client, "503 Service Unavailable", &why);
+        };
         let mut site = match self.connect(&request.host, request.port) {
             Ok(site) => site,
             Err((status, why)) => {
@@ -258,7 +274,9 @@ impl Shared {
                 return refuse(&mut client, status, &why);
             }
         };
-        if !self.keep(id, &site) {
+        // Offline is marked first and what is listed is cut second, so one of
+        // the two finds a connection made at that moment.
+        if !self.keep(id, &site) || self.network.0.is_offline() {
             return Ok(());
         }
         match &request.forward {
@@ -378,11 +396,15 @@ mod tests {
     }
 
     fn gateway(blocked: Blocked) -> (Gateway, SocketAddr, Arc<Mutex<Vec<String>>>) {
+        gateway_on(blocked, Arc::new(NetworkGate::new(false)))
+    }
+
+    fn gateway_on(blocked: Blocked, network: Arc<NetworkGate>) -> (Gateway, SocketAddr, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let at = listener.local_addr().unwrap();
         let notes = Arc::new(Mutex::new(Vec::new()));
         let kept = notes.clone();
-        (Gateway::serve(listener, blocked, Box::new(move |note| kept.lock().unwrap().push(note))).unwrap(), at, notes)
+        (Gateway::serve(listener, blocked, (network, NetReason::McpServer), Box::new(move |note| kept.lock().unwrap().push(note))).unwrap(), at, notes)
     }
 
     fn ask(at: SocketAddr, request: &str) -> String {
@@ -423,6 +445,44 @@ mod tests {
             assert!(ask(at, &format!("CONNECT {own}:{port} HTTP/1.1\r\n\r\n")).starts_with("HTTP/1.1 403"), "{own}");
         }
         assert!(notes.lock().unwrap()[0].contains("127.0.0.1"), "the server's output says why");
+    }
+
+    #[test]
+    fn the_badge_shows_a_connection_and_offline_cuts_it_and_refuses_the_next() {
+        let quiet = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = quiet.local_addr().unwrap().port();
+        let network = Arc::new(NetworkGate::new(false));
+        let (gateway, at, notes) = gateway_on(|_| None, network.clone());
+        let connect = || {
+            let mut client = TcpStream::connect(at).unwrap();
+            client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(client, "CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n").unwrap();
+            let mut first = [0u8; 12];
+            client.read_exact(&mut first).unwrap();
+            (client, String::from_utf8_lossy(&first).into_owned())
+        };
+        let shown_until = |count: usize| {
+            let until = std::time::Instant::now() + Duration::from_secs(5);
+            while network.view().active.len() != count && std::time::Instant::now() < until {
+                thread::sleep(Duration::from_millis(10));
+            }
+            network.view().active
+        };
+        let (mut client, said) = connect();
+        assert_eq!((said.as_str(), shown_until(1)), ("HTTP/1.1 200", vec!["An MCP server".to_string()]));
+        let _held = quiet.accept().unwrap();
+
+        network.set_offline(true);
+        gateway.cut();
+        client.read_to_end(&mut Vec::new()).expect("the connection ended");
+        assert!(shown_until(0).is_empty());
+        assert_eq!(connect().1, "HTTP/1.1 503");
+        assert!(notes.lock().unwrap().iter().any(|note| note.contains("offline")));
+        quiet.set_nonblocking(true).unwrap();
+        assert!(quiet.accept().is_err(), "nothing was reached");
+
+        network.set_offline(false);
+        assert_eq!(connect().1, "HTTP/1.1 200", "it is back without starting anything again");
     }
 
     #[test]

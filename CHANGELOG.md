@@ -26,6 +26,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Each tool of an MCP server has a switch under *Tools*. One that is off is not offered to any model, and the server keeps running.
 - Coding can use MCP servers. Under *Tools* you choose where each one is offered: Chat, *Inspect*, *Edit in a copy*, *Edit and run*. It is only Chat until you choose more. The run pauses before each call, shows what it will send, and goes on when you press *Allow* or *Don’t allow*. A server in the sandbox is started anew for each run and sees the copy of your project, never the project itself, or the project read only in *Inspect*. Calls to it are not asked about when it has no internet and no folder it can change. `lowerbeam run` offers none, as it has no window to ask in.
 
+### Changed
+
+- The network badge shows when Lowerbeam talks to an MCP server on the web, and when an MCP server in the sandbox uses the internet. *Offline* now takes the internet from a sandboxed server that is already running, in Chat and in a coding run. It runs on, and has it back when you turn *Offline* off.
+
 ### Security
 
 - A page the model reads, and a link that opens without asking, can no longer lead to a device on your own network that has a public address, as devices at home often have with IPv6.

@@ -391,8 +391,12 @@ pub struct Opening;
 
 pub struct Gateway;
 
+impl Gateway {
+    pub fn cut(&self) {}
+}
+
 impl Opening {
-    pub fn open(self, _: impl Fn(String) + Send + Sync + 'static) -> Result<Gateway, String> {
+    pub fn open(self, _: (std::sync::Arc<crate::network::NetworkGate>, crate::network::NetReason), _: impl Fn(String) + Send + Sync + 'static) -> Result<Gateway, String> {
         Err("there is none on Windows yet".into())
     }
 }
