@@ -24,6 +24,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - On Linux, an MCP server on this computer can run in a sandbox. New ones do, unless you switch it off for that server under *Tools*. There it has a folder of its own, and the folders you choose, each *Read only* or *Can change*. It has no network unless you turn on *Allow internet*, and then it reaches the internet but not your local network or other programs on this computer. Files that look like credentials are hidden from it. One started with `npx` or `uvx` is downloaded once, at one exact version and without running install scripts, and that version is used from then on. If the sandbox does not work, the server is not started. Servers you already have stay outside the sandbox and are marked so.
 
+### Security
+
+- A page the model reads, and a link that opens without asking, can no longer lead to a device on your own network that has a public address, as devices at home often have with IPv6.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added
