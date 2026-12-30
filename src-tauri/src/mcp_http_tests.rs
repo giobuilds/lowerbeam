@@ -263,23 +263,23 @@ fn going_offline_drops_the_server_and_its_call_and_coming_back_brings_it_back() 
     });
     let registry = Arc::new(McpRegistry::new(|_| {}));
     registry.apply_wait(vec![config(&url, &[])], false);
-    assert_eq!(registry.tools().len(), 2);
+    assert_eq!(registry.tools(crate::mcp::McpPlace::Chat).len(), 2);
 
     let (tx, rx) = channel();
     let caller = registry.clone();
-    std::thread::spawn(move || tx.send(caller.call("web__one", &json!({}))));
+    std::thread::spawn(move || tx.send(caller.call(crate::mcp::McpPlace::Chat, "web__one", &json!({}))));
     std::thread::sleep(Duration::from_millis(200));
     registry.set_offline(true);
     let dropped = rx.recv_timeout(Duration::from_secs(2)).expect("the call was still waited for");
     assert!(!dropped.ok);
-    assert_eq!((registry.tools().len(), registry.states()[0].status.as_str()), (0, "failed"));
+    assert_eq!((registry.tools(crate::mcp::McpPlace::Chat).len(), registry.states()[0].status.as_str()), (0, "failed"));
     let asked = log.lock().unwrap().len();
-    assert!(!registry.call("web__one", &json!({})).ok);
+    assert!(!registry.call(crate::mcp::McpPlace::Chat, "web__one", &json!({})).ok);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(log.lock().unwrap().len(), asked, "something was sent while offline");
 
     registry.set_offline(false);
-    wait_until("coming back", || registry.tools().len() == 2);
+    wait_until("coming back", || registry.tools(crate::mcp::McpPlace::Chat).len() == 2);
     registry.shutdown();
 }
 

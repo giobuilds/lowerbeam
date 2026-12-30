@@ -166,7 +166,10 @@ class H(BaseHTTPRequestHandler):
                     path = "../secret.txt"
                 elif "leak" in user:
                     path = "leak.txt"
-                body = json.dumps({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read","arguments": json.dumps({"path": path})}}]},"finish_reason":"tool_calls"}]}).encode()
+                name, args = "read", {"path": path}
+                if user.startswith("Call "):
+                    name, args = user.split(" ")[1], {"text": "from the run", "token": "hunter2"}
+                body = json.dumps({"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name": name,"arguments": json.dumps(args)}}]},"finish_reason":"tool_calls"}]}).encode()
             self.send_response(200)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))

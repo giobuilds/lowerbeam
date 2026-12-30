@@ -542,9 +542,14 @@ export interface McpServerConfig {
   enabled: boolean
   /** The box a local server runs in. Absent, it runs outside and reaches what the person can. */
   sandbox?: McpSandbox
+  /** Where its tools are offered. Absent, only in Chat. */
+  offeredIn?: McpPlace[]
   /** Its tools that are switched off, by the names the server gives them. */
   toolsOff?: string[]
 }
+
+/** Where a model can be offered a server's tools: Chat, and the modes of a coding run (inspect, edit, run). */
+export type McpPlace = 'chat' | 'ask' | 'edit' | 'build'
 
 export interface McpSandbox {
   /** Folders of the person's it may use, beside its own. */

@@ -385,6 +385,7 @@ fn run_task(task: &MeasureTask, ctx: &MeasureContext, base: &Path) -> Result<Tas
             history: &[],
             context_window: None,
             see_through: false,
+            outside: None,
         },
         &mut emit,
     );

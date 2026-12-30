@@ -90,7 +90,7 @@ export function isRunning(pid) {
 
 /** Stands in for the update feed, a SearXNG instance and an HTTP MCP server. */
 export async function startWeb() {
-  const web = { served: 0 }
+  const web = { served: 0, called: 0 }
   const answer = (request) => {
     if (request.method === 'tools/list') return { tools: [{ name: 'say', inputSchema: { type: 'object' } }] }
     if (request.method === 'tools/call') return { content: [{ type: 'text', text: 'hello over http' }] }
@@ -111,6 +111,7 @@ export async function startWeb() {
       if (request.id === undefined) return res.writeHead(202).end()
       body = { jsonrpc: '2.0', id: request.id, result: answer(request) }
       if (request.method === 'tools/call') {
+        web.called++
         await delay(1000)
         res.setHeader('content-type', 'text/event-stream')
         return res.end(`event: message\ndata: ${JSON.stringify(body)}\n\n`)
@@ -871,6 +872,37 @@ async function commands(session, check, web, { run, git, original, note }) {
       must(end.denials > 0 && !end.answer.includes('kept-from-the-model'), end)
     }
     await page.call('server.stop')
+  })
+  await check('asks before a coding run calls an MCP server, and does what the person says', async () => {
+    const { configs } = await page.call('mcp.list')
+    const server = { id: 'asked', name: 'Asked', command: `${web.url}/mcp`, args: [], enabled: true, offeredIn: ['ask'] }
+    await page.call('mcp.save', [...configs, server])
+    await page.call('server.start', LAUNCH)
+    await session.serverReady()
+    await page.click('Coding')
+    const asks = async (title) => {
+      const { id } = await page.call('coding.start', { projectRoot: session.project, task: `Call asked__say ${title}`, mode: 'inspect' })
+      await page.click(`Call asked__say ${title}`)
+      await page.shows('Allow this tool call?', 'Task paused', 'say on Asked, an online service', 'from the run', '(hidden: it looks like a secret)')
+      must(!(await page.text()).includes('hunter2'), 'the secret is shown')
+      return id
+    }
+    const ended = (id) => waitFor('the run to finish', async () => (await page.call('coding.get', id)).find((event) => event.type === 'run.finished'))
+    const before = web.called
+    const allowed = await asks('first')
+    must(web.called === before, 'it was called before the answer')
+    await page.click('Allow')
+    const end = await ended(allowed)
+    must(end.answer.includes('hello over http') && web.called === before + 1, end)
+    const refused = await asks('second')
+    await page.click('Don’t allow')
+    must(!(await ended(refused)).answer.includes('hello over http') && web.called === before + 1, 'it was called all the same')
+    const stopped = await asks('third')
+    await page.call('coding.cancel', stopped)
+    must((await ended(stopped)).outcome === 'cancelled' && web.called === before + 1, 'Stop did not end it')
+    await waitFor('the card to go', async () => !(await page.text()).includes('Allow this tool call?'))
+    await page.call('server.stop')
+    await page.call('mcp.save', configs)
   })
   await check('deletes coding runs and chats', async () => {
     await page.call('coding.discard', run)

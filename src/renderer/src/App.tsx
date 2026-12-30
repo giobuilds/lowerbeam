@@ -18,7 +18,8 @@ import { About } from './components/About.js'
 import { CodingHelp } from './components/CodingHelp.js'
 import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
-import { subscribeToCoding } from './state/codingStore.js'
+import { waitingFor } from '@shared/coding.js'
+import { subscribeToCoding, useCodingStore } from './state/codingStore.js'
 import { isWebUrl } from '@shared/url.js'
 import { servedModel } from '@shared/served.js'
 import { StatusBadge } from './components/StatusBadge.js'
@@ -43,6 +44,9 @@ export default function App(): React.JSX.Element {
   const activeDownloads = useDownloadStore(
     (s) => s.jobs.filter((j) => j.state === 'running' || j.state === 'queued').length
   )
+
+  // One run at a time, so there is at most one question.
+  const codingWaits = useCodingStore((s) => s.runs.some((run) => waitingFor(run, s.events[run.id] ?? []) !== null))
 
   useEffect(() => {
     void init()
@@ -138,6 +142,11 @@ export default function App(): React.JSX.Element {
         </TabButton>
         <TabButton active={tab === 'coding'} onClick={() => setTab('coding')}>
           Coding
+          {codingWaits && (
+            <span className="ml-1.5 rounded-full bg-accent px-1.5 text-[10px] text-ink">
+              1<span className="sr-only"> task waiting for you</span>
+            </span>
+          )}
         </TabButton>
         <TabButton active={tab === 'server'} onClick={() => setTab('server')}>
           Server

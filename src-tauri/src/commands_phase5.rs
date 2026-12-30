@@ -1,7 +1,7 @@
 //! Phase 5 Tauri commands: MCP, coding, updater, tools, and the remaining bridge.
 
 use crate::commands::{blocking, err, off_runtime, ok};
-use crate::mcp::{parse_configs, ToolResult};
+use crate::mcp::{parse_configs, McpPlace, ToolResult};
 use crate::phase5;
 use crate::AppState;
 use serde_json::{json, Value};
@@ -74,7 +74,7 @@ pub async fn mcp_update(app: AppHandle, id: String, version: String) -> Value {
 pub fn tools_list(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let mut tools = phase5::builtin_tools();
-        for tool in runtime.mcp.tools() {
+        for tool in runtime.mcp.tools(McpPlace::Chat) {
             tools.push(serde_json::to_value(tool).unwrap_or(Value::Null));
         }
         tools
@@ -94,7 +94,7 @@ pub async fn tools_run(app: AppHandle, name: String, args: Value, confirmed: Opt
                         "content": format!("The call to {name} was not confirmed, so it was not run.")
                     }));
                 }
-                let result: ToolResult = runtime.mcp.call(&name, &args);
+                let result: ToolResult = runtime.mcp.call(McpPlace::Chat, &name, &args);
                 return Ok(serde_json::to_value(result).unwrap_or(Value::Null));
             }
             let searxng = state
@@ -194,6 +194,12 @@ pub fn coding_cancel(state: State<AppState>, run_id: String, identity: Option<St
         runtime.coding.cancel(&run_id);
         Value::Null
     }))
+}
+
+/// Allow or refuse the call a run is waiting to make.
+#[tauri::command(async)]
+pub fn coding_decide(state: State<AppState>, run_id: String, identity: Option<String>, approval: u32, allow: bool) -> Value {
+    from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.decide(&run_id, approval, allow)))
 }
 
 #[tauri::command(async)]

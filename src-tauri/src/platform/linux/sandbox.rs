@@ -950,7 +950,7 @@ exit
         assert_eq!(registry.download_version("sh", "2.0").unwrap_err(), crate::network::OFFLINE_MESSAGE);
         gate.set_offline(false);
         assert_eq!((state().status.as_str(), state().package.unwrap().version.as_str()), ("ready", "1.0"));
-        assert!(registry.call("sh__run", &serde_json::json!({ "text": "echo still here" })).content.contains("still here"));
+        assert!(registry.call(crate::mcp::McpPlace::Chat, "sh__run", &serde_json::json!({ "text": "echo still here" })).content.contains("still here"));
 
         let configs = registry.download_version("sh", "2.0").unwrap();
         assert_eq!(configs[0].args, ["mcp-fake@2.0", "--flag"]);

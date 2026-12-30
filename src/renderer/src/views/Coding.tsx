@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { DEFAULT_TERMS, groupCodingConversations, sameTerms, type ChangeSet, type CodingRunSummary, type GitState, type GrantTerms, type JournalEvent } from '@shared/coding.js'
+import { DEFAULT_TERMS, groupCodingConversations, sameTerms, waitingFor, type ChangeSet, type CodingRunSummary, type GitState, type GrantTerms, type JournalEvent } from '@shared/coding.js'
 import { useCodingStore } from '../state/codingStore.js'
 import { verdictFor, type CapabilityStatus } from '@shared/capability.js'
 import { isTestPath, type CommandEvidence } from '@shared/evidence.js'
 import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 import { renderMarkdown } from '../api/markdown.js'
+import { ApprovalCard } from '../components/ApprovalCard.js'
 import { copyCode } from '../components/copyCode.js'
 import { ReportAnswer } from '../components/ReportAnswer.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
@@ -20,6 +21,7 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
   const collapsedProjects = useCodingStore((s) => s.collapsedProjects)
   const toggleProjectCollapsed = useCodingStore((s) => s.toggleProjectCollapsed)
   const runs = useCodingStore((s) => s.runs)
+  const events = useCodingStore((s) => s.events)
   const activeConversationId = useCodingStore((s) => s.activeConversationId)
   const newConversation = useCodingStore((s) => s.newConversation)
   const starting = useCodingStore((s) => s.starting)
@@ -111,6 +113,7 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
                   {!collapsed && group.map((conversation) => {
                     const last = conversation.runs[conversation.runs.length - 1]
                     const running = conversation.runs.some((run) => run.outcome === 'running')
+                    const waits = conversation.runs.some((run) => waitingFor(run, events[run.id] ?? NO_EVENTS) !== null)
                     return (
                       <li key={conversation.id} className="group relative">
                         <button
@@ -121,7 +124,7 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
                           className={`block w-full px-3 py-2 text-left hover:bg-ink/60 ${conversation.id === activeConversationId ? 'bg-ink' : ''}`}
                         >
                           <p className="truncate pr-4 text-xs text-slate-200">{conversation.title}</p>
-                          <p className="mt-0.5 truncate pr-4 text-[11px] text-muted"><Outcome outcome={last?.outcome ?? 'error'} /> · {conversation.runs.length} turn{conversation.runs.length === 1 ? '' : 's'}</p>
+                          <p className="mt-0.5 truncate pr-4 text-[11px] text-muted">{waits ? <span className="text-amber-200">Waiting for you</span> : <Outcome outcome={last?.outcome ?? 'error'} />} · {conversation.runs.length} turn{conversation.runs.length === 1 ? '' : 's'}</p>
                         </button>
                         {confirmDelete === conversation.id ? (
                           <div className="px-3 pb-2 text-[11px]">
@@ -618,7 +621,7 @@ function Refused({ run, events }: { run: CodingRunSummary; events: JournalEvent[
         ))}
         {refused.length > 8 && <li>… {refused.length - 8} more</li>}
       </ul>
-      <p className="mt-1 text-muted">If the task needs one of these, add the folder in Coding settings and run again. Nothing is granted mid-run.</p>
+      <p className="mt-1 text-muted">If the task needs one of these, add the folder in Coding settings and run again. A folder is never added while a run is going.</p>
     </div>
   )
 }
@@ -631,6 +634,7 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
   const events = useCodingStore((s) => s.events[run.id]) ?? NO_EVENTS
   const answerHtml = useMemo(() => (run.answer ? renderMarkdown(run.answer) : ''), [run.answer])
   const usage = useMemo(() => codingContext(events), [events])
+  const asked = waitingFor(run, events)
 
   return (
     <div className="mx-auto mb-6 max-w-3xl border-b border-edge pb-6 last:border-b-0">
@@ -647,14 +651,15 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
       </div>
       <TermsHeld terms={run.grant} masked={run.masked ?? []} />
       <Refused run={run} events={events} />
+      {asked && <ApprovalCard key={asked.approval} runId={run.id} asked={asked} />}
 
       <details className="rounded border border-edge bg-panel p-2 text-[11px] text-muted">
-        <summary className="cursor-pointer select-none">{run.outcome === 'running' ? 'Working…' : 'Tool activity'} · {events.length} events</summary>
+        <summary className="cursor-pointer select-none">{asked ? 'Waiting for you' : run.outcome === 'running' ? 'Working…' : 'Tool activity'} · {events.length} events</summary>
         <ol className="mt-2 space-y-1 p-1 font-mono leading-snug">
         {events.map((e) => (
           <Line key={e.seq} event={e} />
         ))}
-        {run.outcome === 'running' && (
+        {run.outcome === 'running' && !asked && (
           <li className="text-muted">
             <span className="inline-block h-3 w-1.5 animate-pulse bg-accent align-middle" /> working…
           </li>
@@ -1048,6 +1053,10 @@ function Line({ event }: { event: JournalEvent }): React.JSX.Element | null {
       ) : (
         <li className="pl-4 text-rose-300">{event.summary}</li>
       )
+    case 'approval.asked':
+      return <li className="pl-4 text-amber-200">asked you about {event.tool} on {event.server}</li>
+    case 'approval.answered':
+      return <li className="pl-4 text-muted">{event.allowed ? 'you allowed it' : 'you did not allow it'}</li>
     case 'command.finished':
       return (
         <li className={event.timedOut ? 'text-amber-300' : event.exitCode === 0 ? 'text-slate-300' : 'text-rose-300'}>
