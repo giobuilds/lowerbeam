@@ -31,6 +31,7 @@ mod measure;
 mod memory;
 mod memory_note;
 mod menu;
+#[cfg(unix)]
 mod migrate;
 mod models;
 mod moe_fit;
@@ -149,6 +150,9 @@ pub fn run() {
         eprintln!("could not delete {path}");
     }
 
+    // The app never had its old name on Windows. There this would look beside
+    // the data folder, in the person's home, and take a project for it.
+    #[cfg(unix)]
     if let Some(from) = migrate::migrate_legacy_user_data(&data_dir) {
         eprintln!("carried settings across from {}", from.display());
     }

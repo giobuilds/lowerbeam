@@ -6,20 +6,22 @@
  *
  * What scripts/smoke.mjs does on Linux, for the parts only Windows has: the
  * installer, the window, the save window with a PDF, and the uninstaller,
- * which must leave the person's data alone.
+ * which must leave the person's data alone unless it is told to delete it.
  *
- * The app goes to a temporary folder and keeps its data in another. The
- * installer still writes its Start menu entry and its line in Installed apps,
- * and the uninstaller takes them out, so it refuses to run where Lowerbeam is
- * installed. The app's window opens on your desktop for a few seconds.
+ * The app goes to a temporary folder and keeps its data in another. Only the
+ * last step uses the folder a person's data is in, and it is skipped where
+ * there is one. The installer still writes its Start menu entry and its line in
+ * Installed apps, and the uninstaller takes them out, so it refuses to run
+ * where Lowerbeam is installed. The app's window opens on your desktop for a
+ * few seconds.
  *
  * Run it from an ordinary terminal, not as an administrator: see POLICIES.
  */
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createSocket } from 'node:net'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -224,6 +226,9 @@ const place = join(root, 'app')
 const data = join(root, 'data')
 const web = { served: 0 }
 const remembered = inRegistry(REMEMBERED)
+/** Where a person's data is, and their window's storage. Nothing here may touch what was there before. */
+const ownData = join(homedir(), '.lowerbeam')
+const hasOwnData = existsSync(ownData) || existsSync(join(process.env.LOCALAPPDATA, 'dev.lowerbeam.tauri'))
 let app
 let page
 let stderr = ''
@@ -342,6 +347,22 @@ await check('uninstalls, and keeps the data', async () => {
   must(existsSync(join(data, 'settings.json')), 'the settings are gone')
 })
 
+if (hasOwnData) console.log('  --   skipped deleting the data too: there is Lowerbeam data on this computer')
+else
+  await check('uninstalls with the data when told to', async () => {
+    await run(installer, `/S /D=${place}`)
+    // It makes its data folder, and then finds no project to work on.
+    const env = { ...process.env }
+    delete env.LOWERBEAM_DATA_DIR
+    const { stderr } = spawnSync(join(place, 'lowerbeam.exe'), ['run', '--task', 'x', '--project', join(root, 'none')], { encoding: 'utf8', env })
+    must(existsSync(ownData), `the data is not in ${ownData}: ${stderr}`)
+    mkdirSync(join(ownData, 'conversations'), { recursive: true })
+    writeFileSync(join(ownData, 'conversations', 'chat.json'), '{}')
+    await run(join(place, 'uninstall.exe'), `/S /DELETEAPPDATA _?=${place}`)
+    must(!existsSync(ownData), `${ownData} is still there`)
+    must(existsSync(join(data, 'settings.json')), 'the folder named by LOWERBEAM_DATA_DIR is gone too')
+  })
+
 // Whatever failed, nothing is left behind.
 if (app && app.exitCode === null) {
   try {
@@ -352,6 +373,7 @@ if (app && app.exitCode === null) {
 }
 if (isInstalled() && existsSync(join(place, 'uninstall.exe'))) await run(join(place, 'uninstall.exe'), `/S _?=${place}`).catch(() => {})
 if (!remembered && inRegistry(REMEMBERED)) execFileSync('reg', ['delete', REMEMBERED, '/f'], { stdio: 'ignore' })
+if (!hasOwnData) rmSync(ownData, { recursive: true, force: true })
 for (const name of policies) execFileSync('reg', ['delete', `${POLICIES}\\${name}`, '/v', 'lowerbeam.exe', '/f'], { stdio: 'ignore' })
 if (process.env.SMOKE_KEEP) console.log(`kept ${root}`)
 else rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })

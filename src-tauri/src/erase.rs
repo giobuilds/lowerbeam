@@ -57,6 +57,7 @@ pub fn ask(data_dir: &Path) -> Result<(), String> {
 pub fn if_asked(data_dir: &Path, outside: &[PathBuf]) -> Option<Vec<String>> {
     let note = data_dir.join(NOTE);
     fs::symlink_metadata(&note).ok()?;
+    #[cfg(unix)]
     crate::migrate::do_not_carry_across(data_dir);
     let mut left = Vec::new();
     // Helpers of the window that just closed may still be writing.
@@ -250,6 +251,7 @@ mod tests {
         assert!(ask(&home.data()).unwrap_err().contains("Nothing was deleted"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn data_of_the_app_s_old_name_does_not_come_back() {
         let home = Home::new();

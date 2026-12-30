@@ -6,10 +6,11 @@
 //! shells. This resolver uses the same folder, and `LOWERBEAM_DATA_DIR` when
 //! a caller needs an explicit one (tests, a portable copy).
 //!
-//! On Windows it is `%LOCALAPPDATA%\Lowerbeam\Data`. Not the roaming folder:
-//! the data holds llama.cpp and saved model state, gigabytes that a work
-//! network would copy at every sign-in. And not `Lowerbeam` itself, which is
-//! where an installer puts the program.
+//! On Windows it is `%USERPROFILE%\.lowerbeam`, and not in `AppData`. An app from
+//! the Microsoft Store gets a private copy of `AppData`: the MCP servers it
+//! starts and Explorer do not see what it keeps there, and uninstalling it
+//! deletes the chats. The price is that a work network with roaming profiles
+//! copies this folder at sign-in.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ pub fn data_dir() -> PathBuf {
 
 #[cfg(windows)]
 pub fn data_dir() -> PathBuf {
-    data_dir_from(env::var_os("LOWERBEAM_DATA_DIR"), env::var_os("LOCALAPPDATA"), home_dir())
+    data_dir_from(env::var_os("LOWERBEAM_DATA_DIR"), home_dir())
 }
 
 /// The person's home folder. `HOME` means nothing on Windows: Git's shell sets
@@ -47,10 +48,10 @@ fn local_app_data(set: Option<std::ffi::OsString>, home: Option<PathBuf>) -> Pat
 }
 
 #[cfg(windows)]
-pub fn data_dir_from(lowerbeam: Option<std::ffi::OsString>, local: Option<std::ffi::OsString>, home: Option<PathBuf>) -> PathBuf {
+pub fn data_dir_from(lowerbeam: Option<std::ffi::OsString>, home: Option<PathBuf>) -> PathBuf {
     match lowerbeam {
         Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => local_app_data(local, home).join("Lowerbeam").join("Data"),
+        _ => home.unwrap_or_else(env::temp_dir).join(".lowerbeam"),
     }
 }
 
@@ -187,15 +188,23 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn on_windows_the_data_is_beside_the_program_and_not_in_the_roaming_folder() {
+    fn on_windows_the_data_is_in_the_home_folder_and_not_in_appdata() {
         let home = || Some(PathBuf::from(r"C:\Users\me"));
-        let data = PathBuf::from(r"C:\Users\me\AppData\Local\Lowerbeam\Data");
-        assert_eq!(data_dir_from(None, os(r"C:\Users\me\AppData\Local"), home()), data);
-        for unset in [None, os(""), os("relative"), os("/no/drive")] {
-            assert_eq!(data_dir_from(os(""), unset, home()), data);
+        for unset in [None, os("")] {
+            assert_eq!(data_dir_from(unset, home()), PathBuf::from(r"C:\Users\me\.lowerbeam"));
         }
-        assert_eq!(data_dir_from(os(r"D:\lb"), os(r"C:\x"), home()), PathBuf::from(r"D:\lb"));
-        assert_eq!(data_dir(), local_app_data(env::var_os("LOCALAPPDATA"), home_dir()).join(r"Lowerbeam\Data"));
+        assert_eq!(data_dir_from(os(r"D:\lb"), home()), PathBuf::from(r"D:\lb"));
+        assert_eq!(data_dir(), home_dir().unwrap().join(".lowerbeam"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_window_s_storage_is_in_the_local_folder() {
+        let home = || Some(PathBuf::from(r"C:\Users\me"));
+        for unset in [None, os(""), os("relative"), os("/no/drive")] {
+            assert_eq!(local_app_data(unset, home()), PathBuf::from(r"C:\Users\me\AppData\Local"));
+        }
+        assert_eq!(local_app_data(os(r"D:\local"), home()), PathBuf::from(r"D:\local"));
     }
 
     #[cfg(unix)]
