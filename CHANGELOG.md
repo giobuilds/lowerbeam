@@ -35,6 +35,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - A **Search** button in Chat. It sends your message and has the model search the web before it answers. Press it while the model is thinking or writing and it stops, searches, and answers from what it found. *Search the web* under the last reply answers that one again. It works for that reply only, without turning web search on for the chat.
 - Web search can be set to **Auto** in a chat's settings. Lowerbeam checks each message on your computer, has the model search when the answer may be new, live or local, and shows why it did. When a message does not need it, a search the model tries is not sent. It is off until you choose it, and it will not always be right: *Search* covers what it misses.
 - MCP servers on the web can be given headers, such as a key or token, under *Tools*.
+- **Report** under an answer in Chat and Coding, for one that is harmful, offensive or otherwise should not have been given. It opens a public GitHub form, and the answer is only added to it if you tick a box.
 
 ### Changed
 

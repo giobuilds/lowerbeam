@@ -643,6 +643,22 @@ async function chat(session, check, web) {
     must(!url.includes('fake%2F'), `a folder is in it: ${url}`)
     await page.click('Chat')
   })
+  await check('fills in the form when an answer is reported', async () => {
+    const report = async (include) => {
+      const before = readFileSync(session.opened, 'utf8').length
+      await page.click('Report')
+      await page.shows('Report this answer', 'Include the answer')
+      if (include) await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.startsWith('Include the answer')).click())
+      await page.click('Continue on GitHub')
+      const url = await waitFor('the browser', () => readFileSync(session.opened, 'utf8').slice(before).trim())
+      await waitFor('the window to close', () => page.run(() => !document.querySelector('[role="dialog"]')))
+      return new URL(url).searchParams
+    }
+    const without = await report(false)
+    must(without.get('template') === 'answer_report.yml' && without.get('version') && !without.has('answer'), String(without))
+    const whole = await report(true)
+    must(whole.get('answer').includes('Hello from mock'), String(whole))
+  })
   await check('sends once when Enter is pressed twice', async () => {
     const before = (await saved()).length
     await page.type('Only once')
