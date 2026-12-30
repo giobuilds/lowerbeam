@@ -123,7 +123,8 @@ export const mcpServersSchema = z.array(
     // Strict: a limit this does not know must not be dropped without a word.
     sandbox: z
       .strictObject({
-        folders: z.array(z.strictObject({ path: z.string().min(1).max(4096), write: z.boolean().default(false) })).max(20).default([])
+        folders: z.array(z.strictObject({ path: z.string().min(1).max(4096), write: z.boolean().default(false) })).max(20).default([]),
+        internet: z.boolean().default(false)
       })
       .optional()
   })

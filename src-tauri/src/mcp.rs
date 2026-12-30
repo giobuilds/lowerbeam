@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::sandbox::{Gateway, Opening};
 use crate::mcp_http::HttpServer;
 use crate::process::{exit_signal, has_ended, kill_group, spawn_group, SIGTERM};
 
@@ -45,12 +46,15 @@ pub struct McpServerConfig {
     pub sandbox: Option<McpSandbox>,
 }
 
-/// The box of a server. It has a folder of its own and no network.
+/// The box of a server. It has a folder of its own, and no network unless given one.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct McpSandbox {
     #[serde(default)]
     pub folders: Vec<McpFolder>,
+    /// It reaches the internet, but not this computer or the local network.
+    #[serde(default)]
+    pub internet: bool,
 }
 
 /// A folder of the person's that a server in the sandbox may use.
@@ -134,6 +138,8 @@ struct LiveStdio {
     stop: Arc<AtomicBool>,
     /// Reads what the server says on stderr.
     listening: thread::JoinHandle<()>,
+    /// Its way to the internet from the sandbox, which closes with it.
+    _gateway: Option<Gateway>,
 }
 
 pub struct McpServer {
@@ -233,7 +239,7 @@ impl McpServer {
 
     /// Start the program. What comes back tells it from one started later.
     fn spawn_stdio(self: &Arc<Self>) -> Result<Arc<AtomicBool>, String> {
-        let mut cmd = self.stdio_command()?;
+        let (mut cmd, opening) = self.stdio_command()?;
         cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         // The thread that starts the program is the one that reads it to its
         // end: bubblewrap ends a box when the thread that made it does.
@@ -245,7 +251,9 @@ impl McpServer {
         let stop_r = stop.clone();
         let server: Weak<Self> = Arc::downgrade(self);
         thread::spawn(move || {
-            let _ = tell.send(spawn_group(&mut cmd));
+            let child = spawn_group(&mut cmd);
+            drop(cmd);
+            let _ = tell.send(child);
             let Ok(stdout) = handed.recv() else { return };
             let reader = BufReader::new(stdout);
             for line in reader.lines() {
@@ -295,14 +303,20 @@ impl McpServer {
                 if line.is_empty() {
                     continue;
                 }
-                let mut held = log_r.lock().unwrap_or_else(|e| e.into_inner());
-                held.push(line);
-                if held.len() > 40 {
-                    let extra = held.len() - 40;
-                    held.drain(0..extra);
-                }
+                add_line(&log_r, line);
             }
         });
+        let log = self.log.clone();
+        let gateway = match opening.map(|opening| opening.open(move |line| add_line(&log, line))) {
+            None => None,
+            Some(Ok(gateway)) => Some(gateway),
+            Some(Err(e)) => {
+                kill_group(child.id(), SIGTERM);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Not started, because its way to the internet could not be made: {e}."));
+            }
+        };
         *self.stdio.lock().unwrap_or_else(|e| e.into_inner()) = Some(LiveStdio {
             child,
             stdin,
@@ -310,6 +324,7 @@ impl McpServer {
             pending,
             stop: stop.clone(),
             listening,
+            _gateway: gateway,
         });
         // Only now, so that a program that ends at once is found in its place.
         let _ = hand.send(stdout);
@@ -317,7 +332,7 @@ impl McpServer {
     }
 
     /// How this server is started: in its box, or as the person would.
-    fn stdio_command(&self) -> Result<Command, String> {
+    fn stdio_command(&self) -> Result<(Command, Option<Opening>), String> {
         let none = HashMap::new();
         let own = self.config.env.as_ref().unwrap_or(&none);
         let env = server_env(own);
@@ -331,12 +346,13 @@ impl McpServer {
                 home: &own_folder(data_dir, &self.config.id),
                 data_dir,
                 folders: &sandbox.folders,
+                internet: sandbox.internet,
             });
         }
         let path = env.iter().find(|(name, _)| crate::grant::same_name(name, "PATH")).map(|(_, value)| value.as_str());
         let mut cmd = crate::process::command(crate::process::find_program(&self.config.command, path));
         cmd.args(&self.config.args).env_clear().envs(&env);
-        Ok(cmd)
+        Ok((cmd, None))
     }
 
     fn holds(&self, stop: &Arc<AtomicBool>) -> bool {
@@ -637,6 +653,14 @@ fn finish(live: &mut LiveStdio) -> Option<ExitStatus> {
     let status = live.child.wait().ok();
     wait_for(&|| live.listening.is_finished());
     status.filter(|_| by_itself)
+}
+
+/// Add to a server's recent output, which has room for 40 lines.
+fn add_line(log: &Mutex<Vec<String>>, line: String) {
+    let mut held = log.lock().unwrap_or_else(|e| e.into_inner());
+    held.push(line);
+    let extra = held.len().saturating_sub(40);
+    held.drain(..extra);
 }
 
 /// Where the server called `id` keeps its files when it runs in the sandbox.

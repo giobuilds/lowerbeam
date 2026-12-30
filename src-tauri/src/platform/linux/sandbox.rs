@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use super::distro::apparmor_restricts_userns;
 use crate::coding::GrantTerms;
 use crate::process::{command, kill_group, spawn_group, SIGKILL};
+pub use super::gateway::{Gateway, Opening};
 use crate::perms::{mode_of, set_mode};
 use crate::sandbox::{find_node, mask_secrets, path_str, real_home, Probe, SandboxCommand, SandboxResult, ServerBox, DEPS_DIR};
 
@@ -260,8 +261,9 @@ pub const SYSTEM_ONLY: &[&str] = &["/dev", "/proc", "/sys", "/run", "/tmp/.X11-u
 const ABOUT: &[&str] = &["/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/localtime", "/etc/hosts"];
 
 /// A box for a server: the system read only, a home of its own, the folders the
-/// person named, the program itself, and no network.
-pub fn server_command(server: &ServerBox) -> Result<Command, String> {
+/// person named, the program itself, and no network. With `internet` there is a
+/// gateway to open in it once it is started; until then its program waits.
+pub fn server_command(server: &ServerBox) -> Result<(Command, Option<Opening>), String> {
     fs::create_dir_all(server.home).and_then(|()| set_mode(server.home, 0o700)).map_err(|e| format!("The server's own folder could not be made: {e}"))?;
     let path = server.env.get("PATH").cloned().unwrap_or_default();
     let node = find_node(&path, None).node.map(|node| lend_node(&node, &real_home()));
@@ -302,6 +304,9 @@ pub fn server_command(server: &ServerBox) -> Result<Command, String> {
     env.insert("HOME".into(), home.clone());
     env.insert("TMPDIR".into(), "/tmp".into());
     env.insert("PATH".into(), node.iter().map(|node| path_str(&node.bin)).chain([path]).collect::<Vec<_>>().join(":"));
+    if server.internet {
+        env.extend(super::gateway::proxy_env());
+    }
     env.extend(server.own.iter().filter(|(name, _)| *name != "PATH").map(|(name, value)| (name.clone(), value.clone())));
 
     // What tells the loader to load a file would work on bubblewrap too, outside
@@ -312,10 +317,16 @@ pub fn server_command(server: &ServerBox) -> Result<Command, String> {
     }
 
     let bwrap = find_on("bwrap", &std::env::var("PATH").unwrap_or_default(), None).unwrap_or_else(|| "bwrap".into());
-    push(&mut args, &["--chdir", &home, "--", &path_str(&program)]);
     let mut boxed = command(bwrap);
+    let mut opening = None;
+    if server.internet {
+        let (made, more) = Opening::new(&mut boxed).map_err(|e| format!("Not started, because its way to the internet could not be made: {e}"))?;
+        args.extend(more);
+        opening = Some(made);
+    }
+    push(&mut args, &["--chdir", &home, "--", &path_str(&program)]);
     boxed.args(args).args(server.args).env_clear().envs(env);
-    Ok(boxed)
+    Ok((boxed, opening))
 }
 
 /// Where `name` is: as given when it is a path, or the first program of that
@@ -719,7 +730,7 @@ while IFS= read -r line; do
     *'"tools/list"'*) result='{"tools":[{"name":"run","description":"Run","inputSchema":{"type":"object"}}]}' ;;
     *'"tools/call"'*)
       text=$(printf '%s' "$line" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')
-      said=$(eval "$text" 2>&1 | tr '\n"\\\t' '    ')
+      said=$(eval "$text" 2>&1 | tr '\n\r"\\\t' '     ')
       result="{\"content\":[{\"type\":\"text\",\"text\":\"$said\"}]}" ;;
     *) continue ;;
   esac
@@ -746,7 +757,7 @@ done
             args: vec![],
             env: Some(env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()),
             enabled: true,
-            sandbox: Some(McpSandbox { folders: vec![folder("notes", false), folder("out", true)] }),
+            sandbox: Some(McpSandbox { internet: false, folders: vec![folder("notes", false), folder("out", true)] }),
         }
     }
 
@@ -810,6 +821,38 @@ done
         let last = fs::read_to_string(base.join("out/beat")).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(fs::read_to_string(base.join("out/beat")).unwrap(), last, "it still runs");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Through the gateway or not at all. The tests ask nothing of the
+    /// internet itself: what it refuses shows that it is there.
+    #[test]
+    fn a_server_with_internet_has_the_gateway_and_no_other_way_out() {
+        if !boxed() {
+            return;
+        }
+        let base = scratch("internet");
+        let mut config = shell_server(&base, &[]);
+        config.sandbox.as_mut().unwrap().internet = true;
+        let (server, result) = started(config, base.join("data"));
+        result.unwrap_or_else(|e| panic!("{e}: {:?}", server.state().log));
+        let run = |command: &str| server.call("sh__run", &serde_json::json!({ "text": command })).content;
+
+        assert!(run("echo $HTTPS_PROXY $NODE_USE_ENV_PROXY").contains("http://127.0.0.1:3128 1"));
+        let devices = run("cat /proc/net/dev");
+        assert_eq!(devices.matches(':').count(), 1, "only the box's own loopback: {devices}");
+        let here = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = here.local_addr().unwrap().port();
+        let ask = base.join("notes/ask");
+        fs::write(&ask, format!("CONNECT localhost:{port} HTTP/1.1\r\n\r\n")).unwrap();
+        let said = run(&format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/3128; cat {} >&3; cat <&3'", path_str(&ask)));
+        assert!(said.contains("403 Forbidden") && said.contains("on this computer"), "{said}");
+        assert!(server.state().log.iter().any(|line| line.contains("was refused")), "{:?}", server.state().log);
+        assert!(run(&format!("bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}'")).contains("refused"), "this computer's loopback is not the box's");
+        assert!(run("bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'").contains("unreachable"));
+        let open = run("ls -l /proc/$$/fd");
+        assert!(open.contains("pipe:") && !open.contains("socket:"), "nothing of the app's is left open in there: {open}");
+        server.stop();
         let _ = fs::remove_dir_all(&base);
     }
 

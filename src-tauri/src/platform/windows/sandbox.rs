@@ -383,8 +383,18 @@ pub const BOXES_SERVERS: bool = false;
 
 pub const SYSTEM_ONLY: &[&str] = &[];
 
-pub fn server_command(_: &ServerBox) -> Result<std::process::Command, String> {
+pub fn server_command(_: &ServerBox) -> Result<(std::process::Command, Option<Opening>), String> {
     Err("Not started: MCP servers cannot run in the sandbox on Windows yet.".into())
+}
+
+pub struct Opening;
+
+pub struct Gateway;
+
+impl Opening {
+    pub fn open(self, _: impl Fn(String) + Send + Sync + 'static) -> Result<Gateway, String> {
+        Err("there is none on Windows yet".into())
+    }
 }
 
 // ------------------------------------------------- one command
