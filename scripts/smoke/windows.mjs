@@ -197,6 +197,24 @@ const run = (program, line) =>
     child.once('exit', (code) => (code === 0 ? done() : fail(new Error(`${program} ended with ${code}`))))
   })
 
+/**
+ * Run the uninstaller. It stops with 2 while a program has the app's file open,
+ * and right after the app has closed one of Windows' own can: the virus scanner,
+ * or what translates the app on an Arm computer. A person would try again too.
+ */
+async function uninstall(options = '') {
+  let tries = 0
+  await waitFor('the uninstaller', async () => {
+    tries++
+    // _? keeps it from working on in a copy of itself, which nothing could wait for.
+    await run(join(place, 'uninstall.exe'), `/S ${options}_?=${place}`).catch((err) => {
+      throw Object.assign(err, { fatal: !err.message.endsWith('ended with 2') })
+    })
+    return true
+  })
+  if (tries > 1) console.log(`  --   the uninstaller found the app's file in use, and worked at try ${tries}`)
+}
+
 /** The page, through WebView2's debugging port. */
 class Page extends shared.Page {
   errors = []
@@ -583,8 +601,7 @@ await check('uninstalls, and keeps the data', async () => {
     removePackage()
     must(existsSync(ownData) || hasOwnData, `${ownData} is gone`)
   } else {
-    // _? keeps it from working on in a copy of itself, which nothing could wait for.
-    await run(join(place, 'uninstall.exe'), `/S _?=${place}`)
+    await uninstall()
     must(!existsSync(join(place, 'lowerbeam.exe')), 'it is still there')
   }
   must(!isInstalled(), 'it is still in Installed apps')
@@ -601,7 +618,7 @@ else if (!store)
     useOwnData()
     mkdirSync(join(ownData, 'conversations'), { recursive: true })
     writeFileSync(join(ownData, 'conversations', 'chat.json'), '{}')
-    await run(join(place, 'uninstall.exe'), `/S /DELETEAPPDATA _?=${place}`)
+    await uninstall('/DELETEAPPDATA ')
     must(!existsSync(ownData), `${ownData} is still there`)
     must(existsSync(join(data, 'settings.json')), 'the folder named by LOWERBEAM_DATA_DIR is gone too')
   })
@@ -619,7 +636,7 @@ if (bare) {
   // Nothing was installed.
 } else if (store) {
   if (isInstalled()) removePackage()
-} else if (isInstalled() && existsSync(join(place, 'uninstall.exe'))) await run(join(place, 'uninstall.exe'), `/S _?=${place}`).catch(() => {})
+} else if (isInstalled() && existsSync(join(place, 'uninstall.exe'))) await uninstall().catch((err) => console.log(`       and it could not be uninstalled: ${err.message}`))
 if (!bare && !remembered && inRegistry(REMEMBERED)) execFileSync('reg', ['delete', REMEMBERED, '/f'], { stdio: 'ignore' })
 if (!bare && !hasOwnData) rmSync(ownData, { recursive: true, force: true })
 for (const name of policies) execFileSync('reg', ['delete', `${POLICIES}\\${name}`, '/v', 'lowerbeam.exe', '/f'], { stdio: 'ignore' })
