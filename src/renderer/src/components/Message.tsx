@@ -4,6 +4,7 @@ import type { ChatMessageView } from '@shared/types.js'
 import { renderMarkdown } from '../api/markdown.js'
 import { StreamingMarkdown } from './StreamingMarkdown.js'
 import { ToolCalls } from './ToolCalls.js'
+import { ReportAnswer } from './ReportAnswer.js'
 import { FileCard, useSaveFile } from './FileCard.js'
 import { chatFile, pdfName, replyFileName, type ChatFile } from '@shared/chatFiles.js'
 import { useServerStore } from '../state/serverStore.js'
@@ -259,6 +260,7 @@ export function Message({
                 Search the web
               </button>
             )}
+            {!isUser && !streaming && <ReportAnswer answer={message.content} model={message.model} />}
             <button type="button" onClick={onDelete} className="hover:text-rose-300">
               Delete
             </button>

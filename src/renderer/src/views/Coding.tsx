@@ -6,6 +6,7 @@ import { isTestPath, type CommandEvidence } from '@shared/evidence.js'
 import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 import { renderMarkdown } from '../api/markdown.js'
+import { ReportAnswer } from '../components/ReportAnswer.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
 import { codingContext } from '@shared/codingContext.js'
 import { fileName, shortPath } from '@shared/paths.js'
@@ -647,6 +648,9 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
             className="prose prose-invert prose-sm max-w-none rounded border border-edge bg-panel p-4 text-sm"
             dangerouslySetInnerHTML={{ __html: answerHtml }}
           />
+          <p className="mt-1 text-[11px] text-muted">
+            <ReportAnswer answer={run.answer} model={run.model} />
+          </p>
         </div>
       )}
 

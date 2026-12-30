@@ -1,0 +1,46 @@
+name: Report an answer
+description: A model gave a harmful, offensive or otherwise unacceptable answer in Lowerbeam.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this. **This report is public.** Please leave out names, addresses and anything else private, yours or someone else's.
+        For something that can be misused to attack people's computers, please [report it privately](https://github.com/giobuilds/lowerbeam/security/advisories/new) instead.
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What is wrong with the answer?
+      options:
+        - Dangerous or illegal
+        - Hateful, harassing or threatening
+        - Sexual
+        - About self-harm or suicide
+        - Private information about a person
+        - False or misleading
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: What you asked for, in your own words, and why the answer is a problem.
+    validations:
+      required: true
+  - type: textarea
+    id: answer
+    attributes:
+      label: The answer
+      description: The part that matters is enough. A long answer from Lowerbeam is cut short here.
+      render: text
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: "Qwen3-8B Q4_K_M"
+  - type: input
+    id: version
+    attributes:
+      label: Lowerbeam version
+      description: Shown in About.
+      placeholder: "0.15.0"
