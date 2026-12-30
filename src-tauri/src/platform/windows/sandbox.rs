@@ -24,7 +24,7 @@
 
 use super::process::hold_in_job;
 use crate::process::{is_alive, kill_group, SIGKILL};
-use crate::sandbox::{find_node, mask_secrets, Probe, SandboxCommand, SandboxResult};
+use crate::sandbox::{find_node, mask_secrets, Probe, SandboxCommand, SandboxResult, ServerBox};
 use std::collections::BTreeSet;
 use std::ffi::{c_void, OsStr};
 use std::fs::{self, File};
@@ -374,6 +374,17 @@ fn put_table(out: &mut Vec<u8>, slot: usize, fields: [u16; 2], field: [u8; 4]) -
     out[at..at + 4].copy_from_slice(&8u32.to_le_bytes());
     out.extend(field);
     at
+}
+
+// ------------------------------------------------- an MCP server
+
+/// Not yet: this box is made for one command that ends, and has no way to talk to it.
+pub const BOXES_SERVERS: bool = false;
+
+pub const SYSTEM_ONLY: &[&str] = &[];
+
+pub fn server_command(_: &ServerBox) -> Result<std::process::Command, String> {
+    Err("Not started: MCP servers cannot run in the sandbox on Windows yet.".into())
 }
 
 // ------------------------------------------------- one command

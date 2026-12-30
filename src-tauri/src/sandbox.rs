@@ -44,7 +44,8 @@ impl Probe {
             "userNamespaces": self.user_namespaces,
             "landlock": self.landlock,
             "reason": self.reason,
-            "toolchain": self.toolchain
+            "toolchain": self.toolchain,
+            "servers": platform::BOXES_SERVERS
         })
     }
 }
@@ -109,6 +110,59 @@ pub fn run_in_sandbox(cmd: &SandboxCommand, stop: &AtomicBool) -> Result<Sandbox
         done.stderr.push_str(VITE_NOTE);
     }
     Ok(done)
+}
+
+/// An MCP server to be started in a box of its own, for as long as it runs.
+pub struct ServerBox<'a> {
+    pub program: &'a str,
+    pub args: &'a [String],
+    /// Everything it gets, and those of them the person gave it.
+    pub env: &'a HashMap<String, String>,
+    pub own: &'a HashMap<String, String>,
+    /// The server's own folder, its home in there. The one place it can always write.
+    pub home: &'a Path,
+    /// The app's data folder, which no server is lent.
+    pub data_dir: &'a Path,
+    pub folders: &'a [crate::mcp::McpFolder],
+}
+
+/// The command that starts a server in its box, to be given pipes and started
+/// by a thread that outlives it. There is no way from here to a server outside
+/// one: what cannot be boxed is an error.
+pub fn server_command(server: &ServerBox) -> Result<std::process::Command, String> {
+    let probe = probe();
+    if !probe.ok {
+        return Err(format!("Not started, because the sandbox does not work here: {}", probe.reason.as_deref().unwrap_or("no sandbox")));
+    }
+    for folder in server.folders {
+        may_lend(Path::new(&folder.path), &real_home(), server.data_dir)?;
+    }
+    platform::server_command(server)
+}
+
+/// Whether a server may be given `dir`. Not the home folder or one it is in,
+/// since that is every file of the person's; not the app's own data, with its
+/// keys and chats; and not where the system keeps the sockets of programs.
+pub fn may_lend(dir: &Path, home: &Path, data_dir: &Path) -> Result<(), String> {
+    let shown = dir.display();
+    if !dir.is_absolute() {
+        return Err(format!("{shown} is not a full path, so it cannot be given to a server."));
+    }
+    let real = fs::canonicalize(dir).map_err(|_| format!("The folder {shown} is not there. Remove it from the server's folders, or put it back."))?;
+    if !real.is_dir() {
+        return Err(format!("{shown} is not a folder."));
+    }
+    if home.starts_with(&real) {
+        return Err(format!("{shown} holds your whole home folder. Give the server only the folders it needs."));
+    }
+    let data = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    if data.starts_with(&real) || real.starts_with(&data) {
+        return Err(format!("{shown} holds Lowerbeam's own data, which no server is given."));
+    }
+    if platform::SYSTEM_ONLY.iter().any(|root| real.starts_with(root)) || std::env::temp_dir() == real {
+        return Err(format!("{shown} belongs to the system, and cannot be given to a server."));
+    }
+    Ok(())
 }
 
 /// Vite puts its config in node_modules to load it, unless told not to.

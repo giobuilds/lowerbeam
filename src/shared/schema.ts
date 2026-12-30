@@ -119,7 +119,13 @@ export const mcpServersSchema = z.array(
     command: z.string().min(1).max(1000),
     args: z.array(z.string().max(400)).max(40).default([]),
     env: z.record(z.string(), z.string()).optional(),
-    enabled: z.boolean().default(false)
+    enabled: z.boolean().default(false),
+    // Strict: a limit this does not know must not be dropped without a word.
+    sandbox: z
+      .strictObject({
+        folders: z.array(z.strictObject({ path: z.string().min(1).max(4096), write: z.boolean().default(false) })).max(20).default([])
+      })
+      .optional()
   })
 ).max(20)
 

@@ -75,6 +75,7 @@ to be.
   them, though a way Lowerbeam uses them unsafely is in scope.
 - Anything that needs an attacker who already runs code as your user or as
   root.
-- MCP servers you add: they are programs you chose to run, with the access
-  you give them.
+- MCP servers you add that run outside the sandbox: they are programs you
+  chose to run, with the access you give them. One that is set to run in the
+  sandbox and gets past it, or runs without it, is in scope.
 - Windows and macOS, which are not supported.

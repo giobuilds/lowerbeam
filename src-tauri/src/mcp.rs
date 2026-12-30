@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ExitStatus, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -38,6 +39,28 @@ pub struct McpServerConfig {
     pub env: Option<HashMap<String, String>>,
     #[serde(default)]
     pub enabled: bool,
+    /// What a server on this computer can reach. None is one that runs outside
+    /// the sandbox, as all did before there was one, and reaches what the person can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<McpSandbox>,
+}
+
+/// The box of a server. It has a folder of its own and no network.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpSandbox {
+    #[serde(default)]
+    pub folders: Vec<McpFolder>,
+}
+
+/// A folder of the person's that a server in the sandbox may use.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct McpFolder {
+    pub path: String,
+    /// It may change what is in there, not only read it.
+    #[serde(default)]
+    pub write: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -115,6 +138,8 @@ struct LiveStdio {
 
 pub struct McpServer {
     pub config: McpServerConfig,
+    /// The app's data folder, where a server in the sandbox has its own.
+    data_dir: Option<PathBuf>,
     status: Mutex<String>,
     error: Mutex<Option<String>>,
     tools: Mutex<Vec<ToolDefinition>>,
@@ -130,6 +155,7 @@ impl McpServer {
     pub fn new(config: McpServerConfig) -> Self {
         Self {
             config,
+            data_dir: None,
             status: Mutex::new("stopped".into()),
             error: Mutex::new(None),
             tools: Mutex::new(Vec::new()),
@@ -140,6 +166,11 @@ impl McpServer {
             offline: AtomicBool::new(false),
             on_state: Mutex::new(None),
         }
+    }
+
+    pub fn keeping_in(mut self, data_dir: Option<PathBuf>) -> Self {
+        self.data_dir = data_dir;
+        self
     }
 
     pub fn set_listener(&self, listener: Arc<dyn Fn() + Send + Sync>) {
@@ -202,28 +233,20 @@ impl McpServer {
 
     /// Start the program. What comes back tells it from one started later.
     fn spawn_stdio(self: &Arc<Self>) -> Result<Arc<AtomicBool>, String> {
-        let env = server_env(self.config.env.as_ref().unwrap_or(&HashMap::new()));
-        let path = env.iter().find(|(name, _)| crate::grant::same_name(name, "PATH")).map(|(_, value)| value.as_str());
-        let mut cmd = crate::process::command(crate::process::find_program(&self.config.command, path));
-        cmd.args(&self.config.args)
-            .env_clear()
-            .envs(&env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = spawn_group(&mut cmd).map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => format!("There is no program called {} on this computer.", self.config.command),
-            _ => format!("{} could not be started: {e}.", self.config.command),
-        })?;
-        let stdin = child.stdin.take().ok_or("The server has no stdin.")?;
-        let stdout = child.stdout.take().ok_or("The server has no stdout.")?;
-        let stderr = child.stderr.take().ok_or("The server has no stderr.")?;
+        let mut cmd = self.stdio_command()?;
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // The thread that starts the program is the one that reads it to its
+        // end: bubblewrap ends a box when the thread that made it does.
+        let (tell, started) = std::sync::mpsc::channel();
+        let (hand, handed) = std::sync::mpsc::channel::<ChildStdout>();
         let pending = Arc::new(Mutex::new(HashMap::<u64, Pending>::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let pending_r = pending.clone();
         let stop_r = stop.clone();
         let server: Weak<Self> = Arc::downgrade(self);
         thread::spawn(move || {
+            let _ = tell.send(spawn_group(&mut cmd));
+            let Ok(stdout) = handed.recv() else { return };
             let reader = BufReader::new(stdout);
             for line in reader.lines() {
                 if stop_r.load(Ordering::SeqCst) {
@@ -254,6 +277,14 @@ impl McpServer {
                 server.ended(&stop_r);
             }
         });
+        let started = started.recv().map_err(|_| format!("{} could not be started.", self.config.command))?;
+        let mut child = started.map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("There is no program called {} on this computer.", self.config.command),
+            _ => format!("{} could not be started: {e}.", self.config.command),
+        })?;
+        let stdin = child.stdin.take().ok_or("The server has no stdin.")?;
+        let stdout = child.stdout.take().ok_or("The server has no stdout.")?;
+        let stderr = child.stderr.take().ok_or("The server has no stderr.")?;
         // Kept as it arrives: a server that fails to start says why here.
         let log_r = self.log.clone();
         log_r.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -280,7 +311,32 @@ impl McpServer {
             stop: stop.clone(),
             listening,
         });
+        // Only now, so that a program that ends at once is found in its place.
+        let _ = hand.send(stdout);
         Ok(stop)
+    }
+
+    /// How this server is started: in its box, or as the person would.
+    fn stdio_command(&self) -> Result<Command, String> {
+        let none = HashMap::new();
+        let own = self.config.env.as_ref().unwrap_or(&none);
+        let env = server_env(own);
+        if let Some(sandbox) = &self.config.sandbox {
+            let data_dir = self.data_dir.as_deref().ok_or("Not started: there is no folder to keep the server's files in.")?;
+            return crate::sandbox::server_command(&crate::sandbox::ServerBox {
+                program: &self.config.command,
+                args: &self.config.args,
+                env: &env,
+                own,
+                home: &own_folder(data_dir, &self.config.id),
+                data_dir,
+                folders: &sandbox.folders,
+            });
+        }
+        let path = env.iter().find(|(name, _)| crate::grant::same_name(name, "PATH")).map(|(_, value)| value.as_str());
+        let mut cmd = crate::process::command(crate::process::find_program(&self.config.command, path));
+        cmd.args(&self.config.args).env_clear().envs(&env);
+        Ok(cmd)
     }
 
     fn holds(&self, stop: &Arc<AtomicBool>) -> bool {
@@ -583,6 +639,11 @@ fn finish(live: &mut LiveStdio) -> Option<ExitStatus> {
     status.filter(|_| by_itself)
 }
 
+/// Where the server called `id` keeps its files when it runs in the sandbox.
+fn own_folder(data_dir: &Path, id: &str) -> PathBuf {
+    data_dir.join("mcp").join(id)
+}
+
 fn tools_from(config: &McpServerConfig, listed: Vec<Value>) -> Vec<ToolDefinition> {
     listed
         .into_iter()
@@ -628,6 +689,7 @@ fn normalise_schema(schema: Option<&Value>) -> Value {
 pub struct McpRegistry {
     servers: Mutex<Vec<Arc<McpServer>>>,
     persist: Box<dyn Fn(&[McpServerConfig]) + Send + Sync>,
+    data_dir: Option<PathBuf>,
     on_state: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -636,8 +698,15 @@ impl McpRegistry {
         Self {
             servers: Mutex::new(Vec::new()),
             persist: Box::new(persist),
+            data_dir: None,
             on_state: Mutex::new(None),
         }
+    }
+
+    /// Servers in the sandbox get their folders in the app's data folder.
+    pub fn keeping_in(mut self, data_dir: PathBuf) -> Self {
+        self.data_dir = Some(data_dir);
+        self
     }
 
     pub fn set_listener(&self, listener: Arc<dyn Fn() + Send + Sync>) {
@@ -668,7 +737,7 @@ impl McpRegistry {
                     }
                     stopping.push(existing);
                 }
-                let server = Arc::new(McpServer::new(config.clone()));
+                let server = Arc::new(McpServer::new(config.clone()).keeping_in(self.data_dir.clone()));
                 let notify = self.on_state.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if let Some(notify) = notify {
                     server.set_listener(notify);
@@ -682,6 +751,10 @@ impl McpRegistry {
         }
         for server in stopping {
             server.stop();
+            // One of the same name later is another server, and does not get this one's files.
+            if let Some(data_dir) = self.data_dir.as_ref().filter(|_| !configs.iter().any(|config| config.id == server.config.id)) {
+                let _ = std::fs::remove_dir_all(own_folder(data_dir, &server.config.id));
+            }
         }
         for server in starting {
             thread::spawn(move || {
@@ -788,7 +861,7 @@ impl McpRegistry {
 }
 
 fn same_command(a: &McpServerConfig, b: &McpServerConfig) -> bool {
-    a.command == b.command && a.args == b.args && a.env == b.env
+    a.command == b.command && a.args == b.args && a.env == b.env && a.sandbox == b.sandbox
 }
 
 pub fn parse_configs(raw: &Value) -> Result<Vec<McpServerConfig>, String> {
@@ -804,6 +877,14 @@ pub fn parse_configs(raw: &Value) -> Result<Vec<McpServerConfig>, String> {
         }
         if config.command.is_empty() || config.command.len() > 1000 {
             return Err(format!("mcpServers.{index}.command: length"));
+        }
+        if let Some(sandbox) = &config.sandbox {
+            if is_http_command(&config.command) {
+                return Err(format!("mcpServers.{index}.sandbox: a server on the web cannot be put in one"));
+            }
+            if sandbox.folders.len() > 20 || sandbox.folders.iter().any(|folder| folder.path.is_empty() || folder.path.len() > 4096) {
+                return Err(format!("mcpServers.{index}.sandbox.folders: length"));
+            }
         }
         out.push(config);
     }
@@ -850,6 +931,7 @@ mod windows_tests {
             args: vec!["My Notes".into()],
             env: Some(HashMap::from([("Path".to_string(), format!("{};{}", dir.display(), std::env::var("PATH").unwrap()))])),
             enabled: true,
+            sandbox: None,
         };
         let server = Arc::new(McpServer::new(config("notes")));
         server.start(false).unwrap();
@@ -880,6 +962,7 @@ mod tests {
             args: args.iter().map(|arg| arg.to_string()).collect(),
             env: None,
             enabled,
+            sandbox: None,
         };
         type Step = (&'static str, fn(&McpRegistry, Vec<McpServerConfig>), Vec<McpServerConfig>);
         let save = |registry: &McpRegistry, configs| registry.apply_wait(configs, false);
@@ -938,6 +1021,7 @@ mod tests {
             args: args.iter().map(|arg| arg.to_string()).collect(),
             env: None,
             enabled: true,
+            sandbox: None,
         }))
     }
 
@@ -1029,6 +1113,7 @@ mod tests {
             args: vec![],
             env: None,
             enabled: true,
+            sandbox: None,
         }));
         let err = server.start(true).unwrap_err();
         assert!(err.contains("Offline"), "{err}");
