@@ -1,0 +1,73 @@
+# Temporary: finds out why the AppImage sometimes hangs on Fedora. Goes again.
+name: Fedora hang
+on:
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/fedora-hang.yml]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: fedora-hang-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  hang:
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [after-rpm, alone]
+        load: [busy, idle]
+        copy: [1, 2]
+    name: ${{ matrix.how }} ${{ matrix.load }} ${{ matrix.copy }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: linux-packages
+          path: dist
+          run-id: 52802022163
+          github-token: ${{ github.token }}
+      - name: Start it again and again
+        env:
+          HOW: ${{ matrix.how }}
+          LOAD: ${{ matrix.load }}
+        run: |
+          chmod +x dist/Lowerbeam.AppImage
+          cat > inside.sh <<'EOF'
+          export DEBUGINFOD_URLS= DISPLAY=:9 GDK_BACKEND=x11 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+          dnf -q -y install xorg-x11-server-Xvfb dbus-daemon procps-ng gdb /packages/*.rpm > /tmp/install.log 2>&1 || { tail /tmp/install.log; exit 1; }
+          Xvfb :9 -screen 0 1280x900x24 > /dev/null 2>&1 &
+          sleep 1
+          [ "$LOAD" = busy ] && for _ in $(seq 8); do sha256sum /dev/zero & done
+          hangs=0 starts=0 began=$SECONDS
+          start() {
+            local at=$SECONDS
+            dbus-run-session -- "$@" > /tmp/app.log 2>&1 &
+            local app=$!
+            for _ in $(seq 60); do grep -q 'shell_info ok' /tmp/app.log && break; sleep 0.5; done
+            if grep -q 'shell_info ok' /tmp/app.log; then took=$((SECONDS - at)); ok=1; else ok=0; fi
+          }
+          while [ $((SECONDS - began)) -lt 330 ] && [ $hangs -lt 2 ]; do
+            rm -rf /tmp/home /tmp/run; export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/run; mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+            if [ "$HOW" = after-rpm ]; then
+              start lowerbeam; sleep 2; pkill -x lowerbeam; wait "$!" 2>/dev/null
+            fi
+            start /packages/Lowerbeam.AppImage --appimage-extract-and-run
+            starts=$((starts + 1))
+            if [ $ok = 1 ]; then echo "start $starts: ok after $took s"; sleep 1
+            else
+              hangs=$((hangs + 1)); echo "start $starts: HANG"
+              echo "--- log"; cat /tmp/app.log
+              echo "--- programs"; ps -eo pid,ppid,stat,wchan:22,etimes,args --forest | grep -v sha256sum | cut -c1-220
+              for pid in $(pgrep -f 'lowerbeam|WebKit' | sort -n); do
+                comm=$(cat /proc/$pid/comm 2>/dev/null) || continue
+                case $comm in lowerbeam*|WebKit*|MainThread*) echo "--- $pid $comm"; timeout 60 gdb -p "$pid" -batch -ex 'set pagination off' -ex 'thread apply all bt 25' 2>/dev/null | grep -E '^(Thread|#)' | cut -c1-200 | head -150 ;; esac
+              done
+            fi
+            pkill -x lowerbeam; sleep 1; pkill -9 -f 'WebKit|appimage_extracted' ; rm -rf /tmp/appimage_extracted_*
+          done
+          echo "RESULT $HOW $LOAD: $hangs of $starts hung"
+          EOF
+          docker run --rm --init --privileged --security-opt label=disable --shm-size=1g -e HOW -e LOAD \
+            -v "$PWD/dist:/packages:ro" -v "$PWD/inside.sh:/inside.sh:ro" docker.io/library/fedora:latest bash /inside.sh
