@@ -70,5 +70,9 @@ t('keeps the sandbox of a server, and refuses one with a limit it does not know'
   assert.deepEqual(parsed[1]!.sandbox, { folders: [{ path: '/notes', write: false }], internet: false })
   assert.throws(() => mcpServersSchema.parse([{ ...server, sandbox: { folders: [], everything: true } }]))
 })
+t('keeps which tools of a server are switched off', () => {
+  const server = { id: 'notes', name: 'Notes', command: 'notes', args: [], enabled: true, toolsOff: ['write'] }
+  assert.deepEqual(mcpServersSchema.parse([server])[0]!.toolsOff, ['write'])
+})
 
 console.log(`\n${pass} assertions passed`)

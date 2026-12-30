@@ -126,7 +126,8 @@ export const mcpServersSchema = z.array(
         folders: z.array(z.strictObject({ path: z.string().min(1).max(4096), write: z.boolean().default(false) })).max(20).default([]),
         internet: z.boolean().default(false)
       })
-      .optional()
+      .optional(),
+    toolsOff: z.array(z.string().max(1000)).max(1000).optional()
   })
 ).max(20)
 

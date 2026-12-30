@@ -9,7 +9,7 @@
  * llama.cpp is caching.
  */
 
-import type { ToolDefinition } from './types.js'
+import type { McpServerConfig, ToolDefinition } from './types.js'
 import type { StreamedToolCall } from './chatClient.js'
 import { CREATE_FILE } from './chatFiles.js'
 
@@ -88,6 +88,12 @@ export function setServerTools(
     if (!next.includes(name)) next.push(name)
   }
   return next
+}
+
+/** A server's settings with one of its tools switched on or off for every chat. */
+export function withServerTool(config: McpServerConfig, name: string, on: boolean): McpServerConfig {
+  const others = (config.toolsOff ?? []).filter((off) => off !== name)
+  return { ...config, toolsOff: on ? others : [...others, name] }
 }
 
 /**

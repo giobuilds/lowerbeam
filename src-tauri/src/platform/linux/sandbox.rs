@@ -763,6 +763,7 @@ done
             env: Some(env.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect()),
             enabled: true,
             sandbox: Some(McpSandbox { internet: false, folders: vec![folder("notes", false), folder("out", true)] }),
+            ..Default::default()
         }
     }
 

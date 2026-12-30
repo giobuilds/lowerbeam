@@ -36,7 +36,7 @@ const MAX_SAID: u64 = 8 * 1024 * 1024;
 pub const MAX_PAGES: usize = 50;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerConfig {
     pub id: String,
@@ -52,6 +52,16 @@ pub struct McpServerConfig {
     /// the sandbox, as all did before there was one, and reaches what the person can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<McpSandbox>,
+    /// Its tools that are switched off, by the names the server gives them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools_off: Vec<String>,
+}
+
+impl McpServerConfig {
+    fn offers(&self, tool_name: &str) -> bool {
+        let bare = tool_name.strip_prefix(&self.id).and_then(|rest| rest.strip_prefix("__")).unwrap_or(tool_name);
+        !self.tools_off.iter().any(|off| off == bare)
+    }
 }
 
 /// The box of a server. It has a folder of its own, and no network unless given one.
@@ -1086,11 +1096,14 @@ impl McpRegistry {
         }
     }
 
+    /// The tools a model can be offered: of servers that run, those not switched off.
     pub fn tools(&self) -> Vec<ToolDefinition> {
-        self.states()
-            .into_iter()
-            .filter(|state| state.status == "ready")
-            .flat_map(|state| state.tools)
+        let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        servers
+            .iter()
+            .map(|server| (server.saved(), server.state()))
+            .filter(|(_, state)| state.status == "ready")
+            .flat_map(|(config, state)| state.tools.into_iter().filter(move |tool| config.offers(&tool.name)))
             .collect()
     }
 
@@ -1111,6 +1124,14 @@ impl McpRegistry {
             .find(|server| tool_name.starts_with(&format!("{}__", server.config.id)))
             .cloned();
         if let Some(server) = server {
+            // A reply that was under way when it was switched off still has it.
+            if !server.saved().offers(tool_name) {
+                return ToolResult {
+                    ok: false,
+                    summary: "Not run".into(),
+                    content: format!("{tool_name} is switched off, so it was not run. Answer without it."),
+                };
+            }
             return server.call(tool_name, args);
         }
         ToolResult {
@@ -1169,6 +1190,9 @@ pub fn parse_configs(raw: &Value) -> Result<Vec<McpServerConfig>, String> {
                 return Err(format!("mcpServers.{index}.sandbox.folders: length"));
             }
         }
+        if config.tools_off.len() > 1000 || config.tools_off.iter().any(|name| name.len() > 1000) {
+            return Err(format!("mcpServers.{index}.toolsOff: length"));
+        }
         out.push(config);
     }
     Ok(out)
@@ -1214,7 +1238,7 @@ mod windows_tests {
             args: vec!["My Notes".into()],
             env: Some(HashMap::from([("Path".to_string(), format!("{};{}", dir.display(), std::env::var("PATH").unwrap()))])),
             enabled: true,
-            sandbox: None,
+            ..Default::default()
         };
         let server = Arc::new(McpServer::new(config("notes")));
         server.start(false).unwrap();
@@ -1245,7 +1269,7 @@ mod tests {
             args: args.iter().map(|arg| arg.to_string()).collect(),
             env: None,
             enabled,
-            sandbox: None,
+            ..Default::default()
         };
         type Step = (&'static str, fn(&McpRegistry, Vec<McpServerConfig>), Vec<McpServerConfig>);
         let save = |registry: &McpRegistry, configs| registry.apply_wait(configs, false);
@@ -1279,6 +1303,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_tool_that_is_switched_off_is_not_offered_or_run_and_its_server_runs_on() {
+        let base = McpServerConfig {
+            id: "one".into(),
+            name: "One".into(),
+            command: mock_mcp().to_string_lossy().into_owned(),
+            enabled: true,
+            ..Default::default()
+        };
+        let registry = McpRegistry::new(|_| {});
+        let names = || registry.tools().into_iter().map(|tool| tool.label).collect::<Vec<_>>();
+        let pid = || registry.servers.lock().unwrap()[0].pid();
+        registry.apply_wait(vec![base.clone()], false);
+        let (all, running) = (names(), pid());
+        let called = format!("one__{}", all[0]);
+        let runs = || registry.call(&called, &json!({})).summary != "Not run";
+        assert!(runs());
+
+        registry.apply_wait(vec![McpServerConfig { tools_off: vec![all[0].clone()], ..base.clone() }], false);
+        assert_eq!(names(), all[1..]);
+        assert!(!runs());
+        // The window still lists it, to switch it back on.
+        assert_eq!(registry.states()[0].tools.len(), all.len());
+
+        registry.apply_wait(vec![base], false);
+        assert_eq!(names(), all);
+        assert!(runs());
+        assert_eq!(pid(), running, "the server was restarted");
+        registry.shutdown();
+    }
+
     /// The window shows this list and saves it back with one thing changed, so
     /// what it says of a server must be what was saved last.
     #[test]
@@ -1290,7 +1345,7 @@ mod tests {
             args: vec![],
             env: None,
             enabled,
-            sandbox: None,
+            ..Default::default()
         };
         let program = mock_mcp().to_string_lossy().into_owned();
         // Nothing answers there, and a start would say so.
@@ -1339,7 +1394,7 @@ mod tests {
             args: args.iter().map(|arg| arg.to_string()).collect(),
             env: None,
             enabled: true,
-            sandbox: None,
+            ..Default::default()
         }))
     }
 
@@ -1431,7 +1486,7 @@ mod tests {
             args: vec![],
             env: None,
             enabled: true,
-            sandbox: None,
+            ..Default::default()
         }));
         let err = server.start(true).unwrap_err();
         assert!(err.contains("Offline"), "{err}");

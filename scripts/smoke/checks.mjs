@@ -687,6 +687,35 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('mcp.save', configs)
   })
 
+  await check('switches an MCP server and one of its tools off and on in the window', async () => {
+    const press = (label) => waitFor(`the “${label}” switch of the server`, () => page.run((wanted) => {
+      const row = [...document.querySelectorAll('[aria-labelledby="toolsettings-title"] li')].find((li) => li.textContent.startsWith('Mock'))
+      const box = [...(row?.querySelectorAll('label') ?? [])].find((one) => one.textContent.startsWith(wanted))?.querySelector('input:enabled')
+      box?.click()
+      return Boolean(box)
+    }, label))
+    const until = (what, right) => waitFor(what, async () => {
+      const { configs, states } = await page.call('mcp.list')
+      const offered = (await page.call('tools.list')).some((tool) => tool.name === 'mock__echo')
+      return right(states.find((s) => s.id === 'mock').status, configs.find((c) => c.id === 'mock').enabled, offered)
+    })
+    await page.run(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'menu:action', payload: 'tools:configure' }))
+    await press('Enabled')
+    await until('the server to stop', (status, enabled) => status === 'stopped' && !enabled)
+    await press('Enabled')
+    await until('the server to start again', (status, enabled, offered) => status === 'ready' && enabled && offered)
+    await page.run(() => {
+      const row = [...document.querySelectorAll('[aria-labelledby="toolsettings-title"] li')].find((li) => li.textContent.startsWith('Mock'))
+      ;[...row.querySelectorAll('button')].find((button) => button.textContent === 'Show tools').click()
+    })
+    await press('echo')
+    await until('the tool to be switched off', (status, _, offered) => status === 'ready' && !offered)
+    must(!(await page.call('tools.run', 'mock__echo', { text: 'off' }, true)).ok, 'it ran')
+    await press('echo')
+    await until('the tool to be back', (_status, _, offered) => offered)
+    await page.click('Close')
+  })
+
   await check('says so when an MCP server crashes, and starts it again', async () => {
     const { configs } = await page.call('mcp.list')
     const crashed = await page.call('tools.run', 'mock__echo', { text: 'crash' }, true)

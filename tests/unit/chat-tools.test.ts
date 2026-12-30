@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import type { ToolDefinition } from '../../src/shared/types.js'
+import type { McpServerConfig, ToolDefinition } from '../../src/shared/types.js'
 import {
   declaredToolsForReply,
   enabledToolCost,
@@ -8,7 +8,8 @@ import {
   serverToggleState,
   setServerTools,
   toggleToolName,
-  toolTokenCost
+  toolTokenCost,
+  withServerTool
 } from '../../src/shared/chatTools.js'
 
 let n = 0
@@ -106,6 +107,15 @@ console.log('\na reply declares only the tools chosen for that conversation')
 
   assert.deepEqual(declaredToolsForReply(all, chosen, true), [])
   ok('a constrained reply declares no tools')
+}
+
+console.log('A tool of a server is switched off for every chat, and on again')
+{
+  const server: McpServerConfig = { id: 'notes', name: 'Notes', command: 'notes', args: [], enabled: true }
+  const off = withServerTool(withServerTool(server, 'write', false), 'write', false)
+  assert.deepEqual(off, { ...server, toolsOff: ['write'] })
+  assert.deepEqual(withServerTool(withServerTool(off, 'read', false), 'write', true).toolsOff, ['read'])
+  ok('the other tools and settings stay as they were')
 }
 
 console.log(`\n${n} assertions passed`)
