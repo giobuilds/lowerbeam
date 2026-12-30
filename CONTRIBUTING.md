@@ -118,7 +118,8 @@ installer into a temporary folder, has the app do the same things and a coding
 run in the sandbox, and uninstalls it. It takes about two minutes and does show
 a window. It stops where Lowerbeam is already installed. To use an app you just
 built, without installing it, add `-- --app` and the path of its
-`lowerbeam.exe`. `npm run test:app:store` is for the Microsoft Store package.
+`lowerbeam.exe`; `npx tauri build --debug --no-bundle` makes one in a minute.
+`npm run test:app:store` is for the Microsoft Store package.
 
 A check that both systems can pass goes in `checks.mjs`, and runs on both.
 

@@ -34,7 +34,8 @@ if [ "${1:-}" = "--inside" ]; then
     local name=$1; shift
     dbus-run-session -- "$@" > /tmp/app.log 2>&1 &
     local app=$!
-    for _ in $(seq 60); do
+    # A minute: six systems share this computer, and one that is ready goes on at once.
+    for _ in $(seq 120); do
       grep -q 'lowerbeam-bridge shell_info ok' /tmp/app.log && break
       kill -0 "$app" 2>/dev/null || break
       sleep 0.5
@@ -43,7 +44,7 @@ if [ "${1:-}" = "--inside" ]; then
     if grep -q 'lowerbeam-bridge shell_info ok' /tmp/app.log && kill -0 "$app" 2>/dev/null; then
       echo "  ok   $name starts"
     else
-      echo "  FAIL $name does not start"
+      echo "  FAIL $name does not start: $(kill -0 "$app" 2>/dev/null && echo 'nothing after a minute' || echo 'it ended')"
       tail -n 15 /tmp/app.log
       failed=1
     fi

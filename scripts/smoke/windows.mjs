@@ -287,7 +287,8 @@ const processesWhere = (where, env) =>
 /** One data folder, with everything Windows would put elsewhere in the person's profile beside it. */
 class Session extends shared.Session {
   artifacts = artifacts
-  expectedStderr = [/^\s*$/]
+  // WebView2 says the second when the app starts itself again: the window is still there as the process ends.
+  expectedStderr = [/^\s*$/, /Failed to unregister class Chrome_WidgetWin_0\. Error = 1412/]
 
   static async create(name, web, settings) {
     const session = new Session()
