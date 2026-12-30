@@ -20,7 +20,7 @@ export function NetworkBadge(): React.JSX.Element {
 
   const label = view.offline ? 'Offline' : view.active.length > 0 ? view.active.join(' · ') : 'Local'
   const title = view.offline
-    ? 'Offline. Lowerbeam is not checking for updates, downloading, searching, fetching pages, or using MCP servers on the web. A link you open, and an MCP server that runs on this computer, can still reach the internet. Click to allow the app’s own requests again.'
+    ? 'Offline. Lowerbeam is not checking for updates, downloading, searching, fetching pages, or using MCP servers on the web, and an MCP server in the sandbox has no internet. A link you open, commands in Coding that you allowed the network, and an MCP server that runs outside the sandbox, can still reach the internet. Click to allow the app’s own requests again.'
     : view.active.length > 0
       ? `Reaching the internet: ${view.active.join(', ')}. Click to stop.`
       : 'Nothing is leaving this machine. Click to turn Lowerbeam’s own network requests off.'

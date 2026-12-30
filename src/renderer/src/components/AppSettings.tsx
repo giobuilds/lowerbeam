@@ -252,7 +252,7 @@ function Network(): React.JSX.Element {
         <span>
           <span className="block text-sm text-slate-100">Offline</span>
           <span className="block text-[11px] text-muted">
-            Stop every request Lowerbeam makes: update checks, the official llama.cpp build, Hugging Face, web search, pages a model fetches, and MCP servers on the web. A link you open, and an MCP server that runs on this computer, can still reach the internet. The model on this machine is unchanged.
+            Stop every request Lowerbeam makes: update checks, the official llama.cpp build, Hugging Face, web search, pages a model fetches, and MCP servers on the web. An MCP server in the sandbox has no internet either. A link you open, commands in Coding that you allowed the network, and an MCP server that runs outside the sandbox, can still reach the internet. The model on this machine is unchanged.
           </span>
         </span>
       </label>

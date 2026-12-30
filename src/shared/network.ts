@@ -1,8 +1,8 @@
 /**
  * What the window says about the app's own network requests.
  *
- * Loopback to llama.cpp, a link the person opens, and an MCP server they
- * enable are not in this list. Those are not Lowerbeam reaching out.
+ * Loopback to llama.cpp, a link the person opens, and what an MCP server does
+ * outside the sandbox are not in this list: they do not go through Lowerbeam.
  */
 
 export const NET_REASONS = {
@@ -11,7 +11,10 @@ export const NET_REASONS = {
   models: 'Hugging Face',
   search: 'Web search',
   page: 'Fetching a page',
-  profiles: 'Shared profiles'
+  profiles: 'Shared profiles',
+  mcpPackage: 'Downloading an MCP server',
+  mcpUpdate: 'Checking for a new version of an MCP server',
+  mcpServer: 'An MCP server'
 } as const
 
 export type NetReason = keyof typeof NET_REASONS

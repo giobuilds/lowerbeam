@@ -1,8 +1,9 @@
 //! The offline switch and the badge's view of in-flight requests.
 //!
-//! Loopback to llama.cpp, a link the person opens, and an MCP server they
-//! enable are not these requests. Phase 2 persists the switch; later phases
-//! call `hold` while a request of their own is in flight.
+//! Loopback to llama.cpp, a link the person opens, and what an MCP server does
+//! outside the sandbox are not these requests. A call to an MCP server on the
+//! web is, and so is what one in the sandbox sends, since both go through the
+//! app. Each calls `hold` while a request of its own is in flight.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,7 @@ pub enum NetReason {
     Profiles,
     McpPackage,
     McpUpdate,
+    McpServer,
 }
 
 impl NetReason {
@@ -35,6 +37,7 @@ impl NetReason {
             Self::Profiles => "Shared profiles",
             Self::McpPackage => "Downloading an MCP server",
             Self::McpUpdate => "Checking for a new version of an MCP server",
+            Self::McpServer => "An MCP server",
         }
     }
 }
