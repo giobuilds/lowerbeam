@@ -25,7 +25,7 @@ const NOTE: &str = ".delete-all-data";
 const OURS: &[&str] = &[
     "coding", "conversations", "slots", "settings.json", "settings.json.corrupt.bak", "profiles.json",
     "profiles.json.corrupt.bak", "shared-profiles", "profile-hashes.json", "server.json", "router-presets.ini",
-    "router-cache", "llama.cpp", "mcp",
+    "router-cache", "llama.cpp", "mcp", "mcp-packages",
 ];
 
 /// What the Electron version left in the same folder.

@@ -84,7 +84,7 @@ impl Runtime {
         data_dir: PathBuf,
         settings: Arc<SettingsStore>,
         app: AppHandle,
-        network: &NetworkGate,
+        network: &Arc<NetworkGate>,
         profiles: Arc<crate::profiles::ProfileStore>,
     ) -> Self {
         let current = settings.current();
@@ -117,7 +117,7 @@ impl Runtime {
             Some(settings.clone()),
         ));
         let persist_settings = settings.clone();
-        let mcp = Arc::new(crate::mcp::McpRegistry::new(move |configs| persist_mcp_servers(&persist_settings, configs)).keeping_in(data_dir.clone()));
+        let mcp = Arc::new(crate::mcp::McpRegistry::new(move |configs| persist_mcp_servers(&persist_settings, configs)).keeping_in(data_dir.clone(), network.clone()));
         let app_mcp = app.clone();
         let mcp_for_event = mcp.clone();
         mcp.set_listener(Arc::new(move || {

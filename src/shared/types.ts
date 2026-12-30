@@ -560,13 +560,15 @@ export interface McpFolder {
 export interface McpServerState {
   id: string
   name: string
-  status: 'stopped' | 'starting' | 'ready' | 'failed'
+  status: 'stopped' | 'downloading' | 'starting' | 'ready' | 'failed'
   error: string | null
   tools: ToolDefinition[]
   /** What the server calls itself, which may differ from the configured name. */
   serverName: string | null
   /** Recent stderr, where these servers report their problems. */
   log: string[]
+  /** The package a server in the sandbox is run from, at the one version that was downloaded. */
+  package: { name: string; version: string } | null
 }
 
 /**

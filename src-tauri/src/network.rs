@@ -20,6 +20,7 @@ pub enum NetReason {
     Search,
     Page,
     Profiles,
+    McpPackage,
 }
 
 impl NetReason {
@@ -31,6 +32,7 @@ impl NetReason {
             Self::Search => "Web search",
             Self::Page => "Fetching a page",
             Self::Profiles => "Shared profiles",
+            Self::McpPackage => "Downloading an MCP server",
         }
     }
 }

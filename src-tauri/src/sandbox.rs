@@ -127,6 +127,8 @@ pub struct ServerBox<'a> {
     pub data_dir: &'a Path,
     pub folders: &'a [crate::mcp::McpFolder],
     pub internet: bool,
+    /// The package the program is in, which it can read and not change.
+    pub package: Option<&'a Path>,
 }
 
 /// The command that starts a server in its box, to be given pipes and started
