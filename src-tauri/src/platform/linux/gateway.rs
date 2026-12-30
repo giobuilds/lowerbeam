@@ -77,7 +77,7 @@ impl Opening {
         self.info.read_to_string(&mut info).map_err(|e| e.to_string())?;
         let pid = serde_json::from_str::<serde_json::Value>(&info).ok().and_then(|info| info["child-pid"].as_i64()).ok_or("the sandbox did not start")?;
         let listener = listen_in(pid).map_err(|e| e.to_string())?;
-        let gateway = Gateway::serve(listener, blocked, Box::new(note)).map_err(|e| e.to_string())?;
+        let gateway = Gateway::serve(listener, crate::web::refused_address, Box::new(note)).map_err(|e| e.to_string())?;
         self.go.write_all(b"1").map_err(|e| e.to_string())?;
         Ok(gateway)
     }
@@ -182,29 +182,6 @@ fn receive(from: RawFd) -> Option<OwnedFd> {
 }
 
 // ------------------------------------------------- what it lets through
-
-/// Why a server in the box may not reach `ip`, or None. Beside the addresses
-/// that are private everywhere, those on a network this computer is part of:
-/// with IPv6 the devices at home have public ones.
-fn blocked(ip: IpAddr) -> Option<&'static str> {
-    crate::web::blocked_address(ip).or_else(|| on_one_of(ip, &super::network::own_networks()).then_some("on the local network"))
-}
-
-fn on_one_of(ip: IpAddr, networks: &[(IpAddr, u32)]) -> bool {
-    let ip = match ip.to_canonical() {
-        IpAddr::V6(v6) => crate::web::embedded_ipv4(v6).map_or(IpAddr::V6(v6), IpAddr::V4),
-        v4 => v4,
-    };
-    networks.iter().any(|(own, prefix)| {
-        ip == *own
-            || *prefix > 0
-                && match (ip, own) {
-                    (IpAddr::V4(a), IpAddr::V4(b)) => (a.to_bits() ^ b.to_bits()).leading_zeros() >= *prefix,
-                    (IpAddr::V6(a), IpAddr::V6(b)) => (a.to_bits() ^ b.to_bits()).leading_zeros() >= *prefix,
-                    _ => false,
-                }
-    })
-}
 
 /// Open while it is kept. Dropping it ends every connection through it.
 pub struct Gateway {
@@ -435,7 +412,7 @@ mod tests {
     #[test]
     fn this_computer_and_the_local_network_are_refused_however_they_are_written() {
         let port = site();
-        let (_gateway, at, notes) = gateway(blocked);
+        let (_gateway, at, notes) = gateway(crate::web::refused_address);
         for host in ["127.0.0.1", "localhost", "127.1", "2130706433", "0x7f000001", "0.0.0.0", "[::1]", "[::ffff:127.0.0.1]", "[::]", "192.168.1.1", "10.0.0.1", "169.254.169.254", "[fe80::1]", "[fd00::1]"] {
             for request in [format!("CONNECT {host}:{port} HTTP/1.1\r\n\r\n"), format!("GET http://{host}:{port}/ HTTP/1.1\r\n\r\n")] {
                 let said = ask(at, &request);
@@ -446,18 +423,6 @@ mod tests {
             assert!(ask(at, &format!("CONNECT {own}:{port} HTTP/1.1\r\n\r\n")).starts_with("HTTP/1.1 403"), "{own}");
         }
         assert!(notes.lock().unwrap()[0].contains("127.0.0.1"), "the server's output says why");
-    }
-
-    #[test]
-    fn public_addresses_on_a_network_of_this_computer_are_local() {
-        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-        let networks = [(ip("2a01:4f8:1:2::10"), 64), (ip("198.41.0.4"), 24), (ip("203.0.114.9"), 0)];
-        for local in ["2a01:4f8:1:2::10", "2a01:4f8:1:2:ffff::1", "198.41.0.200", "::ffff:198.41.0.200", "64:ff9b::198.41.0.200", "203.0.114.9"] {
-            assert!(on_one_of(ip(local), &networks), "{local}");
-        }
-        for public in ["2a01:4f8:1:3::10", "198.41.1.4", "1.1.1.1", "2606:4700::1111"] {
-            assert!(!on_one_of(ip(public), &networks), "{public}");
-        }
     }
 
     #[test]

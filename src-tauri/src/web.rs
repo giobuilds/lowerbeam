@@ -105,6 +105,31 @@ fn blocked_v4(ip: Ipv4Addr) -> Option<&'static str> {
     }
 }
 
+/// Why nothing the app reads for the model may come from `ip`, or None. Beside
+/// the addresses that are private everywhere, those on a network this computer
+/// is part of: with IPv6 the devices at home have public ones.
+pub fn refused_address(ip: IpAddr) -> Option<&'static str> {
+    blocked_address(ip).or_else(|| on_one_of(ip, &crate::platform::network::own_networks()).then_some("on the local network"))
+}
+
+/// Whether `ip` is in one of `networks`, each an address and how many of its
+/// first bits are the network's. With no such bits it stands for itself alone.
+fn on_one_of(ip: IpAddr, networks: &[(IpAddr, u32)]) -> bool {
+    let ip = match ip.to_canonical() {
+        IpAddr::V6(v6) => embedded_ipv4(v6).map_or(IpAddr::V6(v6), IpAddr::V4),
+        v4 => v4,
+    };
+    networks.iter().any(|(own, prefix)| {
+        ip == *own
+            || *prefix > 0
+                && match (ip, own) {
+                    (IpAddr::V4(a), IpAddr::V4(b)) => (a.to_bits() ^ b.to_bits()).leading_zeros() >= *prefix,
+                    (IpAddr::V6(a), IpAddr::V6(b)) => (a.to_bits() ^ b.to_bits()).leading_zeros() >= *prefix,
+                    _ => false,
+                }
+    })
+}
+
 /// The IPv4 address a NAT64 or 6to4 address carries, or None for any other.
 pub fn embedded_ipv4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
     let w = ip.segments();
@@ -136,12 +161,12 @@ pub fn private_host_reason_with(url: &str, resolve: &dyn Fn(&str) -> Vec<IpAddr>
         return None;
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return blocked_address(ip).map(str::to_string);
+        return refused_address(ip).map(str::to_string);
     }
     if host == "localhost" || host.ends_with(".localhost") {
         return Some("on this computer".into());
     }
-    resolve(&host).into_iter().find_map(blocked_address).map(str::to_string)
+    resolve(&host).into_iter().find_map(refused_address).map(str::to_string)
 }
 
 // ---------------------------------------------------------------- fetching
@@ -162,11 +187,11 @@ pub struct PageResult {
 /// truncating leaves the model reasoning about half a document without
 /// knowing it.
 pub fn fetch_page(url: &str, limits: &Limits) -> Result<PageResult, String> {
-    fetch_page_with(url, limits, &|ip| blocked_address(ip))
+    fetch_page_with(url, limits, &refused_address)
 }
 
 /// `blocked` decides which addresses are refused. Tests stand a loopback
-/// address in for "public" with it; the tool itself always uses `blocked_address`.
+/// address in for "public" with it; the tool itself always uses `refused_address`.
 pub fn fetch_page_with(
     url: &str,
     limits: &Limits,
@@ -852,6 +877,31 @@ mod tests {
     fn public_addresses_beside_those_ranges_are_not() {
         for address in ["1.1.1.1", "172.32.0.1", "172.15.255.255", "100.128.0.1", "100.63.255.255", "8.8.8.8", "198.20.0.1", "2606:4700::1111"] {
             assert_eq!(blocked_address(ip(address)), None, "{address}");
+        }
+    }
+
+    #[test]
+    fn public_addresses_on_a_network_of_this_computer_are_local() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let networks = [(ip("2a01:4f8:1:2::10"), 64), (ip("198.41.0.4"), 24), (ip("203.0.114.9"), 0)];
+        for local in ["2a01:4f8:1:2::10", "2a01:4f8:1:2:ffff::1", "198.41.0.200", "::ffff:198.41.0.200", "64:ff9b::198.41.0.200", "203.0.114.9"] {
+            assert!(on_one_of(ip(local), &networks), "{local}");
+        }
+        for public in ["2a01:4f8:1:3::10", "198.41.1.4", "1.1.1.1", "2606:4700::1111"] {
+            assert!(!on_one_of(ip(public), &networks), "{public}");
+        }
+    }
+
+    /// Whatever this computer's own addresses are, public ones among them.
+    #[test]
+    fn this_computers_own_addresses_are_refused() {
+        let own = crate::platform::network::own_networks();
+        assert!(own.iter().any(|(ip, _)| ip.is_loopback()), "{own:?}");
+        for (ip, _) in own {
+            assert!(refused_address(ip).is_some(), "{ip}");
+            let host = if ip.is_ipv6() { format!("[{ip}]") } else { ip.to_string() };
+            assert!(fetch_page(&format!("http://{host}:9/"), &DEFAULT_LIMITS).unwrap_err().contains("was not fetched"), "{ip}");
+            assert!(private_host_reason(&format!("http://{host}/")).is_some(), "{ip}");
         }
     }
 
