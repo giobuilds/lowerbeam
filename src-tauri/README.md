@@ -25,8 +25,15 @@ fails when a `cfg(windows)` or `cfg(unix)` appears outside the folder, or when
 a program is started without `process::command`. Tests may still ask.
 
 To change one system, change its folder. To add something both need, add the
-function to both. A pull request is compiled and tested on both, and the Linux
-packages are started on each distribution the main README names.
+function to both. A pull request is tested on the system whose folder it
+changes, and on both when it changes anything they share. The Linux packages are
+then started on each distribution the main README names.
+
+Tests of the shared code run on both. What they need from a system is in its
+`testing.rs`: a stand-in for llama.cpp, one for an MCP server, a program that
+waits, a file that cannot be replaced. The stand-ins are in `tests/fixtures/`,
+as `.sh` for Linux and `.mjs` for Windows. They answer alike, so what one
+learns the other must too.
 
 ## Fedora (GNOME on Wayland)
 
@@ -90,6 +97,9 @@ things are different from Linux:
   environment variables you have saved in Windows. If you keep keys or tokens
   there, commands can read them.
 - Git Bash does not start in the sandbox, and Rust projects cannot be linked.
+- Where large PowerShell modules are installed for everyone, such as those for
+  Azure, a command that does not exist is refused only after PowerShell has read
+  them all, which can take a minute.
 - Vite and Vitest write to `node_modules` to load their config, which is
   read-only. They work with `--configLoader runner`.
 - Where packages are links, as with pnpm and workspaces, some programs cannot

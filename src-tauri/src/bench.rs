@@ -354,7 +354,6 @@ fn run_one(program: &Path, args: &[String], offset: u32, child_slot: &Mutex<Opti
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
     use std::time::{Duration, Instant};
 
     fn request(cache_types: &[&str]) -> BenchRequest {
@@ -409,20 +408,19 @@ mod tests {
         assert_eq!(last_line("ggml_init: x\n0.01.002 E failed to load model\n"), "failed to load model");
     }
 
-    #[cfg(unix)]
     /// A stand-in `llama` that prints progress, then rows, the way llama-bench does.
     #[test]
     fn a_sweep_runs_reports_progress_and_hands_its_results_on() {
         let dir = std::env::temp_dir().join(format!("lowerbeam-bench-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let fake = dir.join("llama");
-        std::fs::write(
-            &fake,
-            "#!/bin/sh\necho 'llama-bench: benchmark 1/2: generation run 1/1' >&2\necho 'llama-bench: benchmark 2/2: generation run 1/1' >&2\necho '[{\"n_gpu_layers\":99,\"n_prompt\":0,\"n_gen\":128,\"avg_ts\":40.0}]'\n",
-        )
-        .unwrap();
-        crate::perms::set_mode(&fake, 0o755).unwrap();
+        let row = r#"[{"n_gpu_layers":99,"n_prompt":0,"n_gen":128,"avg_ts":40.0}]"#;
+        let progress = |n: u8| format!("llama-bench: benchmark {n}/2: generation run 1/1");
+        let fake = crate::platform::testing::script(
+            &dir.join("llama"),
+            &format!("echo '{}' >&2\necho '{}' >&2\necho '{row}'", progress(1), progress(2)),
+            &format!("echo {}>&2\necho {}>&2\necho {row}", progress(1), progress(2)),
+        );
         let runner = BenchRunner::new();
         let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
         let handed = Arc::new(Mutex::new(None::<usize>));

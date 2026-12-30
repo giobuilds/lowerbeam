@@ -9,14 +9,12 @@
 # the passphrase is GPG_PASSPHRASE. A tag with either secret missing is not
 # published.
 #
-# On a pull request that touches packaging or the release scripts, the same
-# job builds without publishing and keeps the packages as workflow artifacts,
-# so the release path is exercised before a tag ever depends on it. CI already
-# typechecks, runs the unit tier and tests the Tauri shell on every pull
-# request, so the dry run does not repeat those. CHANGELOG.md is not a
-# trigger: every pull request adds a line, and a changelog-only edit cannot
-# change the packages. The notes parser is covered by the unit tier, and a
-# tag still refuses a version with no changelog section.
+# On a pull request that touches the release scripts or this file, the same job
+# builds without publishing and keeps the packages as workflow artifacts, so
+# the release path is exercised before a tag ever depends on it. CI typechecks,
+# tests, builds these same packages and starts them on the same systems on
+# every pull request that can change them, and makes the release notes of the
+# changelog. So nothing else starts a dry run, and it does not repeat the tests.
 #
 # workflow_dispatch runs only the signing rehearsal: a throwaway key, exported
 # armoured and with a passphrase, then imported and used to sign dummy
@@ -33,20 +31,10 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release.yml
-      - src-tauri/tauri.conf.json
-      - src-tauri/Cargo.toml
-      - src-tauri/Cargo.lock
-      - src-tauri/build.rs
-      - src-tauri/capabilities/**
-      - src-tauri/icons/**
-      - resources/**
-      - package.json
-      - package-lock.json
       - scripts/release.mjs
       - scripts/npm.mjs
       - scripts/checksums.mjs
       - scripts/sign-release.sh
-      - scripts/start-packages.sh
       - release-signing-key.asc
 
 # Pull requests cancel a superseded dry run. A tag publish is never cancelled.
@@ -77,9 +65,12 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # The one CI keeps of main. A tag's own would be of use to nothing else.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: linux
+          save-if: false
 
       - name: The tag is a release of main, of this version, with its notes
         if: startsWith(github.ref, 'refs/tags/')
@@ -143,6 +134,9 @@ jobs:
       - name: Test the Tauri shell
         if: startsWith(github.ref, 'refs/tags/')
         working-directory: src-tauri
+        env:
+          # A box that fails to start here is a failure, not a skipped test.
+          LOWERBEAM_REQUIRE_SANDBOX: '1'
         run: cargo test
 
       # Built either way, and not published yet: a tag signs the checksums
@@ -201,12 +195,6 @@ jobs:
       - name: Checksums for the dry run
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: node scripts/checksums.mjs dist
-
-      # What the notes would say for the version in package.json, so a PR that
-      # breaks the changelog finds out before a tag does.
-      - name: Release notes, as they would be
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-        run: node scripts/release.mjs notes "$(node -p "require('./package.json').version")"
 
       - name: Keep the packages from a dry run
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}

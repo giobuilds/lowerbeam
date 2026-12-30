@@ -517,26 +517,16 @@ fn basename(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::BinaryInfo;
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
-
-    fn fake_llama() -> PathBuf {
-        let mut path = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        path.push("tests/fixtures/fake-llama.sh");
-        let mut perms = fs::metadata(&path).unwrap().permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&path, perms).unwrap();
-        path
-    }
 
     fn binary() -> BinaryInfo {
         BinaryInfo {
-            path: fake_llama().to_string_lossy().into_owned(),
+            path: crate::platform::testing::fake_llama().to_string_lossy().into_owned(),
             kind: "unified".into(),
             argv_prefix: vec!["serve".into()],
             version: "test".into(),
@@ -812,7 +802,7 @@ mod tests {
         let settings = SettingsStore::open(crate::paths::settings_path(&dir));
         assert_eq!(
             settings.current()["lastProject"].as_str().map(Path::new),
-            Some(fs::canonicalize(&project).unwrap().as_path())
+            Some(crate::paths::shown(&fs::canonicalize(&project).unwrap()).as_path())
         );
         assert!(!dir.join("server.json").exists());
         let _ = fs::remove_dir_all(project.clone());

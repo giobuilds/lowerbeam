@@ -21,3 +21,5 @@ pub mod random;
 pub mod sandbox;
 pub mod shell;
 pub mod signals;
+#[cfg(test)]
+pub mod testing;

@@ -943,23 +943,18 @@ mod tests {
         assert_eq!(fs::read_to_string(f.base.join("copy.undo/record.json")).unwrap(), "{ cut off", "never replaced");
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_failed_write_leaves_the_project_and_the_record_as_they_were() {
         let f = Fixture::new(&[("a", "a\n"), ("sub/b", "b\n")]);
         f.run_writes("a", "a2\n");
         f.run_writes("sub/b", "b2\n");
-        crate::perms::set_mode(f.project.join("sub"), 0o555).unwrap();
-        // Root writes anywhere, so there is no failure to see.
-        let refused = File::create(f.project.join("sub/probe")).is_err();
+        let Some(held) = crate::platform::testing::hold(&f.project.join("sub/b")) else { return };
         let result = f.ws.apply().unwrap();
-        crate::perms::set_mode(f.project.join("sub"), 0o755).unwrap();
-        if refused {
-            assert_eq!((result.applied.clone(), left_alone(&result)), (vec!["a".to_string()], vec!["sub/b"]));
-            assert_eq!(f.read("sub/b"), "b\n");
-            assert_eq!(f.originals(), 1, "only a's");
-            assert_eq!(f.ws.undo().unwrap().applied, vec!["a".to_string()]);
-        }
+        drop(held);
+        assert_eq!((result.applied.clone(), left_alone(&result)), (vec!["a".to_string()], vec!["sub/b"]));
+        assert_eq!(f.read("sub/b"), "b\n");
+        assert_eq!(f.originals(), 1, "only a's");
+        assert_eq!(f.ws.undo().unwrap().applied, vec!["a".to_string()]);
     }
 
     #[test]

@@ -1,17 +1,22 @@
-# Every push to main and every pull request: types, the unit tier, a build,
-# and an audit of what ships, on the oldest Node the tooling supports and on
-# the one it is developed on. Weekly as well, so a new advisory surfaces
-# without waiting for a change. The Tauri shell is checked the same way:
-# WebKitGTK 4.1, a Rust toolchain at or above src-tauri/Cargo.toml's
-# rust-version, the renderer build, then cargo check and cargo test, then
-# the AppImage, RPM and deb, and last the built app itself, started on a
-# virtual display and used (scripts/smoke.mjs). Those packages are then started
-# on each distribution the README names. On Windows, the types, the unit
-# tier and the Rust tests again, then the installer, which is run, and the app
-# it installs used (scripts/smoke-windows.mjs), and the same for the Microsoft
-# Store package (scripts/msix.mjs). Cargo's registry and dependency artifacts are
-# cached between runs. A pull request that touches only docs or tests skips
-# the Tauri jobs: those files cannot change the shell or the packages.
+# Every push to main and every pull request, and weekly, so a new advisory
+# surfaces without waiting for a change.
+#
+#   check            the window's code: types, unit tests, a build, what ships
+#   linux            the Rust tests, the packages, and the built app used
+#   distributions    those packages started on each system the README names
+#   windows tests    the Rust tests
+#   windows          the installer and the Microsoft Store package
+#   windows app      both installed, used and removed
+#   windows 11       what needs the sandbox, which only that Windows has
+#
+# The two systems have code, tests and scripts of their own, and a pull request
+# is tested on those it can reach: scripts/ci-paths.mjs says which. One that
+# touches only docs or unit tests is in no package, and gets `check` alone.
+# main and the weekly run do everything.
+#
+# What the app is asked to do is the same on both (scripts/smoke/checks.mjs).
+# Cargo's dependencies are cached by main alone: a pull request reads that
+# cache, and one of its own would push main's out and be of use to nobody else.
 name: CI
 
 on:
@@ -30,43 +35,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Pull requests only. Push and the weekly run always take the Tauri jobs.
-  changes:
+  paths:
     name: paths
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      tauri: ${{ steps.filter.outputs.tauri }}
+      linux: ${{ steps.filter.outputs.linux }}
+      windows: ${{ steps.filter.outputs.windows }}
     steps:
+      # A pull request is checked out as its merge with main, so the first
+      # parent is the main it was merged into.
       - uses: actions/checkout@v5
+        if: github.event_name == 'pull_request'
         with:
-          fetch-depth: 0
+          fetch-depth: 2
 
       - id: filter
-        name: Decide whether the Tauri jobs need to run
-        env:
-          BASE_REF: ${{ github.base_ref }}
+        name: Decide which systems to test
         run: |
-          # pull_request checkouts are the merge commit, so the first parent is
-          # the base GitHub actually merged against. pull_request.base.sha can
-          # lag behind main and would then count unrelated files from main.
-          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
-            git diff --name-only HEAD^1 HEAD > changed.txt
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only HEAD^1 HEAD | tee changed.txt
+            node scripts/ci-paths.mjs < changed.txt | tee -a "$GITHUB_OUTPUT"
           else
-            git diff --name-only "origin/${BASE_REF}...HEAD" > changed.txt
+            printf 'linux=true\nwindows=true\n' | tee -a "$GITHUB_OUTPUT"
           fi
-          echo 'Changed files:'
-          cat changed.txt
-          tauri=false
-          while IFS= read -r file; do
-            case "$file" in
-              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|scripts/start-packages.sh|scripts/smoke-windows.mjs|scripts/msix.mjs|scripts/tiny-model.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
-                tauri=true
-                ;;
-            esac
-          done < changed.txt
-          echo "tauri=${tauri}" >> "$GITHUB_OUTPUT"
 
   check:
     strategy:
@@ -85,31 +77,22 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
 
-      # The sandbox suites run commands in bubblewrap. Ubuntu's runners ship
-      # with unprivileged user namespaces restricted by AppArmor, which
-      # bubblewrap needs; lifting that here means those suites run for real
-      # instead of failing or being skipped.
-      - name: Install bubblewrap
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
+      - run: npm run tauri:frontend
       # Both trees: --omit=dev alone never sees every package the renderer ships.
       - run: npm run audit:deps
         if: matrix.node == '24'
+      # So a pull request that breaks the changelog finds out before a tag does.
+      - name: Release notes, as they would be
+        if: matrix.node == '24'
+        run: node scripts/release.mjs notes "$(node -p "require('./package.json').version")"
 
-  tauri:
-    name: tauri
-    needs: changes
-    if: >-
-      always() && !cancelled() &&
-      (needs.changes.result == 'skipped' ||
-       (needs.changes.result == 'success' && needs.changes.outputs.tauri == 'true'))
+  linux:
+    name: linux
+    needs: paths
+    if: needs.paths.outputs.linux == 'true'
     # Named, not latest: as in release.yml, for the glibc the AppImage needs.
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -123,11 +106,16 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      # release.yml reads this one too.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          shared-key: linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Install WebKitGTK 4.1
+      # Ubuntu's runners keep unprivileged programs from making user namespaces,
+      # which bubblewrap needs. Lifted, so the sandbox tests run for real.
+      - name: Install WebKitGTK 4.1 and bubblewrap
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq \
@@ -145,24 +133,20 @@ jobs:
             bubblewrap \
             dbus-daemon \
             xvfb
-          # As in the check job: lets bubblewrap start, so the sandbox tests run for real.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - run: npm ci
+      # The Rust side has the built window inside, its tests too.
       - run: npm run tauri:frontend
 
-      - name: Check and test the Tauri shell
+      - name: Test the Rust side
         working-directory: src-tauri
         env:
           # A box that fails to start here is a failure, not a skipped test.
           LOWERBEAM_REQUIRE_SANDBOX: '1'
-        run: |
-          rustc --version
-          python3 -c 'import subprocess; v=subprocess.check_output(["rustc","--version"],text=True).split()[1]; parts=tuple(int(x) for x in v.split(".")[:2]); assert parts>=(1,92), v; print("rustc", v, "meets Cargo.toml rust-version 1.92")'
-          cargo check
-          cargo test
+        run: cargo test
 
-      - name: Build the Tauri packages
+      - name: Build the packages
         run: npm run tauri:build
 
       - name: Use the built app
@@ -197,8 +181,7 @@ jobs:
   # built on may not open on another.
   distributions:
     name: distributions
-    needs: tauri
-    if: always() && needs.tauri.result == 'success'
+    needs: linux
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -214,16 +197,12 @@ jobs:
           chmod +x dist/Lowerbeam.AppImage
           scripts/start-packages.sh dist
 
-  # Nothing here is released: the installer is kept for a week, to try.
-  windows:
-    name: windows
-    needs: changes
-    if: >-
-      always() && !cancelled() &&
-      (needs.changes.result == 'skipped' ||
-       (needs.changes.result == 'success' && needs.changes.outputs.tauri == 'true'))
+  windows-tests:
+    name: windows tests
+    needs: paths
+    if: needs.paths.outputs.windows == 'true'
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 30
     defaults:
       run:
         # PowerShell, the default here, reads some of these lines differently.
@@ -241,17 +220,59 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - run: npm ci
-      - run: npm run typecheck
       - run: npm test
       - run: npm run tauri:frontend
 
-      # Where this Windows lacks the sandbox of Coding's run mode, its tests are
-      # skipped. The app test below says whether it has it.
-      - name: Test the Tauri shell
+      # This is Windows Server, which lacks the sandbox of Coding's run mode. Its
+      # nine tests say so and pass here. They are run in `windows 11`.
+      - name: Test the Rust side
         working-directory: src-tauri
         run: cargo test
+
+      - name: Set the test program aside
+        working-directory: src-tauri
+        run: |
+          program=$(cargo test --lib --no-run --message-format=json | jq -r 'select(.profile.test and .executable) | .executable' | tr -d '\r')
+          mkdir ../rust-tests
+          cp "$(cygpath -u "$program")" ../rust-tests/lowerbeam-tests.exe
+
+      - name: Keep the test program for Windows 11
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-rust-tests
+          path: rust-tests/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Nothing here is released: the installer is kept for a week, to try.
+  windows:
+    name: windows
+    needs: paths
+    if: needs.paths.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: npm ci
 
       - name: Build the installer
         run: npm run tauri:build
@@ -263,15 +284,6 @@ jobs:
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 7
-
-      # New, so it does not decide the result yet: a failure is a warning on the
-      # run and an artifact to look at. Remove continue-on-error once it has
-      # passed 10 to 20 runs in a row.
-      - name: Install and use the app
-        id: smoke
-        continue-on-error: true
-        timeout-minutes: 5
-        run: npm run test:app:windows -- --artifacts smoke-artifacts
 
       # The app is the one built above. It is not signed: the Store does that.
       - name: Make the Microsoft Store package
@@ -285,22 +297,100 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # New, so it does not decide the result yet either.
-      - name: Install and use the Microsoft Store package
-        id: store
-        continue-on-error: true
-        timeout-minutes: 5
-        run: npm run test:app:store -- --artifacts smoke-artifacts/store
+  windows-app:
+    name: windows app
+    needs: windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
 
-      - name: Say that an app test failed
-        if: steps.smoke.outcome == 'failure' || steps.store.outcome == 'failure'
-        run: echo "::warning title=Windows app smoke test failed::See the two “Install and use” steps and the windows-smoke-artifacts download."
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-installer
+          path: packages
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-store-package
+          path: packages
+
+      - name: Install and use the app
+        timeout-minutes: 8
+        run: npm run test:app:windows -- --artifacts smoke-artifacts packages/*-setup.exe
+
+      - name: Install and use the Microsoft Store package
+        if: success() || failure()
+        timeout-minutes: 5
+        run: npm run test:app:store -- --artifacts smoke-artifacts/store packages/*.msix
 
       - name: Keep the screenshot and stderr of a failed app test
-        if: steps.smoke.outcome == 'failure' || steps.store.outcome == 'failure'
+        if: failure()
         uses: actions/upload-artifact@v5
         with:
           name: windows-smoke-artifacts
+          path: smoke-artifacts/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The only Windows 11 that GitHub has is one for Arm. It runs what was built
+  # for other computers too, so the test program and the installer are those of
+  # the jobs above. Here a missing sandbox is a failure, not a skipped test.
+  windows-11:
+    name: windows 11
+    needs: [windows-tests, windows]
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    env:
+      LOWERBEAM_REQUIRE_SANDBOX: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-rust-tests
+          path: rust-tests
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: windows-installer
+          path: packages
+
+      # GitHub adds modules for Azure, AWS and SQL Server. PowerShell reads all of
+      # them before it says that there is no such command, which takes it longer
+      # here than a command may take.
+      - name: Set GitHub's PowerShell modules aside
+        run: mv '/c/Program Files/WindowsPowerShell/Modules' '/c/Program Files/WindowsPowerShell/Set aside'
+
+      - name: Test the sandbox and the coding runs in it
+        working-directory: src-tauri
+        timeout-minutes: 8
+        run: ../rust-tests/lowerbeam-tests.exe sandbox coding
+
+      - name: Install the app and have it do a coding run
+        if: success() || failure()
+        timeout-minutes: 5
+        run: npm run test:app:windows -- --sandbox --artifacts smoke-artifacts packages/*-setup.exe
+
+      - name: Keep the screenshot and stderr of a failed app test
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: windows-11-smoke-artifacts
           path: smoke-artifacts/
           if-no-files-found: ignore
           retention-days: 7

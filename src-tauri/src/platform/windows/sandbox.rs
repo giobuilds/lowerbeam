@@ -415,6 +415,13 @@ fn environment(home: &Path, tools: Option<&Path>) -> Vec<(String, String)> {
     let mut seen = BTreeSet::new();
     path.retain(|dir| seen.insert(text(dir).trim_end_matches('\\').to_lowercase()));
     out.push(("PATH".into(), path.iter().map(|dir| text(dir)).collect::<Vec<_>>().join(";")));
+    // PowerShell looks through these for each command it has not used yet, and in there it starts
+    // knowing none. By default its own come last, after those of Azure or SQL Server, which can take
+    // it a minute.
+    let modules = |root: &Path| text(&root.join(r"WindowsPowerShell\Modules"));
+    let own = text(&system.join(r"System32\WindowsPowerShell\v1.0\Modules"));
+    let added = std::env::var_os("ProgramFiles").map(|root| modules(Path::new(&root)));
+    out.push(("PSModulePath".into(), std::iter::once(own).chain(added).collect::<Vec<_>>().join(";")));
     out
 }
 
@@ -975,6 +982,14 @@ mod tests {
             assert_eq!((&alone.lent, &alone.bin), (&dir.join("node.exe"), dir));
             assert!(alone.note.contains("the program alone"), "{}", alone.note);
         }
+    }
+
+    #[test]
+    fn powershell_looks_for_a_command_in_its_own_modules_first() {
+        let variables = environment(Path::new(r"C:\box"), None);
+        let (_, modules) = variables.iter().find(|(name, _)| name == "PSModulePath").unwrap();
+        let first = modules.split(';').next().unwrap();
+        assert!(Path::new(first).join("Microsoft.PowerShell.Utility").is_dir(), "{modules}");
     }
 
     #[test]

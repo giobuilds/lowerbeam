@@ -1,79 +1,23 @@
-#!/usr/bin/env node
 /**
- * Runs the built app and checks that it works: `npm run test:app`.
- *
- * The unit suites check the window and the Rust side apart. This starts the
- * real binary, clicks in the real window and calls commands through
- * `window.llama`, so a command that hangs, an argument the two sides name
- * differently or a tab that does not paint fails here.
- *
- *   node scripts/smoke.mjs [--artifacts dir] [path to the binary]
- *
- * Needs Linux with Xvfb, dbus-daemon, bubblewrap, git and python3. With mutter
- * it also starts the app on a Wayland desktop. It opens no window on your
- * desktop, uses a temporary data folder, and talks only to the stand-ins it
- * starts on this machine: a fake llama.cpp, an MCP server and a web server.
- * On a failure, `--artifacts` keeps a screenshot and the app's stderr.
+ * What the app is asked to do on every system it runs on, and what the tests
+ * of each system need for that. linux.mjs and windows.mjs start the app, reach
+ * into its window and answer for the desktop, each in its own way; what is
+ * checked is the same, so it is written once.
  */
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
-import { chmod, copyFile, mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { existsSync, readFileSync } from 'node:fs'
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createServer as createSocket } from 'node:net'
-import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const fixtures = join(repo, 'src-tauri/tests/fixtures')
-const args = process.argv.slice(2)
-const flag = args.indexOf('--artifacts')
-const artifacts = flag >= 0 ? resolve(args.splice(flag, 2)[1] ?? 'smoke-artifacts') : null
-const binary = resolve(args[0] ?? join(repo, 'src-tauri/target/release/lowerbeam'))
+export const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+export const fixtures = join(repo, 'src-tauri/tests/fixtures')
 
-// Files made here stand for the app's own, which only their owner can read.
-process.umask(0o077)
-
-/** Stderr that says something about a headless session, not about the app. */
-const EXPECTED_STDERR = [/^\s*$/, /a11y bus/, /atspi registered event listeners/]
-
-/** A bus that starts no services, so no desktop portal or keyring joins in. */
-const BUS = (folder) => `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
-  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
-<busconfig>
-  <type>session</type>
-  <listen>unix:dir=${folder}</listen>
-  <policy context="default"><allow user="*"/><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy>
-</busconfig>`
-
-/** Ask every Lowerbeam window on the display to close, as its title bar's button does. */
-const CLOSE_WINDOW = `
-import ctypes as c
-x = c.CDLL('libX11.so.6')
-x.XOpenDisplay.restype = c.c_void_p
-x.XDefaultRootWindow.restype = x.XInternAtom.restype = c.c_ulong
-class Message(c.Structure):
-    _fields_ = [('type', c.c_int), ('serial', c.c_ulong), ('sent', c.c_int), ('display', c.c_void_p),
-                ('window', c.c_ulong), ('kind', c.c_ulong), ('format', c.c_int), ('data', c.c_long * 5)]
-class Event(c.Union):
-    _fields_ = [('message', Message), ('pad', c.c_long * 24)]
-d = c.c_void_p(x.XOpenDisplay(None))
-atom = lambda name: x.XInternAtom(d, name, 0)
-a, b, n, windows = c.c_ulong(), c.c_ulong(), c.c_uint(), c.POINTER(c.c_ulong)()
-x.XQueryTree(d, c.c_ulong(x.XDefaultRootWindow(d)), c.byref(a), c.byref(b), c.byref(windows), c.byref(n))
-for window in windows[:n.value]:
-    name = c.c_char_p()
-    x.XFetchName(d, c.c_ulong(window), c.byref(name))
-    if (name.value or b'').startswith(b'Lowerbeam'):
-        event = Event()
-        event.message = Message(33, 0, 1, d, window, atom(b'WM_PROTOCOLS'), 32, (c.c_long * 5)(atom(b'WM_DELETE_WINDOW')))
-        x.XSendEvent(d, c.c_ulong(window), 0, c.c_long(0), c.byref(event))
-x.XSync(d, 0)
-`
-
-const LAUNCH = {
+export const LAUNCH = {
   modelPath: '/fake/model.gguf',
   autoFit: false,
   gpuLayers: 0,
@@ -92,11 +36,11 @@ const LAUNCH = {
 
 // ---------------------------------------------------------------- helpers
 
-function must(ok, why) {
+export function must(ok, why) {
   if (!ok) throw new Error(typeof why === 'string' ? why : JSON.stringify(why))
 }
 
-async function waitFor(what, fn, timeoutMs = 20000) {
+export async function waitFor(what, fn, timeoutMs = 20000) {
   const start = Date.now()
   let last
   while (Date.now() - start < timeoutMs) {
@@ -112,30 +56,21 @@ async function waitFor(what, fn, timeoutMs = 20000) {
   throw new Error(`${what}: nothing after ${timeoutMs / 1000} s${last ? ` (${last.message})` : ''}`)
 }
 
-const cleanups = []
-/** Start a helper program that ends with this script. */
-function helper(command, argv, options) {
-  const child = spawn(command, argv, options)
-  child.once('error', (err) => {
-    console.error(`could not start ${command}: ${err.message}`)
-    process.exit(1)
-  })
-  cleanups.push(() => child.kill('SIGTERM'))
-  return child
+/** What to undo when the script ends, however it ends. */
+export const cleanups = []
+
+let cleaning
+/** Undo everything once, newest first, however many ways the script is ending. */
+export function cleanUp() {
+  cleaning ??= (async () => {
+    for (const clean of cleanups.reverse()) {
+      await Promise.resolve().then(clean).catch((err) => console.error(`cleaning up: ${err.message}`))
+    }
+  })()
+  return cleaning
 }
 
-function firstLine(child, stream, what) {
-  return new Promise((done, fail) => {
-    let out = ''
-    stream.on('data', (chunk) => {
-      out += chunk
-      if (out.includes('\n')) done(out.split('\n')[0].trim())
-    })
-    child.once('exit', (code) => fail(new Error(`${what} exited with ${code}`)))
-  })
-}
-
-function freePort() {
+export function freePort() {
   return new Promise((done) => {
     const socket = createSocket().listen(0, '127.0.0.1', () => {
       const { port } = socket.address()
@@ -144,16 +79,17 @@ function freePort() {
   })
 }
 
-/** Xvfb on a display number it picks itself. */
-async function startDisplay() {
-  const xvfb = helper('Xvfb', ['-displayfd', '3', '-screen', '0', '1280x900x24', '-nolisten', 'tcp'], {
-    stdio: ['ignore', 'ignore', 'ignore', 'pipe']
-  })
-  return `:${await firstLine(xvfb, xvfb.stdio[3], 'Xvfb')}`
+export function isRunning(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return err.code === 'EPERM'
+  }
 }
 
 /** Stands in for the update feed, a SearXNG instance and an HTTP MCP server. */
-async function startWeb() {
+export async function startWeb() {
   const web = { served: 0 }
   const answer = (request) => {
     if (request.method === 'tools/list') return { tools: [{ name: 'say', inputSchema: { type: 'object' } }] }
@@ -196,58 +132,9 @@ async function startWeb() {
 
 // ---------------------------------------------------------------- the window
 
-/** The page, through WebKit's remote inspector. */
-class Page {
-  static async open(port, app) {
-    const path = await waitFor('the window', async () => {
-      if (app.exitCode !== null || app.signalCode !== null) {
-        throw Object.assign(new Error(`the app ended with ${app.signalCode ?? app.exitCode}`), { fatal: true })
-      }
-      const html = await fetch(`http://127.0.0.1:${port}/`).then((res) => res.text())
-      return html.match(/\/socket\/\d+\/\d+\/WebPage/)?.[0]
-    }, 30000)
-    const page = new Page()
-    page.nextId = 1
-    page.pending = new Map()
-    page.socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-    page.socket.addEventListener('message', (event) => page.receive(JSON.parse(String(event.data))))
-    page.socket.addEventListener('close', () => page.fail('the inspector closed'))
-    await waitFor('the inspector', async () => page.target)
-    return page
-  }
-
-  receive({ method, params }) {
-    if (method === 'Target.targetCreated' && params.targetInfo.type === 'page') this.target = params.targetInfo.targetId
-    if (method !== 'Target.dispatchMessageFromTarget') return
-    const message = JSON.parse(params.message)
-    const waiting = this.pending.get(message.id)
-    if (!waiting) return
-    this.pending.delete(message.id)
-    if (message.error) waiting.fail(new Error(JSON.stringify(message.error)))
-    else waiting.done(message.result)
-  }
-
-  fail(why) {
-    for (const waiting of this.pending.values()) waiting.fail(new Error(why))
-    this.pending.clear()
-  }
-
-  send(method, params = {}) {
-    const id = this.nextId++
-    return new Promise((done, fail) => {
-      if (this.socket.readyState !== WebSocket.OPEN) return fail(new Error('the inspector is closed'))
-      this.pending.set(id, { done, fail })
-      const message = JSON.stringify({ id, method, params })
-      const envelope = { id: 1e6 + id, method: 'Target.sendMessageToTarget', params: { targetId: this.target, message } }
-      this.socket.send(JSON.stringify(envelope))
-    })
-  }
-
-  async evaluate(expression) {
-    const { result, wasThrown } = await this.send('Runtime.evaluate', { expression, returnByValue: true })
-    if (wasThrown) throw new Error(result.description ?? 'the page threw')
-    return result.value
-  }
+/** The app's page. Each system has its own way to `evaluate` in it and to take a `screenshot`. */
+export class Page {
+  slots = 0
 
   /**
    * Run a function in the page and wait for what it returns. It is sent as
@@ -255,7 +142,7 @@ class Page {
    * promise, so the page keeps the answer until it is collected.
    */
   async run(fn, ...params) {
-    const slot = `smoke${this.nextId}`
+    const slot = `smoke${++this.slots}`
     await this.evaluate(`(() => {
       const slot = window.${slot} = {};
       Promise.resolve().then(() => (${fn})(...${JSON.stringify(params)}))
@@ -325,184 +212,59 @@ class Page {
       area.dispatchEvent(new Event('input', { bubbles: true }))
     }, text)
   }
-
-  async screenshot() {
-    const { dataURL } = await this.send('Page.snapshotRect', { x: 0, y: 0, width: 1280, height: 860, coordinateSystem: 'Viewport' })
-    return Buffer.from(dataURL.split(',')[1], 'base64')
-  }
 }
 
 // ---------------------------------------------------------------- the app
 
-/** One home folder with its own data, which the app can be started in more than once. */
-class Session {
-  static async create(name, shared, settings) {
-    const session = new Session()
-    session.name = name
-    session.stderr = ''
-    session.root = await mkdtemp(join(tmpdir(), 'lowerbeam-smoke-'))
-    cleanups.push(() => rm(session.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
-    const folder = async (path) => {
-      await mkdir(join(session.root, path), { recursive: true })
-      return join(session.root, path)
-    }
-    session.data = await folder('Lowerbeam')
-    session.project = await folder('project')
-    const home = await folder('home')
-    // With no desktop portal on the bus, the save window is zenity: this one
-    // answers at once, with the name it was offered.
-    session.saved = await folder('saved')
-    const bin = await folder('bin')
-    await writeFile(join(bin, 'zenity'), `#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in --filename) name=$2 ;; --filename=*) name=\${1#*=} ;; esac; shift; done\necho "${session.saved}/$(basename "$name")"\n`)
-    await chmod(join(bin, 'zenity'), 0o755)
-    // And the browser only writes down what it was asked to open.
-    session.opened = join(session.root, 'opened')
-    await writeFile(join(bin, 'xdg-open'), `#!/bin/sh\necho "$1" >> "${session.opened}"\n`)
-    await chmod(join(bin, 'xdg-open'), 0o755)
-    const runtime = await folder('runtime')
-    session.llama = join(session.root, 'llama')
-    session.mcp = join(session.root, 'mock-mcp.sh')
-    await copyFile(join(fixtures, 'fake-llama.sh'), session.llama)
-    await copyFile(join(fixtures, 'mock-mcp.sh'), session.mcp)
-    await chmod(session.llama, 0o755)
-    await chmod(session.mcp, 0o755)
-    if (settings) await writeFile(join(session.data, 'settings.json'), JSON.stringify(settings(session)))
+/**
+ * One data folder, which the app can be started in more than once. What each
+ * system adds:
+ *
+ *   llama, mcp        the stand-ins for llama.cpp and an MCP server
+ *   storage           where the window keeps its own data, and pageStorage the
+ *                     part of it that a page writes
+ *   start(), close(), restarted(), processes()
+ *   saving(name, how) do what opens a save window, answer it, and give what
+ *                     `how` gave
+ *
+ * And where the system has such a thing:
+ *
+ *   opened            the file that every address given to the browser goes to
+ *   mustBePrivate(paths)
+ *   refuseTheSandbox()  has the system refuse it, and puts in sandboxReason what
+ *                     the app must say about that
+ */
+export class Session {
+  stderr = ''
 
-    const base = { ...process.env, HOME: home, XDG_RUNTIME_DIR: runtime, PATH: `${bin}:${process.env.PATH}` }
-    // A Wayland session would put the window on the desktop.
-    delete base.WAYLAND_DISPLAY
-    await writeFile(join(session.root, 'bus.conf'), BUS(runtime))
-    const dbus = helper('dbus-daemon', [`--config-file=${join(session.root, 'bus.conf')}`, '--nofork', '--print-address=1'], {
-      env: base,
-      stdio: ['ignore', 'pipe', 'ignore']
-    })
-    session.bus = dbus.pid
-    session.port = await freePort()
-    session.env = {
-      ...base,
-      DISPLAY: shared.display,
-      DBUS_SESSION_BUS_ADDRESS: await firstLine(dbus, dbus.stdout, 'dbus-daemon'),
-      LOWERBEAM_DATA_DIR: session.data,
-      LOWERBEAM_UPDATE_URL: `${shared.web.url}/feed`,
-      XDG_CONFIG_HOME: join(home, '.config'),
-      XDG_DATA_HOME: join(home, '.local/share'),
-      XDG_CACHE_HOME: join(home, '.cache'),
-      WEBKIT_INSPECTOR_HTTP_SERVER: `127.0.0.1:${session.port}`,
-      WEBKIT_DISABLE_DMABUF_RENDERER: '1',
-      WEBKIT_DISABLE_COMPOSITING_MODE: '1',
-      LIBGL_ALWAYS_SOFTWARE: '1',
-      GDK_BACKEND: 'x11',
-      NO_AT_BRIDGE: '1',
-      GTK_A11Y: 'none',
-      FAKE_LOAD_MS: '200'
-    }
-    return session
+  async setUp(name, parent, settings) {
+    this.name = name
+    this.root = await mkdtemp(join(parent, 'lowerbeam-smoke-'))
+    cleanups.push(() => rm(this.root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))
+    this.data = await this.folder('Lowerbeam')
+    this.project = await this.folder('project')
+    this.saved = await this.folder('saved')
+    this.settings = settings
   }
 
-  /**
-   * Move to a Wayland desktop with graphics acceleration, as most people have.
-   * WebKit takes other paths there. The rest runs on X11, where the window can
-   * be closed as a person would.
-   */
-  async useWayland() {
-    const name = 'lowerbeam-smoke'
-    const { DISPLAY: _x11, WEBKIT_DISABLE_DMABUF_RENDERER: _a, WEBKIT_DISABLE_COMPOSITING_MODE: _b, LIBGL_ALWAYS_SOFTWARE: _c, ...env } = this.env
-    const desktop = helper('mutter', ['--headless', '--wayland', '--no-x11', '--virtual-monitor', '1280x900', '--wayland-display', name], { env, stdio: 'ignore' })
-    await waitFor('the Wayland desktop', async () => {
-      if (desktop.exitCode !== null) throw Object.assign(new Error(`mutter ended with ${desktop.exitCode}`), { fatal: true })
-      return existsSync(join(env.XDG_RUNTIME_DIR, name))
-    })
-    this.env = { ...env, WAYLAND_DISPLAY: name, GDK_BACKEND: 'wayland' }
-    this.wayland = true
+  async folder(path) {
+    await mkdir(join(this.root, path), { recursive: true })
+    return join(this.root, path)
   }
 
-  async start() {
-    const child = spawn(binary, [], { env: this.env, stdio: ['ignore', 'ignore', 'pipe'] })
-    child.stderr.on('data', (chunk) => (this.stderr += chunk))
-    cleanups.push(async () => {
-      child.kill('SIGKILL')
-      for (const { pid } of await this.processes()) {
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {
-          // It ended by itself.
-        }
-      }
-    })
-    this.app = child
-    this.page = await Page.open(this.port, child)
-    await this.page.shows('Chat')
-    return this.page
-  }
-
-  /** Close the window, as a person would. A signal would skip what the app does on the way out. */
-  async close() {
-    const { app } = this
-    if (app.exitCode === null && app.signalCode === null) {
-      const ended = new Promise((done) => app.once('exit', () => done(true)))
-      if (this.wayland) app.kill('SIGTERM')
-      else execFileSync('python3', ['-c', CLOSE_WINDOW], { env: this.env, stdio: ['ignore', 'ignore', 'inherit'] })
-      if (!(await Promise.race([ended, delay(10000, false)]))) throw new Error('the app did not close within 10 s')
-    }
-    must(app.exitCode === 0, `the app ended with ${app.signalCode ?? app.exitCode}`)
-    this.page?.socket.close()
-  }
-
-  /** Follow the app into the process it started in its own place. */
-  async restarted() {
-    const old = this.app.pid
-    this.page.socket.close()
-    const mine = (pid) => {
-      try {
-        return pid !== old && readlinkSync(`/proc/${pid}/exe`) === realpathSync(binary) &&
-          readFileSync(`/proc/${pid}/environ`, 'utf8').includes(`LOWERBEAM_DATA_DIR=${this.data}\0`)
-      } catch {
-        return false
-      }
-    }
-    const pid = await waitFor('the app to start again', async () =>
-      (await readdir('/proc')).filter((name) => /^\d+$/.test(name)).map(Number).find(mine), 15000)
-    cleanups.push(() => {
-      if (mine(pid)) process.kill(pid, 'SIGKILL')
-    })
-    // Not our child, so there is no exit event or code to be had.
-    const watchers = []
-    const app = { pid, exitCode: null, signalCode: null, once: (_, done) => watchers.push(done), kill: (signal) => process.kill(pid, signal) }
-    const watch = setInterval(() => {
-      if (mine(pid)) return
-      clearInterval(watch)
-      app.exitCode = 0
-      for (const done of watchers) done(0)
-    }, 50)
-    watch.unref()
-    this.app = app
-    this.page = await Page.open(this.port, app)
-    await this.page.shows('Chat')
-    return this.page
-  }
-
-  /** Programs started from this session's folder: the app's llama-server and MCP servers. */
-  async processes() {
-    const found = []
-    for (const pid of (await readdir('/proc')).filter((name) => /^\d+$/.test(name))) {
-      try {
-        const command = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replaceAll('\0', ' ')
-        if (command.includes(this.root) && Number(pid) !== this.bus) found.push({ pid: Number(pid), command })
-      } catch {
-        // It ended while we looked.
-      }
-    }
-    return found
+  /** Once the stand-ins are there for the settings to name. */
+  async saveSettings() {
+    if (this.settings) await writeFile(join(this.data, 'settings.json'), JSON.stringify(this.settings(this)))
   }
 
   unexpectedStderr() {
-    return this.stderr.split('\n').filter((line) => !EXPECTED_STDERR.some((known) => known.test(line)))
+    return this.stderr.split('\n').filter((line) => !this.expectedStderr.some((known) => known.test(line)))
   }
 
   async keepEvidence() {
-    if (!artifacts) return
-    await mkdir(artifacts, { recursive: true })
-    const file = join(artifacts, this.name.replaceAll(' ', '-'))
+    if (!this.artifacts) return
+    await mkdir(this.artifacts, { recursive: true })
+    const file = join(this.artifacts, this.name.replaceAll(' ', '-'))
     await writeFile(`${file}.stderr.txt`, this.stderr)
     if (!this.page) return
     await Promise.race([
@@ -523,10 +285,12 @@ class Session {
 // ---------------------------------------------------------------- scenarios
 
 let failures = 0
+export const failed = () => failures
 
-async function scenario(name, shared, { settings, prepare, body }) {
+/** Start the app as `create` sets it up, use it, and close it. */
+export async function scenario(name, create, { settings, prepare, body }) {
   console.log(`\n${name}`)
-  const session = await Session.create(name, shared, settings)
+  const session = await create(name, settings)
   const prepared = await prepare?.(session)
   let kept = false
   const check = async (what, fn) => {
@@ -561,20 +325,6 @@ async function scenario(name, shared, { settings, prepare, body }) {
   })
 }
 
-async function onWayland(session, check) {
-  await check('saves a PDF', async () => {
-    const path = await session.page.call('chat.savePdf', 'plan.pdf', '<h1>The plan</h1><p>Step one.</p>')
-    must(readFileSync(path).subarray(0, 5).toString() === '%PDF-', 'that is not a PDF')
-  })
-}
-
-/** A bubblewrap that is there and may not start a box, as on Ubuntu 24.04. */
-async function refuseTheSandbox(session) {
-  const bwrap = join(session.root, 'bin', 'bwrap')
-  await writeFile(bwrap, '#!/bin/sh\n[ "$1" = --version ] && echo "bubblewrap 0.9.0" && exit\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n')
-  await chmod(bwrap, 0o755)
-}
-
 async function firstRun(session, check) {
   const { page } = session
   const tabs = {
@@ -590,26 +340,30 @@ async function firstRun(session, check) {
       await page.shows(text)
     })
   }
-  const settings = join(session.data, 'settings.json')
-  const mode = async (path) => ((await stat(path)).mode & 0o777).toString(8)
-  await check('says why Edit and run is off, and links to what to do', async () => {
+  // Linux is made to refuse it here. On Windows it is off where the version has no sandbox.
+  const box = await page.call('coding.sandbox')
+  if (!box.ok || session.refuseTheSandbox) await check('says why Edit and run is off', async () => {
     await page.click('Coding')
     await waitFor('the reason', () => page.run(() => {
       const why = [...document.querySelectorAll('summary')].find((s) => s.textContent.trim() === 'Edit and run is off. Why?')
       why?.click()
       return Boolean(why)
     }))
-    await page.shows('setting up uid map: Permission denied', 'See Requirements in the README')
+    await page.shows(...(session.sandboxReason ?? [box.reason]))
+    if (session.artifacts) {
+      await mkdir(session.artifacts, { recursive: true })
+      await writeFile(join(session.artifacts, 'edit-and-run-off.png'), await page.screenshot())
+    }
+    if (!session.opened) return
     await page.run(() => document.querySelector('details[open] a[href$="lowerbeam#requirements"]').click())
     await waitFor('the browser', () => existsSync(session.opened) && readFileSync(session.opened, 'utf8').includes('lowerbeam#requirements'))
-    await session.page.screenshot().then((png) => artifacts && mkdir(artifacts, { recursive: true }).then(() => writeFile(join(artifacts, 'edit-and-run-off.png'), png)))
   })
-  await check('keeps its data private', async () => {
+  const settings = join(session.data, 'settings.json')
+  await check('writes a setting down', async () => {
     await page.call('network.setOffline', true)
     await waitFor('settings.json', () => JSON.parse(readFileSync(settings, 'utf8')).offline === true)
-    must((await mode(session.data)) === '700', `the data folder is ${await mode(session.data)}`)
-    must((await mode(settings)) === '600', `settings.json is ${await mode(settings)}`)
   })
+  if (session.mustBePrivate) await check('keeps its data private', () => session.mustBePrivate([session.data, settings]))
   await check('refuses the network while offline', async () => {
     const found = await page.call('tools.run', 'web_search', { query: 'q' })
     must(found.ok === false, found)
@@ -649,7 +403,7 @@ async function chat(session, check, web) {
       return messages.length === before + 2 && messages.at(-1).content && messages.at(-1)
     })
   }
-  await check('fills in the form when a launch profile is shared', async () => {
+  if (session.opened) await check('fills in the form when a launch profile is shared', async () => {
     // The window takes up the running model when it opens.
     await page.run(() => void setTimeout(() => location.reload(), 0))
     await delay(500)
@@ -662,7 +416,7 @@ async function chat(session, check, web) {
     must(!url.includes('fake%2F'), `a folder is in it: ${url}`)
     await page.click('Chat')
   })
-  await check('fills in the form when an answer is reported', async () => {
+  if (session.opened) await check('fills in the form when an answer is reported', async () => {
     const report = async (include) => {
       const before = readFileSync(session.opened, 'utf8').length
       await page.click('Report')
@@ -703,7 +457,7 @@ async function chat(session, check, web) {
     await page.click('Preview')
     await page.shows('The plan', 'Step one.')
     must(!existsSync(join(session.data, 'plan.md')) && !existsSync(join(session.data, 'conversations', 'plan.md')), 'it was written to disk')
-    await page.click('Download')
+    await session.saving('plan.md', () => page.click('Download'))
     await page.shows(`Saved to ${basename(session.saved)}`)
     must(readFileSync(join(session.saved, 'plan.md'), 'utf8') === '# The plan\n\nStep **one**.\n', 'the file is not what the model wrote')
   })
@@ -718,7 +472,7 @@ async function chat(session, check, web) {
   await check('saves a PDF, loading nothing from the network', async () => {
     web.served = 0
     const rows = Array.from({ length: 200 }, (_, i) => `<p>Line ${i}</p>`).join('')
-    const path = await page.call('chat.savePdf', 'plan.pdf', `<h1>The plan</h1><img src="${web.url}/pixel.png">${rows}`)
+    const path = await session.saving('plan.pdf', () => page.call('chat.savePdf', 'plan.pdf', `<h1>The plan</h1><img src="${web.url}/pixel.png">${rows}`))
     must(path === join(session.saved, 'plan.pdf'), path)
     const pdf = readFileSync(path)
     must(pdf.subarray(0, 5).toString() === '%PDF-' && pdf.length > 5000, `${pdf.length} bytes`)
@@ -789,9 +543,9 @@ async function chat(session, check, web) {
   })
   await check('stops the server when it closes', async () => {
     const { pid } = await page.call('server.status')
-    must(existsSync(`/proc/${pid}`), 'the server was not running')
+    must(isRunning(pid), 'the server was not running')
     await session.close()
-    await waitFor('llama-server to end', () => !existsSync(`/proc/${pid}`), 5000)
+    await waitFor('llama-server to end', () => !isRunning(pid), 5000)
   })
   await check('opens the chat after a restart', async () => {
     const again = await session.start()
@@ -799,20 +553,6 @@ async function chat(session, check, web) {
     must(opened?.messages.some((m) => String(m.content).includes('Hello from mock')), opened)
     await again.shows('Say hello from the smoke test')
   })
-  // `kill`, Ctrl+C and a closed terminal; a logout can send two at once.
-  for (const signals of [['SIGTERM'], ['SIGINT'], ['SIGTERM', 'SIGHUP']]) {
-    await check(`stops the server on ${signals.join(' and ')}`, async () => {
-      if (session.app.exitCode !== null || session.app.signalCode !== null) await session.start()
-      await session.page.call('server.start', LAUNCH)
-      await session.serverReady()
-      const { app } = session
-      const ended = new Promise((done) => app.once('exit', (code, signal) => done(signal ?? code)))
-      for (const signal of signals) app.kill(signal)
-      const how = await Promise.race([ended, delay(10000, 'nothing after 10 s')])
-      const left = await session.processes()
-      must(how === 0 && left.length === 0, `the app ended with ${how}, leaving ${left.length} programs running`)
-    })
-  }
 }
 
 /** A finished edit run, as the app leaves one: its journal, its copy and what the copy started from. */
@@ -825,6 +565,7 @@ async function seedCodingRun(session) {
   git('config', 'user.name', 'Smoke Test')
   git('config', 'user.email', 'smoke@example.invalid')
   git('config', 'commit.gpgsign', 'false')
+  git('config', 'core.autocrlf', 'false')
   git('add', '.')
   git('commit', '-qm', 'start')
 
@@ -863,9 +604,9 @@ async function commands(session, check, web, { run, git, original, note }) {
     const update = await page.call('update.check')
     must(update.phase === 'available' && update.version === '999.0.0', update)
   })
+  await check('says by itself that an update is out', () => page.shows('Lowerbeam 999.0.0 is available'))
   const opened = () => (existsSync(session.opened) ? readFileSync(session.opened, 'utf8').trim().split('\n') : [])
-  await check('says by itself that an update is out, and opens links in the browser', async () => {
-    await page.shows('Lowerbeam 999.0.0 is available')
+  if (session.opened) await check('opens links in the browser', async () => {
     const follow = (href) =>
       page.run((href) => {
         const link = Object.assign(document.createElement('a'), { href })
@@ -993,7 +734,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     await session.serverReady()
     must((await page.call('profiles.confirm')) > 0, 'no speed was measured')
     must((await page.call('server.stop')).phase === 'stopped', 'it did not stop')
-    must(!existsSync(`/proc/${pid}`), `process ${pid} is still running`)
+    must(!isRunning(pid), `process ${pid} is still running`)
   })
   await check('starts a router, and loads the model asked for', async () => {
     const models = [LAUNCH, { ...LAUNCH, modelPath: '/fake/tools.gguf' }]
@@ -1063,7 +804,7 @@ async function commands(session, check, web, { run, git, original, note }) {
 
 async function deleteEverything(session, check) {
   const { data, page, project } = session
-  const storage = join(session.env.XDG_DATA_HOME, 'dev.lowerbeam.tauri')
+  const { storage, pageStorage } = session
   const secret = 'private-e41c7'
   const model = join(data, 'my-models', 'mine.gguf')
   await check('deletes all app data and starts as new', async () => {
@@ -1074,7 +815,7 @@ async function deleteEverything(session, check) {
     await page.click('Send')
     await page.shows('Hello from mock')
     await page.run((value) => localStorage.setItem('smoke', value), secret)
-    await waitFor('the browser storage', () => existsSync(join(storage, 'localstorage')))
+    await waitFor('the browser storage', () => existsSync(pageStorage))
     await writeFile(join(data, 'settings.json.corrupt.bak'), secret)
     await mkdir(join(data, 'my-models'))
     await writeFile(model, 'mine')
@@ -1087,7 +828,7 @@ async function deleteEverything(session, check) {
     page.call('data.deleteAll').catch(() => {})
     const fresh = await session.restarted()
     await fresh.shows('All app data was deleted')
-    must(!existsSync(`/proc/${pid}`), 'llama-server is still running')
+    must(!isRunning(pid), 'llama-server is still running')
     const chats = await fresh.call('chat.list')
     must(chats.length === 0, chats)
     must((await fresh.run(() => localStorage.getItem('smoke'))) === null, 'the browser storage is still there')
@@ -1095,6 +836,10 @@ async function deleteEverything(session, check) {
     must(existsSync(model) && existsSync(join(project, 'mine.txt')), 'it deleted something that is not its own')
   })
   await check('keeps none of it on disk', async () => {
+    await session.page.call('network.setOffline', true)
+    // Windows lets nobody read what the window has open.
+    await session.close()
+    await waitFor('its programs to end', async () => (await session.processes()).length === 0)
     const holding = []
     for (const root of [data, storage]) {
       for (const entry of await readdir(root, { recursive: true, withFileTypes: true }).catch(() => [])) {
@@ -1105,51 +850,28 @@ async function deleteEverything(session, check) {
     must(holding.length === 0, holding)
   })
   await check('does it once', async () => {
-    await session.page.call('network.setOffline', true)
-    await session.close()
     const again = await session.start()
     await again.shows('Offline')
     must(!(await again.text()).includes('All app data was deleted'), 'it deleted everything again')
   })
 }
 
-// ---------------------------------------------------------------- main
-
-let cleaning
-/** Undo everything once, newest first, however many ways the script is ending. */
-function cleanUp() {
-  cleaning ??= (async () => {
-    for (const clean of cleanups.reverse()) {
-      await Promise.resolve().then(clean).catch((err) => console.error(`cleaning up: ${err.message}`))
-    }
-  })()
-  return cleaning
-}
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => cleanUp().finally(() => process.exit(130)))
-
-if (!existsSync(binary)) {
-  console.error(`There is no app at ${binary}. Build it with \`npx tauri build --no-bundle\`.`)
-  process.exit(1)
-}
-
-try {
-  const web = await startWeb()
-  const shared = { web, display: await startDisplay() }
+/** Everything, in a data folder each. `moreChat` is what one system alone checks with a chat open. */
+export async function runAll(create, web, moreChat = () => {}) {
   const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast` })
-  await scenario('first run', shared, { prepare: refuseTheSandbox, body: firstRun })
-  await scenario('chat', shared, { settings, body: (session, check) => chat(session, check, web) })
-  await scenario('commands', shared, {
+  await scenario('first run', create, { prepare: (session) => session.refuseTheSandbox?.(), body: firstRun })
+  await scenario('chat', create, {
+    settings,
+    body: async (session, check) => {
+      await chat(session, check, web)
+      await moreChat(session, check)
+    }
+  })
+  await scenario('commands', create, {
     settings,
     // The app reads its coding runs when it starts.
     prepare: seedCodingRun,
     body: (session, check, seeded) => commands(session, check, web, seeded)
   })
-  await scenario('delete all app data', shared, { settings, body: deleteEverything })
-  if (spawnSync('mutter', ['--version'], { stdio: 'ignore' }).status === 0) {
-    await scenario('on Wayland', shared, { settings, prepare: (session) => session.useWayland(), body: onWayland })
-  } else console.log('\non Wayland\n  skipped: needs mutter')
-} finally {
-  await cleanUp()
+  await scenario('delete all app data', create, { settings, body: deleteEverything })
 }
-console.log(failures ? `\n${failures} failed` : '\nAll passed')
-process.exit(failures ? 1 : 0)

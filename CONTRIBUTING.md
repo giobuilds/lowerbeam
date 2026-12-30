@@ -83,19 +83,22 @@ and Rust 1.92 or newer. On Windows it writes an installer: see the
 | `src/renderer/` | The React interface |
 | `src/shared/` | Types, the `window.llama` contract and schemas used by the window |
 | `tests/unit/` | Test suites for the window's code. The Rust side has its tests beside the code |
-| `scripts/` | Release, checksum and audit scripts, and the app smoke test |
+| `scripts/` | Release, checksum and audit scripts |
+| `scripts/smoke/` | The test that uses the built app: `checks.mjs` for what is the same everywhere, `linux.mjs` and `windows.mjs` for the rest |
 
 ## Before you open a pull request
 
 Run these from the repository root. CI runs the same checks on Node 22.12 and
-Node 24 for every pull request. A pull request that changes only docs or tests
-skips the Tauri package jobs; anything that can change the app still builds it.
+Node 24 for every pull request. It tests and builds the app on the systems the
+change can reach: on Linux or on Windows when it is in that system's folder, and
+on both when it is in what they share. One that changes only docs or unit tests
+skips that. `scripts/ci-paths.mjs` has the rules.
 
 ```bash
 npm run typecheck   # TypeScript, for the renderer and shared modules
 npm test            # unit suites, which need nothing but a checkout
 npm run build       # type check, then a production renderer build
-(cd src-tauri && cargo test)   # the Rust side; on Linux it needs bubblewrap
+(cd src-tauri && cargo test)   # the Rust side; on Linux it needs bubblewrap, on Windows Node on PATH
 ```
 
 `npm test -- planner` runs only the suites whose name contains `planner`.
@@ -111,9 +114,14 @@ skips that part: it needs a graphics card to show the bugs it is for.
 Run it if your change touches the Rust side or `window.llama`.
 
 `npm run test:app:windows` is the one for Windows. It installs the built
-installer into a temporary folder, uses the app and uninstalls it, and does show
-a window. It stops where Lowerbeam is already installed. `npm run test:app:store`
-does the same with the Microsoft Store package.
+installer into a temporary folder, has the app do the same things and a coding
+run in the sandbox, and uninstalls it. It takes about two minutes and does show
+a window. It stops where Lowerbeam is already installed. To use an app you just
+built, without installing it, add `-- --app` and the path of its
+`lowerbeam.exe`; `npx tauri build --debug --no-bundle` makes one in a minute.
+`npm run test:app:store` is for the Microsoft Store package.
+
+A check that both systems can pass goes in `checks.mjs`, and runs on both.
 
 The tests use no framework. Each suite in `tests/unit/` is a `.test.ts` file
 that imports the app's own modules and uses `node:assert`, so the existing

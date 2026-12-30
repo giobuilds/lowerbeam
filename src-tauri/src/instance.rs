@@ -171,6 +171,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// After "Delete all app data" the app starts itself again, and the new one
+    /// is there before the old one has ended. It must not take that for a window
+    /// that is open, and leave.
+    #[test]
+    fn a_name_given_back_is_free_while_the_one_that_had_it_still_runs() {
+        let dir = std::env::temp_dir().join(format!("lb-given-back-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = socket_path(&dir);
+        spawn_listener(try_bind(&path).unwrap());
+        forget(&path);
+        assert!(!signal_existing(&path), "it still answers");
+        let next = try_bind(&path).expect("it still has the name");
+        drop(next);
+        forget(&path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn command_line_second_launch_exits_nonzero() {
         assert_eq!(secondary_exit_code(&["lowerbeam".into(), "serve".into()]), 1);
