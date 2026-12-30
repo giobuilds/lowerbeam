@@ -326,6 +326,14 @@ class Session extends shared.Session {
     return how()
   }
 
+  /** A bubblewrap that is there and may not start a box, as on Ubuntu 24.04. */
+  async refuseTheSandbox() {
+    const bwrap = join(this.root, 'bin', 'bwrap')
+    await writeFile(bwrap, '#!/bin/sh\n[ "$1" = --version ] && echo "bubblewrap 0.9.0" && exit\necho "bwrap: setting up uid map: Permission denied" >&2\nexit 1\n')
+    await chmod(bwrap, 0o755)
+    this.sandboxReason = ['setting up uid map: Permission denied', 'See Requirements in the README']
+  }
+
   async mustBePrivate(paths) {
     for (const path of paths) {
       const { mode } = await stat(path)

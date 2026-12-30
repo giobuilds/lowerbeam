@@ -236,6 +236,7 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
         <ActiveGrants />
         <MeasurementStatus />
       </div>
+      <RunOff />
     </div>
   )
 }
@@ -449,16 +450,37 @@ function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Elemen
   )
 }
 
+/** Why "Edit and run" cannot be chosen, or null when it can. */
+function useRunOff(): string | null {
+  const sandbox = useCodingStore((s) => s.sandbox)
+  const v = verdictFor(useCodingStore((s) => s.capability), 'run')
+  if (v.verdict === 'refused') return v.evidence
+  return sandbox !== null && !sandbox.ok ? (sandbox.reason ?? 'Commands cannot be contained here.') : null
+}
+
+/** In words on the page: the menu is the system's own, and shows no tooltip for an entry. */
+function RunOff(): React.JSX.Element | null {
+  const why = useRunOff()
+  if (why === null) return null
+  return (
+    <details className="mt-1.5 text-[11px] text-muted">
+      <summary className="cursor-pointer hover:text-slate-200">Edit and run is off. Why?</summary>
+      <p className="mt-1 select-text break-words">
+        {why.split(/(https:\/\/\S+)/).map((part, i) => (i % 2 ? <a key={i} href={part} data-external="true" className="text-accent hover:underline">{part}</a> : part))}
+      </p>
+    </details>
+  )
+}
+
 function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
   const mode = useCodingStore((s) => s.mode)
   const setMode = useCodingStore((s) => s.setMode)
-  const sandbox = useCodingStore((s) => s.sandbox)
+  const runOff = useRunOff()
   const capability = useCodingStore((s) => s.capability)
-  const refused = (value: 'inspect' | 'edit' | 'run'): string | null => {
+  const refused = (value: 'inspect' | 'edit'): string | null => {
     const v = verdictFor(capability, value)
     return v.verdict === 'refused' ? v.evidence : null
   }
-  const runOff = refused('run') ?? (sandbox !== null && !sandbox.ok ? (sandbox.reason ?? 'Commands cannot be contained here.') : null)
   const explanation = mode === 'inspect' ? 'Read only' : mode === 'edit' ? 'Edits in an isolated copy' : 'Edits and commands in a sandboxed copy'
   return (
     <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted">

@@ -231,6 +231,8 @@ export class Page {
  *
  *   opened            the file that every address given to the browser goes to
  *   mustBePrivate(paths)
+ *   refuseTheSandbox()  has the system refuse it, and puts in sandboxReason what
+ *                     the app must say about that
  */
 export class Session {
   stderr = ''
@@ -338,6 +340,24 @@ async function firstRun(session, check) {
       await page.shows(text)
     })
   }
+  // Linux is made to refuse it here. On Windows it is off where the version has no sandbox.
+  const box = await page.call('coding.sandbox')
+  if (!box.ok || session.refuseTheSandbox) await check('says why Edit and run is off', async () => {
+    await page.click('Coding')
+    await waitFor('the reason', () => page.run(() => {
+      const why = [...document.querySelectorAll('summary')].find((s) => s.textContent.trim() === 'Edit and run is off. Why?')
+      why?.click()
+      return Boolean(why)
+    }))
+    await page.shows(...(session.sandboxReason ?? [box.reason]))
+    if (session.artifacts) {
+      await mkdir(session.artifacts, { recursive: true })
+      await writeFile(join(session.artifacts, 'edit-and-run-off.png'), await page.screenshot())
+    }
+    if (!session.opened) return
+    await page.run(() => document.querySelector('details[open] a[href$="lowerbeam#requirements"]').click())
+    await waitFor('the browser', () => existsSync(session.opened) && readFileSync(session.opened, 'utf8').includes('lowerbeam#requirements'))
+  })
   const settings = join(session.data, 'settings.json')
   await check('writes a setting down', async () => {
     await page.call('network.setOffline', true)
@@ -839,7 +859,7 @@ async function deleteEverything(session, check) {
 /** Everything, in a data folder each. `moreChat` is what one system alone checks with a chat open. */
 export async function runAll(create, web, moreChat = () => {}) {
   const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast` })
-  await scenario('first run', create, { body: firstRun })
+  await scenario('first run', create, { prepare: (session) => session.refuseTheSandbox?.(), body: firstRun })
   await scenario('chat', create, {
     settings,
     body: async (session, check) => {
