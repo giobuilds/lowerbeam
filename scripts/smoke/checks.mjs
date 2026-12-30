@@ -901,6 +901,16 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('coding.cancel', stopped)
     must((await ended(stopped)).outcome === 'cancelled' && web.called === before + 1, 'Stop did not end it')
     await waitFor('the card to go', async () => !(await page.text()).includes('Allow this tool call?'))
+    // In the sandbox and closed in, it runs without a question, on the project itself read only.
+    const boxed = { id: 'asked', name: 'Boxed', command: session.mcp, args: [], enabled: true, offeredIn: ['ask'], sandbox: { folders: [], internet: false } }
+    await page.call('mcp.save', [...configs, boxed])
+    const box = await page.call('coding.sandbox')
+    const { id } = await page.call('coding.start', { projectRoot: session.project, task: 'Call asked__echo fourth', mode: 'inspect' })
+    const { answer } = await ended(id)
+    const events = await page.call('coding.get', id)
+    const failed = events.find((event) => event.type === 'server.failed')
+    must(!events.some((event) => event.type === 'approval.asked'), events)
+    must(box.ok && box.servers ? !failed && answer.includes('from the run') : failed?.why.startsWith('Not started'), events)
     await page.call('server.stop')
     await page.call('mcp.save', configs)
   })

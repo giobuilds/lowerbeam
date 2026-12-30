@@ -1022,6 +1022,8 @@ function Line({ event }: { event: JournalEvent }): React.JSX.Element | null {
   switch (event.type) {
     case 'run.started':
       return <li className="text-muted">started · {event.model} · {event.grantRoot}</li>
+    case 'server.failed':
+      return <li className="text-amber-200">{event.server} did not start, so the run goes on without it: {event.why}</li>
     case 'project.facts':
       return (
         <li className="text-muted" title="Given to the model as facts about the project, not as instructions. They cannot change what the run may do.">

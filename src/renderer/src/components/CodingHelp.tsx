@@ -26,7 +26,7 @@ export function CodingHelp({ onClose }: { onClose: () => void }): React.JSX.Elem
               <div><dt className="inline font-medium text-slate-200">Extra read folders:</dt> <dd className="inline">explicitly grant read-only access beyond the project.</dd></div>
               <div><dt className="inline font-medium text-slate-200">Allow network:</dt> <dd className="inline">allow sandboxed commands to access the network. Off unless you grant it.</dd></div>
               <div><dt className="inline font-medium text-slate-200">Allow dependency installs:</dt> <dd className="inline">allow dependencies to be installed in the isolated copy, never directly into your project. Fetching packages may also require network access.</dd></div>
-              <div><dt className="inline font-medium text-slate-200">MCP servers:</dt> <dd className="inline">under Tools you choose which modes a server is offered in. The run pauses before each call and shows what it will send, and you allow it or not. What a server does happens outside the copy, so Undo cannot take it back.</dd></div>
+              <div><dt className="inline font-medium text-slate-200">MCP servers:</dt> <dd className="inline">under Tools you choose which modes a server is offered in. The run pauses before a call to an online service, or to a program that runs outside the sandbox, has internet access or can change a folder of yours. It shows what will be sent, and you allow it or not. Undo cannot take back what such a call did. A server in the sandbox with none of those runs without asking. It sees the copy, or the project read only in Inspect, and starts fresh in each run.</dd></div>
             </dl>
           </section>
           <section>

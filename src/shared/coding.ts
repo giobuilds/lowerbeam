@@ -10,6 +10,8 @@
  * Versioned from the start: the journal outlives whichever engine wrote it.
  */
 
+import type { McpSandbox } from './types.js'
+
 export const JOURNAL_VERSION = 1
 
 interface Base {
@@ -37,6 +39,8 @@ export interface ApprovalAsked extends Base {
   server: string
   /** It is on the web, and not a program on this computer. */
   web: boolean
+  /** What a server in the sandbox can reach besides the run's own files. */
+  sandbox?: McpSandbox | null
   tool: string
   /** What the server says the tool does. */
   about: string
@@ -52,6 +56,15 @@ export function waitingFor(run: Pick<CodingRunSummary, 'outcome'>, events: reado
     if (event.type === 'approval.asked') return event
   }
   return null
+}
+
+/** What kind of server a question is about, and what a call to it could reach. */
+export function askedWhere({ web, sandbox }: Pick<ApprovalAsked, 'web' | 'sandbox'>): string {
+  if (web) return 'an online service'
+  if (!sandbox) return 'a program on this computer that runs outside the sandbox'
+  const changes = sandbox.folders.filter((folder) => folder.write).map((folder) => folder.path)
+  const can = [...(sandbox.internet ? ['reach the internet'] : []), ...(changes.length > 0 ? [`change ${changes.join(', ')}`] : [])]
+  return `a program in the sandbox that can ${can.join(' and ')}`
 }
 
 /** What a call sends, as text. A value named like a secret is not put on the screen. */
@@ -119,6 +132,12 @@ export type JournalEvent =
       args: Record<string, unknown>
     })
   | ApprovalAsked
+  | (Base & {
+      /** An MCP server the run was to have did not start. The run goes on without it. */
+      type: 'server.failed'
+      server: string
+      why: string
+    })
   | (Base & {
       /** What the person said. Absent when the run was stopped instead. */
       type: 'approval.answered'

@@ -21,7 +21,7 @@ use crate::mcp_http::HttpServer;
 use crate::mcp_package::{self, Installed, Request};
 use crate::network::{NetReason, NetworkGate, OFFLINE_MESSAGE};
 use crate::process::{exit_signal, has_ended, kill_group, spawn_group, SIGTERM};
-use crate::sandbox::{Gateway, Opening, ServerBox};
+use crate::sandbox::{Gateway, Opening, ServerBox, ServerWork};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -62,13 +62,12 @@ pub struct McpServerConfig {
 
 impl McpServerConfig {
     fn offers(&self, place: McpPlace, tool_name: &str) -> bool {
-        // The one that runs in the sandbox has the folders chosen for it, and not a run's copy of the project.
-        if place != McpPlace::Chat && self.sandbox.is_some() {
-            return false;
-        }
-        let there = self.offered_in.as_ref().map_or(place == McpPlace::Chat, |places| places.contains(&place));
         let bare = tool_name.strip_prefix(&self.id).and_then(|rest| rest.strip_prefix("__")).unwrap_or(tool_name);
-        there && !self.tools_off.iter().any(|off| off == bare)
+        self.is_in(place) && !self.tools_off.iter().any(|off| off == bare)
+    }
+
+    fn is_in(&self, place: McpPlace) -> bool {
+        self.offered_in.as_ref().map_or(place == McpPlace::Chat, |places| places.contains(&place))
     }
 }
 
@@ -102,6 +101,14 @@ pub struct McpSandbox {
     /// It reaches the internet, but not this computer or the local network.
     #[serde(default)]
     pub internet: bool,
+}
+
+impl McpSandbox {
+    /// Something can leave it, or a folder of the person's can be changed.
+    /// Without either, a coding run does not ask before a call.
+    pub fn reaches_out(&self) -> bool {
+        self.internet || self.folders.iter().any(|folder| folder.write)
+    }
 }
 
 /// A folder of the person's that a server in the sandbox may use.
@@ -210,6 +217,8 @@ pub struct McpServer {
     saved: Mutex<McpServerConfig>,
     /// The app's data folder, where a server in the sandbox has its own.
     data_dir: Option<PathBuf>,
+    /// The coding run it was started for, and its home for as long as that lasts.
+    work: Option<(ServerWork, PathBuf)>,
     /// Asked before a download, which the app makes and not the server.
     network: Arc<NetworkGate>,
     package: Mutex<Option<McpPackage>>,
@@ -234,6 +243,7 @@ impl McpServer {
             saved: Mutex::new(config.clone()),
             config,
             data_dir: None,
+            work: None,
             network: Arc::new(NetworkGate::new(false)),
             package: Mutex::new(None),
             stops: AtomicU64::new(0),
@@ -338,6 +348,20 @@ impl McpServer {
         }))
     }
 
+    /// Wait for the package while it is being downloaded.
+    fn wait_for_package(&self, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+        while self.wanted_package()?.is_some() && self.installed()?.is_none() {
+            if stopped() {
+                return Err("The run was stopped.".into());
+            }
+            if !matches!(self.state().status.as_str(), "starting" | "downloading") {
+                return Err("It is not downloaded. Switch it off and on under Tools to try again.".into());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
+    }
+
     /// Download the package, unless it is there already.
     fn have_package(&self, stopped: &dyn Fn() -> bool) -> Result<(), String> {
         let Some((request, _, dir)) = self.wanted_package()? else { return Ok(()) };
@@ -401,7 +425,7 @@ impl McpServer {
         let (program, args, own) = run;
         let env = server_env(&own);
         let (mut cmd, opening) =
-            crate::sandbox::server_command(&ServerBox { program, args: &args, env: &env, own: &own, home, data_dir, folders: &[], internet: true, package })?;
+            crate::sandbox::server_command(&ServerBox { program, args: &args, env: &env, own: &own, home, data_dir, folders: &[], internet: true, package, work: None })?;
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let child = spawn_group(&mut cmd);
         drop(cmd);
@@ -559,16 +583,18 @@ impl McpServer {
                 (Some((request, ..)), None) => return Err(format!("{} is not downloaded.", request.name)),
                 (None, _) => (self.config.command.as_str().into(), &self.config.args, None),
             };
+            let shared = own_folder(data_dir, &self.config.id);
             return crate::sandbox::server_command(&ServerBox {
                 program: &program,
                 args,
                 package,
                 env: &env,
                 own,
-                home: &own_folder(data_dir, &self.config.id),
+                home: self.work.as_ref().map_or(shared.as_path(), |(_, home)| home.as_path()),
                 data_dir,
                 folders: &sandbox.folders,
                 internet: sandbox.internet,
+                work: self.work.as_ref().map(|(work, _)| work),
             });
         }
         let path = env.iter().find(|(name, _)| crate::grant::same_name(name, "PATH")).map(|(_, value)| value.as_str());
@@ -915,6 +941,11 @@ fn own_folder(data_dir: &Path, id: &str) -> PathBuf {
     data_dir.join("mcp").join(id)
 }
 
+/// Where the servers of coding runs have their homes. No server's id has a dot.
+fn work_folder(data_dir: &Path) -> PathBuf {
+    data_dir.join("mcp").join(".runs")
+}
+
 fn tools_from(config: &McpServerConfig, listed: Vec<Value>) -> Vec<ToolDefinition> {
     listed
         .into_iter()
@@ -964,6 +995,8 @@ pub struct McpRegistry {
     network: Arc<NetworkGate>,
     /// Held while a newer version of a package is downloaded.
     updating: Mutex<()>,
+    /// How many coding runs have servers of their own.
+    working: AtomicU64,
     on_state: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -975,12 +1008,15 @@ impl McpRegistry {
             data_dir: None,
             network: Arc::new(NetworkGate::new(false)),
             updating: Mutex::new(()),
+            working: AtomicU64::new(0),
             on_state: Mutex::new(None),
         }
     }
 
     /// Servers in the sandbox get their folders in the app's data folder.
     pub fn keeping_in(mut self, data_dir: PathBuf, network: Arc<NetworkGate>) -> Self {
+        // Left by a run that was cut off.
+        let _ = std::fs::remove_dir_all(work_folder(&data_dir));
         self.data_dir = Some(data_dir);
         self.network = network;
         self
@@ -1119,6 +1155,10 @@ impl McpRegistry {
     pub fn forget_old_versions(&self, id: &str) {
         let _one_at_a_time = self.updating.lock().unwrap_or_else(|e| e.into_inner());
         let Some(data_dir) = &self.data_dir else { return };
+        // A coding run may be on the old one. The next update deletes it.
+        if self.working.load(Ordering::SeqCst) > 0 {
+            return;
+        }
         let Ok(Some((_, _, current))) = self.server(id).and_then(|server| server.wanted_package()) else { return };
         for old in std::fs::read_dir(mcp_package::folder(data_dir, id)).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| *path != current) {
             let _ = std::fs::remove_dir_all(old);
@@ -1193,20 +1233,107 @@ impl McpRegistry {
     }
 }
 
+/// The servers of one coding run: those in the sandbox started for it, with its
+/// copy of the project, and the others as they are.
+struct RunServers {
+    registry: Arc<McpRegistry>,
+    place: McpPlace,
+    boxed: Vec<Arc<McpServer>>,
+    homes: Option<PathBuf>,
+    closed: AtomicBool,
+}
+
 impl crate::coding::OutsideTools for McpRegistry {
-    fn tools(&self, mode: &str) -> Vec<crate::coding::OutsideTool> {
-        let configs = self.configs();
-        McpRegistry::tools(self, McpPlace::of_mode(mode))
-            .into_iter()
-            .filter_map(|tool| {
-                let config = configs.iter().find(|config| tool.name.starts_with(&format!("{}__", config.id)))?;
-                Some(crate::coding::OutsideTool { server: config.name.clone(), web: is_http_command(&config.command), tool })
+    fn open(self: Arc<Self>, work: &ServerWork, mode: &str, abort: &AtomicBool) -> crate::coding::Opened {
+        let place = McpPlace::of_mode(mode);
+        let homes = self.data_dir.as_ref().map(|data_dir| work_folder(data_dir).join(crate::conversations::uuid_v4()));
+        self.working.fetch_add(1, Ordering::SeqCst);
+        let wanted: Vec<Arc<McpServer>> = {
+            let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner());
+            servers.iter().filter(|server| Some(server.saved()).is_some_and(|config| config.enabled && config.sandbox.is_some() && config.is_in(place))).cloned().collect()
+        };
+        let stopped = || abort.load(Ordering::SeqCst);
+        let (send, receive) = std::sync::mpsc::channel();
+        let mut boxed = Vec::new();
+        let mut failed = Vec::new();
+        for shared in wanted {
+            let config = shared.saved();
+            if let Err(why) = shared.wait_for_package(&stopped) {
+                failed.push((config.name, why));
+                continue;
+            }
+            let mut server = McpServer::new(config.clone()).keeping_in(self.data_dir.clone(), self.network.clone());
+            server.work = homes.as_ref().map(|homes| (work.clone(), homes.join(&config.id)));
+            let server = Arc::new(server);
+            boxed.push(server.clone());
+            let send = send.clone();
+            let offline = self.network.is_offline();
+            thread::spawn(move || {
+                let _ = send.send((config.name, server.start(offline)));
+            });
+        }
+        drop(send);
+        // All at once, and Stop does not wait for them.
+        loop {
+            match receive.recv_timeout(Duration::from_millis(100)) {
+                Ok((name, Err(why))) => failed.push((name, why)),
+                Ok(_) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !stopped() => {}
+                Err(_) => break,
+            }
+        }
+        crate::coding::Opened { tools: Arc::new(RunServers { registry: self, place, boxed, homes, closed: AtomicBool::new(false) }), failed }
+    }
+}
+
+impl crate::coding::OpenTools for RunServers {
+    fn tools(&self) -> Vec<crate::coding::OutsideTool> {
+        let outside = self.registry.servers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let outside = outside.into_iter().filter(|server| server.config.sandbox.is_none());
+        self.boxed
+            .iter()
+            .cloned()
+            .chain(outside)
+            .map(|server| (server.saved(), server.state()))
+            .filter(|(_, state)| state.status == "ready")
+            .flat_map(|(config, state)| {
+                let place = self.place;
+                state.tools.into_iter().filter(move |tool| config.offers(place, &tool.name)).map(|tool| (state.id.clone(), tool)).collect::<Vec<_>>()
+            })
+            .filter_map(|(id, tool)| {
+                let config = self.registry.server(&id).ok()?.saved();
+                Some(crate::coding::OutsideTool { server: config.name, web: is_http_command(&config.command), sandbox: config.sandbox, tool })
             })
             .collect()
     }
 
-    fn call(&self, mode: &str, name: &str, args: &Value) -> ToolResult {
-        McpRegistry::call(self, McpPlace::of_mode(mode), name, args)
+    fn call(&self, name: &str, args: &Value) -> ToolResult {
+        let own = |server: &Arc<McpServer>| name.starts_with(&format!("{}__", server.config.id));
+        let Some(server) = self.boxed.iter().find(|server| own(server)) else {
+            return self.registry.call(self.place, name, args);
+        };
+        // The list has the last word: it can be switched off while a run has it.
+        let still = self.registry.server(&server.config.id).is_ok_and(|now| {
+            let now = now.saved();
+            now.enabled && now.offers(self.place, name) && same_command(&now, &server.config)
+        });
+        if !still {
+            return ToolResult { ok: false, summary: "Not run".into(), content: format!("{name} was switched off or changed, so it was not run. Go on without it.") };
+        }
+        server.call(name, args)
+    }
+
+    fn close(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for server in &self.boxed {
+            server.stop();
+        }
+        if let Some(homes) = &self.homes {
+            let _ = std::fs::remove_dir_all(homes);
+        }
+        self.registry.working.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -1384,27 +1511,34 @@ mod tests {
     }
 
     #[test]
-    fn a_server_is_offered_where_it_was_chosen_and_one_in_the_sandbox_only_in_chat() {
-        use crate::coding::OutsideTools;
+    fn a_server_is_offered_where_it_was_chosen() {
+        use crate::coding::{OpenTools, OutsideTools};
+        let project = std::env::temp_dir();
+        let opened = |registry: &Arc<McpRegistry>, mode: &str| {
+            let work = ServerWork { copy: project.clone(), project: project.clone(), write: false };
+            registry.clone().open(&work, mode, &AtomicBool::new(false)).tools
+        };
+        let run = |tools: Arc<dyn OpenTools>, called: &str| {
+            let said = tools.call(called, &json!({})).summary;
+            tools.close();
+            said
+        };
         let base = McpServerConfig { id: "one".into(), name: "One".into(), command: mock_mcp().to_string_lossy().into_owned(), enabled: true, ..Default::default() };
-        let registry = McpRegistry::new(|_| {});
+        let registry = Arc::new(McpRegistry::new(|_| {}));
         let places = [McpPlace::Chat, McpPlace::Ask, McpPlace::Edit, McpPlace::Build];
         let offered = || places.map(|place| !registry.tools(place).is_empty());
         registry.apply_wait(vec![base.clone()], false);
         assert_eq!(offered(), [true, false, false, false]);
         let called = registry.tools(McpPlace::Chat)[0].name.clone();
-        assert_eq!(OutsideTools::call(&registry, "run", &called, &json!({})).summary, "Not run");
+        assert_eq!(run(opened(&registry, "run"), &called), "Not run");
 
         registry.apply_wait(vec![McpServerConfig { offered_in: Some(vec![McpPlace::Ask, McpPlace::Build]), ..base.clone() }], false);
         assert_eq!(offered(), [false, true, false, true]);
         assert_eq!(registry.call(McpPlace::Chat, &called, &json!({})).summary, "Not run");
-        let there = OutsideTools::tools(&registry, "inspect");
-        assert_eq!((there[0].server.as_str(), there[0].web), ("One", false));
-        assert_ne!(OutsideTools::call(&registry, "run", &called, &json!({})).summary, "Not run");
+        let there = opened(&registry, "inspect").tools();
+        assert_eq!((there[0].server.as_str(), there[0].web, there[0].sandbox.is_none()), ("One", false, true));
+        assert_ne!(run(opened(&registry, "run"), &called), "Not run");
         registry.shutdown();
-
-        let boxed = McpServerConfig { sandbox: Some(McpSandbox::default()), offered_in: Some(places.to_vec()), ..base };
-        assert_eq!(places.map(|place| boxed.offers(place, &called)), [true, false, false, false]);
     }
 
     /// The window shows this list and saves it back with one thing changed, so

@@ -129,6 +129,18 @@ pub struct ServerBox<'a> {
     pub internet: bool,
     /// The package the program is in, which it can read and not change.
     pub package: Option<&'a Path>,
+    /// The project it works on, when it is started for a coding run.
+    pub work: Option<&'a ServerWork>,
+}
+
+/// What a coding run gives a server: the files it works on itself.
+#[derive(Clone, Debug)]
+pub struct ServerWork {
+    /// The run's copy, or the project where the run only reads.
+    pub copy: PathBuf,
+    /// The copy is seen in its place too, so the project itself never is.
+    pub project: PathBuf,
+    pub write: bool,
 }
 
 /// The command that starts a server in its box, to be given pipes and started
@@ -142,6 +154,9 @@ pub fn server_command(server: &ServerBox) -> Result<(std::process::Command, Opti
     }
     for folder in server.folders {
         may_lend(Path::new(&folder.path), &real_home(), server.data_dir)?;
+    }
+    if let Some(work) = server.work {
+        may_lend(&work.project, &real_home(), server.data_dir)?;
     }
     platform::server_command(server)
 }
