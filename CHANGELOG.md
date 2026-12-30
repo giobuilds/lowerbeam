@@ -26,13 +26,15 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Each tool of an MCP server has a switch under *Tools*. One that is off is not offered to any model, and the server keeps running.
 - Coding can use MCP servers. Under *Tools* you choose where each one is offered: Chat, *Inspect*, *Edit in a copy*, *Edit and run*. It is only Chat until you choose more. The run pauses before each call, shows what it will send, and goes on when you press *Allow* or *Don’t allow*. Servers in the sandbox cannot be used in Coding yet, and `lowerbeam run` offers none, as it has no window to ask in.
 
-### Fixed
-
-- An MCP server that you switch off under *Tools* now shows as off, and can be switched on again. It stayed ticked and did not start again until Lowerbeam was restarted, and a change to another server could switch it back on.
-
 ### Security
 
 - A page the model reads, and a link that opens without asking, can no longer lead to a device on your own network that has a public address, as devices at home often have with IPv6.
+
+## [0.21.1] - 2026-12-30
+
+### Fixed
+
+- An MCP server that you switch off under *Tools* now shows as off, and can be switched on again. It stayed ticked and did not start again until Lowerbeam was restarted, and a change to another server could switch it back on.
 
 ## [0.21.0] - 2026-12-30
 
