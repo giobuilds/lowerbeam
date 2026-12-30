@@ -130,6 +130,12 @@ pub fn shown(path: &Path) -> PathBuf {
     plain().unwrap_or_else(|| path.to_path_buf())
 }
 
+/// A path inside a project as the app keeps it, with `/` between folders. On
+/// Linux a backslash is part of a name, and stays.
+pub fn slashed(path: &str) -> String {
+    if cfg!(windows) { path.replace('\\', "/") } else { path.to_string() }
+}
+
 /// Whether `path` ends in `wanted`: a file's name, or that with some of the
 /// folders it is in.
 pub fn ends_in(path: &str, wanted: &str) -> bool {

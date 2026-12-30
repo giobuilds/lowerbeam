@@ -11,7 +11,7 @@ use std::fs;
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -296,7 +296,7 @@ impl Supervisor {
         (self.on_log)();
         (self.on_status)(self.status());
 
-        let mut cmd = Command::new(&path);
+        let mut cmd = crate::process::command(&path);
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

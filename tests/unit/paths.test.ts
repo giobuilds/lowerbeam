@@ -16,6 +16,9 @@ t('a file and its folders are named on Linux and on Windows', () => {
   assert.equal(folderOf('/models/a.gguf'), '/models')
   assert.equal(folderOf('a.gguf'), '')
 })
+t('a path too short to shorten is shown whole', () => {
+  for (const path of ['/srv', '/', 'a.gguf', 'C:\\']) assert.equal(shortPath(path), path)
+})
 t('a backslash is part of a name on Linux', () => {
   assert.equal(fileName('/home/me/a\\b.gguf'), 'a\\b.gguf')
   assert.equal(folderOf('/home/me/a\\b.gguf'), '/home/me')

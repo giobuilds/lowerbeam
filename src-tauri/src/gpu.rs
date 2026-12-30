@@ -128,7 +128,7 @@ fn run_tool(bins: &[&str], args: &[impl AsRef<str>]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
     // On Windows `/usr/bin` is a folder anyone on the computer may make.
     for bin in bins.iter().filter(|bin| !cfg!(windows) || !bin.contains('/')) {
-        let mut cmd = Command::new(bin);
+        let mut cmd = crate::process::command(bin);
         crate::process::quiet(&mut cmd).args(&args);
         if let Ok(output) = wait_timeout(cmd, Duration::from_millis(2500)) {
             if output.status.success() || !output.stdout.is_empty() {

@@ -242,7 +242,7 @@ fn scan(grant: &Grant, max_files: usize) -> (Vec<SymbolFile>, bool) {
                 return (found, true);
             }
             let Ok(text) = fs::read_to_string(&path) else { continue };
-            found.push(symbols_of(&mut parsers, &path, relative.replace('\\', "/"), &text, lang));
+            found.push(symbols_of(&mut parsers, &path, relative, &text, lang));
         }
     }
     (found, false)

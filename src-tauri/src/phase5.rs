@@ -8,15 +8,32 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+/// This computer's addresses on its networks. Asked of the system itself:
+/// `hostname -I` lists them on most distributions, and Arch's has no `-I`.
 #[cfg(not(windows))]
 pub fn lan_addresses() -> Vec<String> {
     let mut out = Vec::new();
-    if let Ok(output) = std::process::Command::new("hostname").arg("-I").output() {
-        for part in String::from_utf8_lossy(&output.stdout).split_whitespace() {
-            if part.contains('.') && !part.starts_with("127.") {
-                out.push(part.to_string());
+    let mut first: *mut libc::ifaddrs = std::ptr::null_mut();
+    // SAFETY: on success `first` heads a list that is ours until it is freed below.
+    if unsafe { libc::getifaddrs(&mut first) } != 0 {
+        return out;
+    }
+    // SAFETY: the links end in null, and an address of family AF_INET is a sockaddr_in.
+    unsafe {
+        let mut next = first.cast_const();
+        while let Some(one) = next.as_ref() {
+            next = one.ifa_next;
+            let up = one.ifa_flags & libc::IFF_UP as libc::c_uint != 0;
+            if !up || !one.ifa_addr.as_ref().is_some_and(|addr| i32::from(addr.sa_family) == libc::AF_INET) {
+                continue;
+            }
+            let address = one.ifa_addr.cast::<libc::sockaddr_in>().read_unaligned();
+            let ip = std::net::Ipv4Addr::from(address.sin_addr.s_addr.to_ne_bytes());
+            if !ip.is_loopback() {
+                out.push(ip.to_string());
             }
         }
+        libc::freeifaddrs(first);
     }
     out
 }
@@ -231,6 +248,18 @@ pub fn confirm_local_speed(supervisor: &Supervisor) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_other_computers_reach_this_one_at_is_listed() {
+        let found = lan_addresses();
+        assert!(found.iter().all(|ip| ip.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| !ip.is_loopback())), "{found:?}");
+        // Nothing is sent: connecting a UDP socket only picks the address to send from.
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        if socket.connect("192.0.2.1:9").is_ok() {
+            let own = socket.local_addr().unwrap().ip().to_string();
+            assert!(own.starts_with("127.") || found.contains(&own), "{own} is not in {found:?}");
+        }
+    }
 
     #[test]
     fn a_file_is_made_in_the_chat_and_only_from_text() {

@@ -75,7 +75,7 @@ fn fallback_sysconf() -> u64 {
 
 #[cfg(target_os = "macos")]
 fn macos_hw_memsize() -> Option<u64> {
-    let output = std::process::Command::new("sysctl")
+    let output = crate::process::command("sysctl")
         .args(["-n", "hw.memsize"])
         .output()
         .ok()?;

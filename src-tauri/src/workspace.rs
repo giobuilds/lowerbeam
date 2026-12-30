@@ -19,7 +19,6 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 const SKIP: &[&str] = &[".git", "node_modules", "dist", "out", ".build", crate::sandbox::DEPS_DIR];
@@ -532,7 +531,7 @@ fn skipped(name: &str) -> bool {
 
 fn list_all(root: &Path) -> Result<Vec<String>, String> {
     if root.join(".git").exists() {
-        if let Ok(output) = crate::process::quiet(&mut Command::new("git"))
+        if let Ok(output) = crate::process::quiet(&mut crate::process::command("git"))
             .args(["-C", &root.to_string_lossy(), "ls-files", "-z", "--cached", "--others", "--exclude-standard"])
             .output()
         {
@@ -547,7 +546,7 @@ fn list_all(root: &Path) -> Result<Vec<String>, String> {
                     }
                     let path = root.join(rel);
                     if path.is_file() || fs::symlink_metadata(&path).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
-                        files.push(rel.replace('\\', "/"));
+                        files.push(crate::paths::slashed(rel));
                     }
                 }
                 return Ok(files);
@@ -575,8 +574,8 @@ fn walk_copy(root: &Path) -> Result<Vec<String>, String> {
             if meta.is_dir() {
                 walk(root, &path, files)?;
             } else {
-                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
-                files.push(rel);
+                let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+                files.push(crate::paths::slashed(&rel));
             }
         }
         Ok(())
@@ -997,6 +996,19 @@ mod tests {
         assert!(f.ws.undo().unwrap().conflicts[0].reason.contains("does not match"));
         assert_eq!(f.read("a"), "a2\n");
         assert!(f.ws.changes().unwrap().can_undo);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_backslash_in_a_name_is_part_of_the_name() {
+        let f = Fixture::new(&[(r"units/x\x2dy.mount", "a\n"), ("plain", "p\n")]);
+        assert!(f.ws.manifest.files.contains_key(r"units/x\x2dy.mount"), "{:?}", f.ws.manifest.files.keys());
+        f.run_writes(r"units/x\x2dy.mount", "b\n");
+        assert_eq!(f.ws.apply().unwrap().applied, vec![r"units/x\x2dy.mount".to_string()]);
+        assert_eq!(f.read(r"units/x\x2dy.mount"), "b\n");
+        let grant = crate::grant::Grant::open(&f.project, "read", &[]).unwrap();
+        let name = grant.name_for(&fs::canonicalize(f.project.join(r"units/x\x2dy.mount")).unwrap());
+        assert!(matches!(grant.resolve(&name), crate::grant::Resolved::Ok { .. }), "{name} is listed and cannot be read");
     }
 
     #[cfg(unix)]

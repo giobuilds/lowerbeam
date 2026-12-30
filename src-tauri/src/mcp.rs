@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Child, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -81,6 +81,13 @@ pub fn server_env(own: &HashMap<String, String>) -> HashMap<String, String> {
         if inherited(&name) {
             env.insert(name, value);
         }
+    }
+    for (name, value) in crate::process::outside_env() {
+        let name = name.to_string_lossy();
+        match value {
+            Some(value) if inherited(&name) => env.insert(name.into_owned(), value.to_string_lossy().into_owned()),
+            _ => env.remove(name.as_ref()),
+        };
     }
     for (name, value) in own {
         // `Path` and `PATH` are one variable on Windows, and only one of them can win.
@@ -218,7 +225,7 @@ impl McpServer {
     fn spawn_stdio(self: &Arc<Self>) -> Result<Arc<AtomicBool>, String> {
         let env = server_env(self.config.env.as_ref().unwrap_or(&HashMap::new()));
         let path = env.iter().find(|(name, _)| crate::grant::same_name(name, "PATH")).map(|(_, value)| value.as_str());
-        let mut cmd = Command::new(crate::process::find_program(&self.config.command, path));
+        let mut cmd = crate::process::command(crate::process::find_program(&self.config.command, path));
         cmd.args(&self.config.args)
             .env_clear()
             .envs(&env)

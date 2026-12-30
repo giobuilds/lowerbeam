@@ -50,6 +50,12 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In the AppImage, programs Lowerbeam starts no longer get the AppImage's own library and Python paths. Tools written in Python, such as `rocm-smi`, could not start because of them.
+- The addresses other computers can use for the Local API show on Arch too.
+- In a coding run that may use the internet, secure downloads work on Arch and openSUSE. The sandbox could not see their certificates.
+- Quitting during a benchmark, a health check or a speculation measurement ends the llama.cpp it started. It kept running and holding memory.
+- A project that has a file with a backslash in its name can be used for a coding run on Linux.
+- In Coding, a project directly under `/` is shown with its slash again.
 - An NVIDIA card’s temperature, clock and power show with drivers that do not know one of the fields Lowerbeam asked for.
 - On a computer without a GPU, a model no longer crashes at launch because four chats at once need more memory than there is. Lowerbeam starts with fewer chats, and says so in the server log. If the system does stop the server for memory, the message says that.
 - Tuning no longer measures every setting twice on a computer without a GPU, and the speculative decoding menu stays inside its box.

@@ -66,7 +66,7 @@ impl Grant {
 
     pub fn name_for(&self, real: &Path) -> String {
         if let Ok(rel) = real.strip_prefix(&self.real_root) {
-            let text = rel.to_string_lossy().replace('\\', "/");
+            let text = crate::paths::slashed(&rel.to_string_lossy());
             if text.is_empty() {
                 ".".into()
             } else {
@@ -358,7 +358,7 @@ fn template(name: &str) -> bool {
 }
 
 fn inside(root: &Path, path: &Path) -> Option<String> {
-    path.strip_prefix(root).ok().map(|rel| rel.to_string_lossy().replace('\\', "/"))
+    path.strip_prefix(root).ok().map(|rel| crate::paths::slashed(&rel.to_string_lossy()))
 }
 
 fn absolutize(path: &Path) -> PathBuf {

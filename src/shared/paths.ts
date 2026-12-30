@@ -22,7 +22,9 @@ export function parentName(path: string): string | undefined {
 
 /** The end of a path, for a place too narrow for all of it. */
 export function shortPath(path: string): string {
-  return parts(path).slice(-2).join('/')
+  const all = parts(path)
+  // With one folder or none there is nothing to shorten: `/srv` keeps its slash.
+  return all.length < 2 ? path : all.slice(-2).join('/')
 }
 
 /** Everything before the name, or nothing when there is only a name. */

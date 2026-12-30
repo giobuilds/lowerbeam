@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -2208,7 +2207,7 @@ fn pending_commits(events: &[Value]) -> Vec<String> {
 
 pub fn git_state(root: &Path) -> Value {
     let git = |args: &[&str]| {
-        crate::process::quiet(&mut Command::new("git"))
+        crate::process::quiet(&mut crate::process::command("git"))
             .args(["-C", &root.to_string_lossy(), "-c", "core.hooksPath=/dev/null"])
             .args(args)
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -2485,7 +2484,7 @@ mod tests {
         }
 
         fn git(&self, args: &[&str]) -> String {
-            let out = Command::new("git").arg("-C").arg(&self.project).args(args).output().unwrap();
+            let out = crate::process::command("git").arg("-C").arg(&self.project).args(args).output().unwrap();
             assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
             String::from_utf8_lossy(&out.stdout).trim().to_string()
         }
