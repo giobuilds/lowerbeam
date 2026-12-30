@@ -97,9 +97,10 @@ things are different from Linux:
   environment variables you have saved in Windows. If you keep keys or tokens
   there, commands can read them.
 - Git Bash does not start in the sandbox, and Rust projects cannot be linked.
-- Where large PowerShell modules are installed for everyone, such as those for
-  Azure, a command that does not exist is refused only after PowerShell has read
-  them all, which can take a minute.
+- PowerShell reads every module installed for everyone before it refuses a
+  command that does not exist. The app has it do that once, when Coding looks for
+  the sandbox. Where large ones are installed, such as those for Azure, that can
+  take a minute, and such a command is slow until then.
 - Vite and Vitest write to `node_modules` to load their config, which is
   read-only. They work with `--configLoader runner`.
 - Where packages are links, as with pnpm and workspaces, some programs cannot
