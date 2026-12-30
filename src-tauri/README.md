@@ -97,6 +97,9 @@ things are different from Linux:
   environment variables you have saved in Windows. If you keep keys or tokens
   there, commands can read them.
 - Git Bash does not start in the sandbox, and Rust projects cannot be linked.
+- Where large PowerShell modules are installed for everyone, such as those for
+  Azure, a command that does not exist is refused only after PowerShell has read
+  them all, which can take a minute.
 - Vite and Vitest write to `node_modules` to load their config, which is
   read-only. They work with `--configLoader runner`.
 - Where packages are links, as with pnpm and workspaces, some programs cannot
