@@ -32,10 +32,12 @@ if [ "${1:-}" = "--inside" ]; then
   failed=0
   starts() {
     local name=$1; shift
-    dbus-run-session -- "$@" > /tmp/app.log 2>&1 &
+    # Emptied before the start, which happens beside this. Otherwise what the
+    # package before it said can count for this one, on a busy computer.
+    : > /tmp/app.log
+    dbus-run-session -- "$@" >> /tmp/app.log 2>&1 &
     local app=$!
-    # A minute: six systems share this computer, and one that is ready goes on at once.
-    for _ in $(seq 120); do
+    for _ in $(seq 60); do
       grep -q 'lowerbeam-bridge shell_info ok' /tmp/app.log && break
       kill -0 "$app" 2>/dev/null || break
       sleep 0.5
@@ -44,11 +46,7 @@ if [ "${1:-}" = "--inside" ]; then
     if grep -q 'lowerbeam-bridge shell_info ok' /tmp/app.log && kill -0 "$app" 2>/dev/null; then
       echo "  ok   $name starts"
     else
-      echo "  FAIL $name does not start: $(kill -0 "$app" 2>/dev/null && echo 'nothing after a minute' || echo 'it ended')"
-      # What it waits for, if it is still there.
-      ps -eo pid,ppid,stat,wchan:22,args --forest | grep -v ' ps -eo' | cut -c1-170
-      head -n 20 /tmp/app.log
-      echo ...
+      echo "  FAIL $name does not start: $(kill -0 "$app" 2>/dev/null && echo 'it is there, and its window did not load' || echo 'it ended')"
       tail -n 15 /tmp/app.log
       failed=1
     fi
@@ -97,7 +95,7 @@ for i in "${!systems[@]}"; do
   if [ "$code" -ne 0 ]; then
     status=1
     [ "$code" -eq 124 ] && echo '  FAIL took longer than 10 minutes'
-    grep -vE '^  (ok|FAIL)' "$logs/$i" | tail -n 80 | sed 's/^/       /'
+    grep -vE '^  (ok|FAIL)' "$logs/$i" | tail -n 25 | sed 's/^/       /'
   fi
 done
 [ "$status" -eq 0 ] && echo && echo 'All packages start.'
