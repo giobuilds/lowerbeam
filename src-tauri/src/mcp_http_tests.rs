@@ -82,7 +82,7 @@ fn config(url: &str, headers: &[(&str, &str)]) -> McpServerConfig {
         args: vec![],
         env: Some(headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()),
         enabled: true,
-        sandbox: None,
+        ..Default::default()
     }
 }
 fn wait_until(what: &str, done: impl Fn() -> bool) {

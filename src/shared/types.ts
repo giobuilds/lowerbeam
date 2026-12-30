@@ -542,6 +542,8 @@ export interface McpServerConfig {
   enabled: boolean
   /** The box a local server runs in. Absent, it runs outside and reaches what the person can. */
   sandbox?: McpSandbox
+  /** Its tools that are switched off, by the names the server gives them. */
+  toolsOff?: string[]
 }
 
 export interface McpSandbox {

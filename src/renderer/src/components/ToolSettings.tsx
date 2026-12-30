@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { McpFolder, McpSandbox, McpServerConfig, McpServerState, McpSnapshot } from '@shared/types.js'
+import type { McpFolder, McpSandbox, McpServerConfig, McpServerState, McpSnapshot, ToolDefinition } from '@shared/types.js'
 import { useChatStore } from '../state/chatStore.js'
+import { withServerTool } from '@shared/chatTools.js'
 import { splitCommand, slug } from '@shared/command.js'
 import { hostOf } from '@shared/url.js'
 import { INHERITED_ENV, envLines, isWebServer, parseEnvLines, unseenPaths } from '@shared/mcpEnv.js'
@@ -178,6 +179,9 @@ function McpServers({
   }
   const setEnv = (id: string, env: Record<string, string>): Promise<void> =>
     onSave(configs.map((c) => (c.id === id ? { ...c, env } : c)))
+  const setTool = (id: string, tool: string, on: boolean): void => {
+    void onSave(configs.map((c) => (c.id === id ? withServerTool(c, tool, on) : c)))
+  }
 
   return (
     <section className="rounded border border-edge bg-ink/40 p-3">
@@ -230,6 +234,7 @@ function McpServers({
             onToggle={() => toggle(config.id)}
             onRemove={() => remove(config.id)}
             onSaveEnv={(env) => setEnv(config.id, env)}
+            onTool={(tool, on) => setTool(config.id, tool, on)}
           />
         ))}
       </ul>
@@ -258,7 +263,8 @@ function ServerRow({
   onSandbox,
   onToggle,
   onRemove,
-  onSaveEnv
+  onSaveEnv,
+  onTool
 }: {
   config: McpServerConfig
   state: McpServerState | undefined
@@ -269,6 +275,7 @@ function ServerRow({
   onToggle: () => void
   onRemove: () => void
   onSaveEnv: (env: Record<string, string>) => Promise<void>
+  onTool: (tool: string, on: boolean) => void
 }): React.JSX.Element {
   const [showLog, setShowLog] = useState(false)
   const [editingEnv, setEditingEnv] = useState(false)
@@ -284,12 +291,6 @@ function ServerRow({
         {state?.serverName && state.serverName !== config.name && (
           <span className="text-[11px] text-muted">({state.serverName})</span>
         )}
-        {status === 'ready' && (
-          <span className="text-[11px] text-muted">
-            {state?.tools.length ?? 0} tool{state?.tools.length === 1 ? '' : 's'}
-          </span>
-        )}
-
         {status === 'downloading' && <span className="text-[11px] text-muted">Downloading…</span>}
 
         <label className="ml-auto flex items-center gap-1.5 text-[11px] text-muted">
@@ -356,11 +357,62 @@ function ServerRow({
       )}
 
       {status === 'ready' && state && state.tools.length > 0 && (
-        <p className="mt-1 text-[11px] leading-snug text-muted">
-          {state.tools.map((t) => t.label).join(', ')}
-        </p>
+        <ServerTools tools={state.tools} off={config.toolsOff ?? []} busy={busy} onTool={onTool} />
       )}
+      {status === 'ready' && state?.tools.length === 0 && <p className="mt-1 text-[11px] text-muted">No tools</p>}
     </li>
+  )
+}
+
+/** What a running server offers, each with a switch. One that is off is not offered in any chat. */
+function ServerTools({
+  tools,
+  off,
+  busy,
+  onTool
+}: {
+  tools: ToolDefinition[]
+  off: string[]
+  busy: boolean
+  onTool: (tool: string, on: boolean) => void
+}): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const on = tools.filter((tool) => !off.includes(tool.label)).length
+  return (
+    <div className="mt-1 text-[11px] text-muted">
+      <span>
+        {on === tools.length ? '' : `${on} of `}
+        {tools.length} tool{tools.length === 1 ? '' : 's'}
+        {on === tools.length ? '' : ' on'}.
+      </span>{' '}
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="hover:text-slate-200">
+        {open ? 'Hide tools' : 'Show tools'}
+      </button>
+      {open && (
+        <>
+          <p className="mt-1 leading-snug">A tool that is off is not offered in any chat.</p>
+          <ul className="mt-1 max-h-60 space-y-1 overflow-y-auto">
+            {tools.map((tool) => (
+              <li key={tool.name}>
+                <label className="flex gap-2">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={!off.includes(tool.label)}
+                    disabled={busy}
+                    onChange={(e) => onTool(tool.label, e.target.checked)}
+                  />
+                  <span className="min-w-0">
+                    <span className="text-slate-200">{tool.label}</span>
+                    <span className="line-clamp-2 leading-snug" title={tool.description}>{tool.description}</span>
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
   )
 }
 
