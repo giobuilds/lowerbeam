@@ -23,7 +23,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
   schedule:
     - cron: '17 6 * * 1'
 
@@ -43,8 +43,8 @@ jobs:
       linux: ${{ steps.filter.outputs.linux }}
       windows: ${{ steps.filter.outputs.windows }}
     steps:
-      # A pull request is checked out as its merge with main, so the first
-      # parent is the main it was merged into.
+      # A pull request is checked out as its merge with main, or the release
+      # branch it is for, so the first parent is what it was merged into.
       - uses: actions/checkout@v5
         if: github.event_name == 'pull_request'
         with:
