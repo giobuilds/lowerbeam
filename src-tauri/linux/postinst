@@ -1,0 +1,7 @@
+#!/bin/sh
+# Loads the AppArmor rule now; from the next start the system does it.
+set -e
+if [ "$1" = configure ] && aa-enabled --quiet 2>/dev/null; then
+  # Without it only Edit and run is off, and the app says so: no reason to fail the install.
+  apparmor_parser -r -T -W /etc/apparmor.d/lowerbeam || true
+fi

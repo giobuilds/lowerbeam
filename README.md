@@ -65,16 +65,14 @@ On first run, if no llama.cpp is found, Lowerbeam offers to download the officia
 
 **For *Edit and run* only**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them Inspect and Edit still work, and the app says which part is missing.
 
-- Fedora, Arch and Debian allow unprivileged user namespaces by default; install bubblewrap (`sudo dnf install bubblewrap`, `sudo pacman -S bubblewrap`, `sudo apt install bubblewrap`).
-- **Ubuntu 23.10 and later** keep them on but have AppArmor refuse them to programs without a profile, so bubblewrap fails to start. The app detects this and says so. To allow it for the whole system (what CI does):
+- The deb and the RPM bring bubblewrap with them. For the AppImage, install it: `sudo dnf install bubblewrap`, `sudo pacman -S bubblewrap` or `sudo apt install bubblewrap`.
+- **Ubuntu 24.04** has AppArmor refuse user namespaces to programs it has no rule for (26.04 has a rule for bubblewrap already). The deb installs a rule for Lowerbeam alone, so there is nothing to do. **On Ubuntu 24.04, prefer the deb**: an AppImage can't install one. To use the AppImage there, turn on Ubuntu's own rule for bubblewrap, then quit Lowerbeam and open it again:
 
   ```bash
-  sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-  # to keep it after a reboot:
-  echo 'kernel.apparmor_restrict_unprivileged_userns=0' | sudo tee /etc/sysctl.d/60-userns.conf
+  sudo apt install apparmor-profiles
+  sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/
+  sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
   ```
-
-  That loosens a protection for every program, so weigh it. Narrower is an AppArmor profile that grants `userns` to `/usr/bin/bwrap` alone.
 - Commands get Node from the one on your `PATH`, lent to the box read-only; without one they run with the system's tools only.
 
 ## Build from source

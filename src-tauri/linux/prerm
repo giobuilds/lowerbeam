@@ -1,0 +1,6 @@
+#!/bin/sh
+# Unloads the AppArmor rule while its file is still there. An upgrade keeps it.
+set -e
+if [ "$1" = remove ] && aa-enabled --quiet 2>/dev/null; then
+  apparmor_parser -R /etc/apparmor.d/lowerbeam 2>/dev/null || true
+fi
