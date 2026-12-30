@@ -579,7 +579,7 @@ async function seedCodingRun(session) {
   const now = Date.now()
   const events = [
     { type: 'run.started', task: 'Change the note', model: 'fake', projectRoot: project, grantRoot: copy, mode: 'edit' },
-    { type: 'run.finished', outcome: 'answered', answer: 'Done.', rounds: 1, ms: 1, denials: 0, tokens: { promptTokens: 1, predictedTokens: 1 } }
+    { type: 'run.finished', outcome: 'answered', answer: 'Done.\n\n```\nnpm start\n```', rounds: 1, ms: 1, denials: 0, tokens: { promptTokens: 1, predictedTokens: 1 } }
   ]
   await writeFile(
     join(data, 'coding', `${run}.jsonl`),
@@ -772,6 +772,16 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.click('Undo')
     await page.shows('Apply to project')
     must(note() === original, 'the project was not restored')
+  })
+  await check('shows code in a coding answer as a block that can be copied', async () => {
+    const head = await page.run(() => {
+      const it = document.querySelector('.code-head')
+      const shown = it && { display: getComputedStyle(it).display, text: it.closest('.code-block').querySelector('code').textContent }
+      it?.querySelector('.code-copy').click()
+      return shown
+    })
+    must(head?.display === 'flex' && head.text === 'npm start', head)
+    await page.shows('Copied')
   })
   await check('reads a project in a coding run, and nothing outside it', async () => {
     await writeFile(join(session.root, 'secret.txt'), 'kept-from-the-model\n')

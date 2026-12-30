@@ -6,6 +6,7 @@ import { isTestPath, type CommandEvidence } from '@shared/evidence.js'
 import { useServerStore } from '../state/serverStore.js'
 import { servedModel } from '@shared/served.js'
 import { renderMarkdown } from '../api/markdown.js'
+import { copyCode } from '../components/copyCode.js'
 import { ReportAnswer } from '../components/ReportAnswer.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
 import { codingContext } from '@shared/codingContext.js'
@@ -667,7 +668,9 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
             {run.outcome === 'answered' ? 'Answer' : 'Stopped'}
           </p>
           <div
-            className="prose prose-invert prose-sm max-w-none rounded border border-edge bg-panel p-4 text-sm"
+            className="markdown rounded border border-edge bg-panel p-4 text-sm text-slate-100"
+            onClick={copyCode}
+            // Sanitised in renderMarkdown; model output is never trusted raw.
             dangerouslySetInnerHTML={{ __html: answerHtml }}
           />
           <p className="mt-1 text-[11px] text-muted">
