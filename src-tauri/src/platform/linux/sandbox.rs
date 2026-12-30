@@ -868,7 +868,10 @@ done
         }
         let base = scratch("package");
         let mut config = shell_server(&base, &[]);
-        let package = base.join("data/mcp-packages/sh");
+        config.command = "npx".into();
+        config.args = vec!["-y".into(), "server".into(), "an argument".into()];
+        let (request, _) = crate::mcp_package::read(&config.command, &config.args).unwrap().unwrap();
+        let package = crate::mcp_package::place(&base.join("data/mcp-packages/sh"), &request);
         let program = package.join("node_modules/.bin/server");
         for (path, text) in [
             (&program, SHELL_SERVER),
@@ -879,9 +882,6 @@ done
             fs::write(path, text).unwrap();
         }
         set_mode(&program, 0o755).unwrap();
-        config.command = "npx".into();
-        config.args = vec!["-y".into(), "server".into(), "an argument".into()];
-        let (request, _) = crate::mcp_package::read(&config.command, &config.args).unwrap().unwrap();
         crate::mcp_package::settle(&request, &package).unwrap();
 
         let (server, result) = started(config.clone(), base.join("data"));
@@ -899,6 +899,66 @@ done
         let offline = Arc::new(McpServer::new(config).keeping_in(Some(base.join("data")), Arc::new(NetworkGate::new(true))));
         assert_eq!(offline.start(true).unwrap_err(), crate::network::OFFLINE_MESSAGE);
         assert_eq!(offline.state().status, "failed");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// With a stand-in for uv, which has version 1.0, then 2.0, and fails at any other.
+    #[test]
+    fn a_server_is_updated_when_asked_and_keeps_its_version_when_that_fails() {
+        if !boxed() {
+            return;
+        }
+        let base = scratch("update");
+        let mut config = shell_server(&base, &[]);
+        fs::create_dir_all(base.join("bin")).unwrap();
+        let uv = base.join("bin/uv");
+        let script = r#"#!/bin/sh
+if [ "$1" = pip ]; then echo mcp-fake==2.0; exit; fi
+for spec; do :; done
+case "$spec" in mcp-fake) v=1.0 ;; mcp-fake@2.0) v=2.0 ;; *) echo "no $spec" >&2; exit 1 ;; esac
+tool="$UV_TOOL_DIR/mcp-fake"
+mkdir -p "$tool/lib/python3/site-packages/mcp_fake-$v.dist-info" "$tool/bin" "$UV_TOOL_BIN_DIR"
+touch "$tool/bin/python"
+sed '1,/^#SERVER$/d' "$0" > "$UV_TOOL_BIN_DIR/mcp-fake"
+chmod +x "$UV_TOOL_BIN_DIR/mcp-fake"
+exit
+#SERVER
+"#;
+        fs::write(&uv, format!("{script}{SHELL_SERVER}")).unwrap();
+        set_mode(&uv, 0o755).unwrap();
+        config.command = "uvx".into();
+        config.args = vec!["mcp-fake".into(), "--flag".into()];
+        config.env = Some(HashMap::from([("PATH".into(), format!("{}:{}", path_str(&base.join("bin")), std::env::var("PATH").unwrap()))]));
+        let gate = Arc::new(NetworkGate::new(false));
+        let registry = McpRegistry::new(|_| {}).keeping_in(base.join("data"), gate.clone());
+        registry.apply_wait(vec![config], false);
+        let state = || registry.states().remove(0);
+        // Saving does not wait for a download.
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while ["downloading", "starting"].contains(&state().status.as_str()) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(state().status, "ready", "{:?} {:?}", state().error, state().log);
+        assert_eq!(state().package.unwrap().version, "1.0");
+        assert_eq!(registry.newer_version("sh").unwrap().as_deref(), Some("2.0"));
+
+        assert!(registry.download_version("sh", "3.0").unwrap_err().contains("could not be downloaded"));
+        assert!(state().log.iter().any(|line| line.contains("no mcp-fake@3.0")), "{:?}", state().log);
+        gate.set_offline(true);
+        assert_eq!(registry.newer_version("sh").unwrap_err(), crate::network::OFFLINE_MESSAGE);
+        assert_eq!(registry.download_version("sh", "2.0").unwrap_err(), crate::network::OFFLINE_MESSAGE);
+        gate.set_offline(false);
+        assert_eq!((state().status.as_str(), state().package.unwrap().version.as_str()), ("ready", "1.0"));
+        assert!(registry.call("sh__run", &serde_json::json!({ "text": "echo still here" })).content.contains("still here"));
+
+        let configs = registry.download_version("sh", "2.0").unwrap();
+        assert_eq!(configs[0].args, ["mcp-fake@2.0", "--flag"]);
+        registry.apply_wait(configs, false);
+        registry.forget_old_versions("sh");
+        assert_eq!((state().status.as_str(), state().package.unwrap().version.as_str()), ("ready", "2.0"));
+        assert_eq!(registry.newer_version("sh").unwrap(), None);
+        assert_eq!(fs::read_dir(base.join("data/mcp-packages/sh")).unwrap().count(), 1, "the old version is gone");
+        registry.shutdown();
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -266,6 +266,8 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     mcp: {
       list: () => cmd('mcp', 'list', {}),
       save: (servers) => cmd('mcp', 'save', { servers }),
+      checkUpdate: (id) => cmd('mcp', 'checkUpdate', { id }),
+      update: (id, version) => cmd('mcp', 'update', { id, version }),
       onChanged: (cb) => on('mcp', 'onChanged', cb)
     },
     search: {

@@ -66,6 +66,8 @@ fn main() {
             "chat_stream_abort",
             "mcp_list",
             "mcp_save",
+            "mcp_check_update",
+            "mcp_update",
             "tools_list",
             "tools_run",
             "search_get_backend",

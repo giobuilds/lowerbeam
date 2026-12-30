@@ -243,6 +243,8 @@ pub fn run() {
             commands::chat_stream_abort,
             commands_phase5::mcp_list,
             commands_phase5::mcp_save,
+            commands_phase5::mcp_check_update,
+            commands_phase5::mcp_update,
             commands_phase5::tools_list,
             commands_phase5::tools_run,
             commands_phase5::search_get_backend,

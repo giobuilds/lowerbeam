@@ -4,7 +4,8 @@
 //! server in the sandbox is instead downloaded once, at one exact version, in
 //! a box of its own that has the internet and none of the person's folders,
 //! with install scripts off. From then on that version is run, read only, and
-//! needs no network to start.
+//! needs no network to start. A newer one is looked for when the person asks,
+//! and is downloaded beside the one in use, which stays until that has worked.
 
 use std::collections::HashMap;
 use std::fs;
@@ -116,9 +117,17 @@ fn name_of(tool: Tool, spec: &str) -> Option<String> {
     Some(scope.map_or(name.to_string(), |scope| format!("@{scope}/{name}")))
 }
 
-/// Where the package of the server called `id` is.
+/// Where everything downloaded for the server called `id` is.
 pub fn folder(data_dir: &Path, id: &str) -> PathBuf {
     data_dir.join("mcp-packages").join(id)
+}
+
+/// Where in there the package `request` asks for is. Each has a folder of its
+/// own, since a Python package cannot be moved once it is installed.
+pub fn place(folder: &Path, request: &Request) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(serde_json::to_string(request).unwrap_or_default());
+    folder.join(hash.iter().take(6).map(|byte| format!("{byte:02x}")).collect::<String>())
 }
 
 /// The package in `dir`, when it is the one asked for and all of it is there.
@@ -127,13 +136,21 @@ pub fn installed(dir: &Path, request: &Request) -> Option<Installed> {
     (installed.request == *request && installed.program.starts_with(dir) && installed.program.exists()).then_some(installed)
 }
 
-/// The program that downloads the package, with its arguments and variables.
-pub fn download(request: &Request, dir: &Path, own: &HashMap<String, String>) -> (&'static str, Vec<String>, HashMap<String, String>) {
+/// A program to run, with its arguments and variables.
+pub type Run = (&'static str, Vec<String>, HashMap<String, String>);
+
+/// What of a server's own variables npm and uv are given: where to find them,
+/// and their settings, which can name another registry. Nothing else, such as
+/// its tokens, is any business of theirs.
+fn settings(own: &HashMap<String, String>) -> HashMap<String, String> {
+    let theirs = |name: &str| name == "PATH" || name.to_ascii_lowercase().starts_with("npm_config_") || name.starts_with("UV_");
+    own.iter().filter(|(name, _)| theirs(name)).map(|(name, value)| (name.clone(), value.clone())).collect()
+}
+
+/// What downloads the package into `dir`.
+pub fn download(request: &Request, dir: &Path, own: &HashMap<String, String>) -> Run {
     let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
-    // A registry of one's own is named by these. Nothing else the server is
-    // given, such as its tokens, is any business of the download.
-    let mut env: HashMap<String, String> =
-        own.iter().filter(|(name, _)| name.to_ascii_lowercase().starts_with("npm_config_") || name.starts_with("UV_")).map(|(name, value)| (name.clone(), value.clone())).collect();
+    let mut env = settings(own);
     match request.tool {
         Tool::Npm => {
             let args = ["install", "--ignore-scripts", "--save-exact", "--no-audit", "--no-fund", "--no-update-notifier", "--loglevel=error", "--prefix"];
@@ -148,6 +165,106 @@ pub fn download(request: &Request, dir: &Path, own: &HashMap<String, String>) ->
             ("uv", args.chain(request.options.iter().cloned()).chain(["--".into(), request.spec.clone()]).collect(), env)
         }
     }
+}
+
+/// What asks the registry for the newest version of the package in `dir`, with
+/// `home` to work in. `update_in` reads the answer.
+pub fn ask_newest(installed: &Installed, dir: &Path, home: &Path, own: &HashMap<String, String>) -> Result<Run, String> {
+    let request = &installed.request;
+    let mut env = settings(own);
+    let words = |line: &str| line.split(' ').map(str::to_string).collect::<Vec<_>>();
+    if request.tool == Tool::Npm {
+        let mut args = words("view --json --loglevel=error --no-update-notifier --");
+        args.extend([request.name.clone(), "dist-tags.latest".into(), "time".into()]);
+        return Ok(("npm", args, env));
+    }
+    // Asked for the Python it runs on: a version that needs a later one is no update.
+    let tools = fs::read_dir(dir.join("tools")).into_iter().flatten().flatten();
+    let python = tools.map(|tool| tool.path().join("bin/python")).find(|python| python.exists()).ok_or("The download is not complete: its Python is not in it.")?;
+    let wanted = home.join("wanted.in");
+    fs::create_dir_all(home).and_then(|()| fs::write(&wanted, &request.name)).map_err(|e| e.to_string())?;
+    env.insert("UV_CACHE_DIR".into(), home.join("cache").to_string_lossy().into_owned());
+    let mut args = words("pip compile --quiet --no-config --no-deps --no-header --no-annotate --no-build --python");
+    args.extend([python, wanted].map(|path| path.to_string_lossy().into_owned()));
+    Ok(("uv", args, env))
+}
+
+/// The version to update to in an answer to `ask_newest`, or None when `have`
+/// is the newest. An error when the answer names no version.
+pub fn update_in(tool: Tool, said: &str, have: &str) -> Result<Option<String>, ()> {
+    if tool == Tool::Uv {
+        let line = said.lines().map(str::trim).rfind(|line| !line.is_empty()).ok_or(())?;
+        let version = line.split_once("==").and_then(|(_, rest)| rest.split([' ', ';']).next()).filter(|version| is_version(version)).ok_or(())?;
+        return Ok(is_newer(version, have).then(|| version.to_string()));
+    }
+    let said: Value = serde_json::from_str(said).map_err(|_| ())?;
+    // Some versions of npm put the one answer in a list.
+    let about = said.get(0).unwrap_or(&said);
+    let latest = about["dist-tags.latest"].as_str().filter(|version| is_version(version)).ok_or(())?;
+    // A package can start counting anew: the servers of the protocol's own
+    // makers went from 2025.8.21 to 2.0. So the dates count as well, except for
+    // a test version, which is ahead of the latest release on purpose.
+    let released = |version: &str| about["time"][version].as_str();
+    let after = !is_test(have) && released(latest).zip(released(have)).is_some_and(|(latest, have)| latest > have);
+    Ok((latest != have && (after || is_newer(latest, have))).then(|| latest.to_string()))
+}
+
+fn is_test(version: &str) -> bool {
+    stage(version.split('+').next().unwrap_or_default()) == 0
+}
+
+/// 0 for a test version, 1 for a release, 2 for what Python calls a post-release.
+fn stage(version: &str) -> u8 {
+    match version.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.') {
+        "" => 1,
+        rest if rest.contains("post") => 2,
+        _ => 0,
+    }
+}
+
+fn is_version(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_digit()) && text.len() <= 100 && text.chars().all(|c| c.is_ascii_alphanumeric() || ".-+!".contains(c))
+}
+
+/// Whether version `a` comes after `b` by its numbers.
+pub fn is_newer(a: &str, b: &str) -> bool {
+    // The numbers, then its stage, then the name and the numbers of that.
+    let parts = |version: &str| {
+        let version = version.split('+').next().unwrap_or_default();
+        let end = version.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(version.len());
+        let (release, rest) = version.split_at(end);
+        let numbers = |text: &str| text.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u64>().ok()).collect::<Vec<_>>();
+        let mut release = numbers(release);
+        while release.last() == Some(&0) {
+            release.pop();
+        }
+        let name: String = rest.chars().filter(char::is_ascii_alphabetic).collect();
+        (release, stage(version), name, numbers(rest))
+    };
+    parts(a) > parts(b)
+}
+
+/// The arguments of a command, with its package at exactly `version`.
+pub fn at_version(command: &str, args: &[String], version: &str) -> Result<Vec<String>, String> {
+    let cannot = || format!("The command cannot be changed to version {version}.");
+    let (request, _) = read(command, args)?.filter(|_| is_version(version)).ok_or_else(cannot)?;
+    // What comes before the version: the name, and for Python its extras.
+    let extras = request.spec.find(']').filter(|_| request.tool == Tool::Uv).map(|end| &request.spec[request.name.len()..=end]).unwrap_or_default();
+    // uvx takes name@version by itself, and name==version after --from.
+    let sign = if request.tool == Tool::Uv && request.program.is_some() { "==" } else { "@" };
+    let spec = format!("{}{extras}{sign}{version}", request.name);
+    let mut out = args.to_vec();
+    let arg = out.iter_mut().find(|arg| **arg == request.spec || arg.starts_with("--") && arg.split_once('=').is_some_and(|(_, value)| value == request.spec));
+    let arg = arg.ok_or_else(cannot)?;
+    *arg = match arg.split_once('=') {
+        Some((flag, _)) if flag.starts_with("--") => format!("{flag}={spec}"),
+        _ => spec.clone(),
+    };
+    let now = read(command, &out)?.ok_or_else(cannot)?.0;
+    if now != (Request { spec, ..request }) {
+        return Err(cannot());
+    }
+    Ok(out)
 }
 
 /// Look at what was downloaded, and mark it as whole.
@@ -282,5 +399,47 @@ mod tests {
         put("bin/mcp-server-time", "");
         assert_eq!(settle(&request, &dir).unwrap().version, "2026.1.2");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_newest_version_is_read_and_offered_only_when_it_is_later() {
+        let npm = |latest: &str, have: &str| {
+            let times = r#"{"2025.8.21":"2025-08-21T0","2.6.0":"2026-12-25T0","3.0.0-beta.1":"2026-12-01T0","1.0.0":"2024-01-01T0"}"#;
+            update_in(Tool::Npm, &format!(r#"[{{"dist-tags.latest":"{latest}","time":{times}}}]"#), have)
+        };
+        let to = |version: &str| Ok(Some(version.to_string()));
+        assert_eq!(npm("2.6.0", "1.0.0"), to("2.6.0"));
+        assert_eq!(npm("2.6.0", "2025.8.21"), to("2.6.0"), "it started counting anew");
+        assert_eq!(npm("2.6.0", "2.6.0"), Ok(None));
+        assert_eq!(npm("2.6.0", "3.0.0-beta.1"), Ok(None), "a test version is ahead on purpose");
+        assert_eq!(npm("1.0.0", "2.6.0"), Ok(None));
+        assert_eq!(update_in(Tool::Npm, r#"{"dist-tags.latest":"1.1.0"}"#, "1.0.0"), to("1.1.0"), "without dates");
+        assert_eq!(update_in(Tool::Uv, "mcp-server-time==2026.12.25\n", "2025.9.25"), to("2026.12.25"));
+        assert_eq!(update_in(Tool::Uv, "a==1.0 ; python_version > '3'", "1.0"), Ok(None));
+        for (tool, nothing) in [(Tool::Npm, ""), (Tool::Npm, "[]"), (Tool::Npm, r#"{"dist-tags.latest":"--flag"}"#), (Tool::Uv, ""), (Tool::Uv, "a==--flag")] {
+            assert_eq!(update_in(tool, nothing, "1.0"), Err(()), "{nothing}");
+        }
+        for (later, earlier) in [("1.10.0", "1.9.9"), ("2.0.0", "2.0.0-beta.3"), ("2.0.0-beta.10", "2.0.0-beta.3"), ("1.0.post1", "1.0"), ("1.0", "1.0rc1"), ("1.0rc1", "1.0b2"), ("2026.1.1", "2025.12.18")] {
+            assert!(is_newer(later, earlier), "{later} {earlier}");
+            assert!(!is_newer(earlier, later), "{earlier} {later}");
+        }
+        assert!(!is_newer("1.0", "1.0.0") && !is_newer("1.0.0", "1.0") && !is_newer("1.0.0+b", "1.0.0"));
+    }
+
+    #[test]
+    fn a_command_is_changed_to_an_exact_version_and_nothing_else_in_it() {
+        let at = |line: &str| {
+            let words: Vec<String> = line.split(' ').map(str::to_string).collect();
+            at_version(&words[0], &words[1..], "2.0").map(|args| args.join(" "))
+        };
+        assert_eq!(at("npx -y @scope/server /notes").unwrap(), "-y @scope/server@2.0 /notes");
+        assert_eq!(at("npx -y server@1.0 server@1.0").unwrap(), "-y server@2.0 server@1.0");
+        assert_eq!(at("npx --package=server@latest run").unwrap(), "--package=server@2.0 run");
+        assert_eq!(at("uvx server==1.0 --utc").unwrap(), "server@2.0 --utc");
+        assert_eq!(at("uvx --from server[cli]>=1 run").unwrap(), "--from server[cli]==2.0 run");
+        assert_eq!(at("uv tool run server[cli]").unwrap(), "tool run server[cli]@2.0");
+        assert!(at("node server.js").is_err());
+        assert!(at_version("npx", &["server".into()], "2.0 --registry=x").is_err());
+        assert!(at_version("npx", &["server".into()], "latest").is_err());
     }
 }

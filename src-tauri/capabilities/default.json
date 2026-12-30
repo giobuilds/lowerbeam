@@ -70,6 +70,8 @@
     "allow-chat-stream-abort",
     "allow-mcp-list",
     "allow-mcp-save",
+    "allow-mcp-check-update",
+    "allow-mcp-update",
     "allow-tools-list",
     "allow-tools-run",
     "allow-search-get-backend",

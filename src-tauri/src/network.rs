@@ -21,6 +21,7 @@ pub enum NetReason {
     Page,
     Profiles,
     McpPackage,
+    McpUpdate,
 }
 
 impl NetReason {
@@ -33,6 +34,7 @@ impl NetReason {
             Self::Page => "Fetching a page",
             Self::Profiles => "Shared profiles",
             Self::McpPackage => "Downloading an MCP server",
+            Self::McpUpdate => "Checking for a new version of an MCP server",
         }
     }
 }
