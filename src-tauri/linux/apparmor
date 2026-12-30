@@ -1,0 +1,12 @@
+# Lets Lowerbeam start the sandbox of Coding's Edit and run. Ubuntu 24.04
+# refuses user namespaces to a program without a rule, and bubblewrap needs
+# them. Programs Lowerbeam starts inherit this; nothing else gets it.
+# "unconfined": the rule grants this one thing and restricts nothing.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile lowerbeam /usr/bin/lowerbeam flags=(unconfined) {
+  userns,
+
+  include if exists <local/lowerbeam>
+}

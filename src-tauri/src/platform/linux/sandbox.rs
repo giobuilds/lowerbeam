@@ -64,7 +64,7 @@ fn trial_box() -> Option<String> {
         other => {
             if apparmor_restricts_userns() {
                 return Some(format!(
-                    "AppArmor is refusing user namespaces to unconfined programs (kernel.apparmor_restrict_unprivileged_userns = 1, as on Ubuntu 23.10 and later), so bubblewrap cannot start. {SEE_REQUIREMENTS}"
+                    "AppArmor is refusing user namespaces to unconfined programs (kernel.apparmor_restrict_unprivileged_userns = 1, as on Ubuntu 23.10 and later), so bubblewrap cannot start. Lowerbeam's .deb package sets this up when it is installed; the AppImage cannot. {SEE_REQUIREMENTS}"
                 ));
             }
             let detail = match other {

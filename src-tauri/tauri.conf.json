@@ -58,7 +58,14 @@
     ],
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [],
+        "recommends": ["bubblewrap"],
+        "files": { "/etc/apparmor.d/lowerbeam": "linux/apparmor" },
+        "postInstallScript": "linux/postinst",
+        "preRemoveScript": "linux/prerm"
+      },
+      "rpm": {
+        "recommends": ["bubblewrap"]
       }
     }
   }
