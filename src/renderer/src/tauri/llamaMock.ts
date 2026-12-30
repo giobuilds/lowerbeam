@@ -475,6 +475,8 @@ export function createLlamaMock(): LlamaGuiApi {
         mcp = { configs: servers, states: [] }
         return canned(mcp)
       },
+      checkUpdate: async (_id: string): Promise<string | null> => canned(null),
+      update: async (_id: string, _version: string) => canned(mcp),
       onChanged: (_cb) => unsubscribe()
     },
     search: {

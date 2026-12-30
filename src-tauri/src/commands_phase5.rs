@@ -47,6 +47,29 @@ pub async fn mcp_save(app: AppHandle, servers: Value) -> Value {
     .await
 }
 
+/// The version a server in the sandbox could be updated to, or null.
+#[tauri::command(async)]
+pub async fn mcp_check_update(app: AppHandle, id: String) -> Value {
+    blocking(app, move |_, state| from_result(runtime(&state).and_then(|runtime| runtime.mcp.newer_version(&id)))).await
+}
+
+#[tauri::command(async)]
+pub async fn mcp_update(app: AppHandle, id: String, version: String) -> Value {
+    blocking(app, move |app, state| {
+        from_result((|| {
+            let runtime = runtime(&state)?;
+            let configs = runtime.mcp.download_version(&id, &version)?;
+            state.settings.patch(&json!({ "mcpServers": configs }))?;
+            runtime.mcp.apply_wait(configs, state.network.is_offline());
+            runtime.mcp.forget_old_versions(&id);
+            let snap = snapshot(&runtime);
+            let _ = app.emit("mcp:changed", &snap);
+            Ok(snap)
+        })())
+    })
+    .await
+}
+
 #[tauri::command(async)]
 pub fn tools_list(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {

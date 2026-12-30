@@ -241,6 +241,10 @@ export interface LlamaGuiApi {
   mcp: {
     list: () => Promise<McpSnapshot>
     save: (servers: McpServerConfig[]) => Promise<McpSnapshot>
+    /** The version a server in the sandbox could be updated to, or null when it has the newest. */
+    checkUpdate: (id: string) => Promise<string | null>
+    /** Download that version, put it in the server's command and restart it. It is left as it was if that fails. */
+    update: (id: string, version: string) => Promise<McpSnapshot>
     onChanged: (cb: (snap: McpSnapshot) => void) => Unsubscribe
   }
   search: {

@@ -156,6 +156,11 @@ function McpServers({
 }): React.JSX.Element {
   const [adding, setAdding] = useState(false)
   const [box, setBox] = useState<SandboxProbe | null>(null)
+  const [offline, setOffline] = useState(false)
+  useEffect(() => {
+    void window.llama.network.get().then((view) => setOffline(view.offline))
+    return window.llama.network.onChanged((view) => setOffline(view.offline))
+  }, [])
   useEffect(() => {
     void window.llama.coding.sandbox().then(setBox, () => setBox({ ok: false, reason: null, toolchain: '', servers: false }))
   }, [])
@@ -219,6 +224,7 @@ function McpServers({
             config={config}
             state={stateFor(config.id)}
             busy={busy}
+            offline={offline}
             box={box}
             onSandbox={(sandbox) => setSandbox(config.id, sandbox)}
             onToggle={() => toggle(config.id)}
@@ -247,6 +253,7 @@ function ServerRow({
   config,
   state,
   busy,
+  offline,
   box,
   onSandbox,
   onToggle,
@@ -256,6 +263,7 @@ function ServerRow({
   config: McpServerConfig
   state: McpServerState | undefined
   busy: boolean
+  offline: boolean
   box: SandboxProbe | null
   onSandbox: (sandbox: McpSandbox | undefined) => void
   onToggle: () => void
@@ -324,9 +332,7 @@ function ServerRow({
       {!web && <SandboxRow name={config.name} args={config.args} sandbox={config.sandbox} box={box} busy={busy} onChange={onSandbox} />}
 
       {config.sandbox && state?.package && (
-        <p className="mt-1 text-[11px] text-muted">
-          Keeps to {state.package.name} {state.package.version}, which is on this computer.
-        </p>
+        <VersionRow id={config.id} installed={state.package} enabled={config.enabled} busy={busy || status === 'downloading'} offline={offline} />
       )}
 
       {state?.error && <p className="mt-1 text-[11px] text-rose-300">{state.error}</p>}
@@ -355,6 +361,90 @@ function ServerRow({
         </p>
       )}
     </li>
+  )
+}
+
+/** The one version a downloaded server keeps to, and the way to a newer one. */
+function VersionRow({
+  id,
+  installed,
+  enabled,
+  busy,
+  offline
+}: {
+  id: string
+  installed: { name: string; version: string }
+  enabled: boolean
+  busy: boolean
+  offline: boolean
+}): React.JSX.Element {
+  const [step, setStep] = useState<'idle' | 'checking' | 'current' | 'updating'>('idle')
+  const [found, setFound] = useState<string | null>(null)
+  const [problem, setProblem] = useState('')
+  const working = step === 'checking' || step === 'updating'
+
+  const run = async (during: 'checking' | 'updating', work: () => Promise<'idle' | 'current'>): Promise<void> => {
+    setStep(during)
+    setProblem('')
+    try {
+      setStep(await work())
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : String(e))
+      setStep('idle')
+    }
+  }
+  const check = (): Promise<void> =>
+    run('checking', async () => {
+      const newer = await window.llama.mcp.checkUpdate(id)
+      setFound(newer)
+      return newer ? 'idle' : 'current'
+    })
+  const update = (version: string): Promise<void> =>
+    run('updating', async () => {
+      await window.llama.mcp.update(id, version)
+      setFound(null)
+      return 'idle'
+    })
+
+  const button = 'rounded border border-edge px-2 py-0.5 text-[11px] hover:text-slate-200 disabled:opacity-50'
+  return (
+    <div className="mt-1 text-[11px] text-muted">
+      <div className="flex flex-wrap items-center gap-2">
+        <span>
+          Version <code className="text-slate-300" title={installed.name}>{installed.version}</code>
+        </span>
+        {found ? (
+          <>
+            <span>
+              New version <code className="text-slate-300">{found}</code>
+            </span>
+            <button
+              type="button"
+              disabled={busy || working || offline || !enabled}
+              title={offline ? 'Turn Offline off to update' : !enabled ? 'Turn on the server to update it' : undefined}
+              onClick={() => void update(found)}
+              className={button}
+            >
+              {step === 'updating' ? 'Downloading…' : 'Update'}
+            </button>
+          </>
+        ) : (
+          <>
+            {step === 'current' && <span>Up to date</span>}
+            <button
+              type="button"
+              disabled={busy || working || offline}
+              title={offline ? 'Turn Offline off to check for updates' : undefined}
+              onClick={() => void check()}
+              className={button}
+            >
+              {step === 'checking' ? 'Checking…' : 'Check for update'}
+            </button>
+          </>
+        )}
+      </div>
+      {problem && <p className="mt-1 text-rose-300">{problem}</p>}
+    </div>
   )
 }
 

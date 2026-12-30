@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -28,6 +28,10 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a server that comes as a package may take to download.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long the question for a newer version may take.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+/// How much of an answer from npm or uv is read. npm's has every version there was.
+const MAX_SAID: u64 = 8 * 1024 * 1024;
 /// A list longer than this is a server repeating itself.
 pub const MAX_PAGES: usize = 50;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -107,6 +111,12 @@ pub struct McpServerState {
 pub struct McpPackage {
     pub name: String,
     pub version: String,
+}
+
+impl From<Installed> for McpPackage {
+    fn from(installed: Installed) -> Self {
+        Self { name: installed.request.name, version: installed.version }
+    }
 }
 
 pub fn is_http_command(command: &str) -> bool {
@@ -200,6 +210,8 @@ impl McpServer {
     pub fn keeping_in(mut self, data_dir: Option<PathBuf>, network: Arc<NetworkGate>) -> Self {
         self.data_dir = data_dir;
         self.network = network;
+        // Known from the start, for a server that is switched off.
+        *self.package.get_mut().unwrap_or_else(|e| e.into_inner()) = self.installed().ok().flatten().map(McpPackage::from);
         self
     }
 
@@ -272,7 +284,10 @@ impl McpServer {
     /// The package this server is run from, when it is in the sandbox and comes as one.
     fn wanted_package(&self) -> Result<Option<(Request, Vec<String>, PathBuf)>, String> {
         let (Some(_), Some(data_dir)) = (&self.config.sandbox, &self.data_dir) else { return Ok(None) };
-        Ok(mcp_package::read(&self.config.command, &self.config.args)?.map(|(request, args)| (request, args, mcp_package::folder(data_dir, &self.config.id))))
+        Ok(mcp_package::read(&self.config.command, &self.config.args)?.map(|(request, args)| {
+            let dir = mcp_package::place(&mcp_package::folder(data_dir, &self.config.id), &request);
+            (request, args, dir)
+        }))
     }
 
     /// Download the package, unless it is there already.
@@ -296,26 +311,62 @@ impl McpServer {
                 got
             }
         };
-        *self.package.lock().unwrap_or_else(|e| e.into_inner()) = Some(McpPackage { name: installed.request.name, version: installed.version });
+        *self.package.lock().unwrap_or_else(|e| e.into_inner()) = Some(installed.into());
         Ok(())
     }
 
-    /// In a box with the internet and nothing of the person's. The thread that
-    /// starts it stays until it ends, as the box needs.
     fn download(&self, request: &Request, dir: &Path, stopped: &dyn Fn() -> bool) -> Result<(), String> {
-        let data_dir = self.data_dir.as_deref().ok_or("there is no data folder")?;
         let _ = std::fs::remove_dir_all(dir);
         self.log.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let none = HashMap::new();
-        let (program, args, own) = mcp_package::download(request, dir, self.config.env.as_ref().unwrap_or(&none));
+        let run = mcp_package::download(request, dir, self.config.env.as_ref().unwrap_or(&none));
+        match self.run_tool(run, dir, None, DOWNLOAD_TIMEOUT, stopped) {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(format!("{} could not be downloaded. The output says why.", request.spec)),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// The newest version of the package, when it is later than the one here.
+    fn newer_version(&self) -> Result<Option<String>, String> {
+        let data_dir = self.data_dir.as_deref().ok_or("There is no data folder.")?;
+        let (Some((.., dir)), Some(installed)) = (self.wanted_package()?, self.installed()?) else {
+            return Err("There is no downloaded version of this server to compare with.".into());
+        };
+        let _shown = self.network.hold(NetReason::McpUpdate)?;
+        let home = mcp_package::folder(data_dir, &self.config.id).join("check");
+        let _ = std::fs::remove_dir_all(&home);
+        let none = HashMap::new();
+        let said = mcp_package::ask_newest(&installed, &dir, &home, self.config.env.as_ref().unwrap_or(&none))
+            .and_then(|run| self.run_tool(run, &home, Some(&dir), CHECK_TIMEOUT, &|| false));
+        let _ = std::fs::remove_dir_all(&home);
+        said?
+            .and_then(|said| mcp_package::update_in(installed.request.tool, &said, &installed.version).ok())
+            .ok_or_else(|| format!("The newest version of {} could not be found. The output says why.", installed.request.name))
+    }
+
+    /// Run npm or uv in a box with the internet and nothing of the person's,
+    /// and give back what it says, or None when it fails. The thread that
+    /// starts it stays until it ends, as the box needs.
+    fn run_tool(&self, run: mcp_package::Run, home: &Path, package: Option<&Path>, limit: Duration, stopped: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+        let data_dir = self.data_dir.as_deref().ok_or("There is no data folder.")?;
+        let (program, args, own) = run;
         let env = server_env(&own);
         let (mut cmd, opening) =
-            crate::sandbox::server_command(&ServerBox { program, args: &args, env: &env, own: &own, home: dir, data_dir, folders: &[], internet: true, package: None })?;
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+            crate::sandbox::server_command(&ServerBox { program, args: &args, env: &env, own: &own, home, data_dir, folders: &[], internet: true, package })?;
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let child = spawn_group(&mut cmd);
         drop(cmd);
         let mut child = child.map_err(|e| format!("{program} could not be started: {e}."))?;
-        let reading = child.stderr.take().map(|stderr| listen_to(stderr, self.log.clone()));
+        let listening = child.stderr.take().map(|stderr| listen_to(stderr, self.log.clone()));
+        let reading = child.stdout.take().map(|mut stdout| {
+            thread::spawn(move || {
+                let mut said = Vec::new();
+                let _ = stdout.by_ref().take(MAX_SAID).read_to_end(&mut said);
+                let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+                String::from_utf8_lossy(&said).into_owned()
+            })
+        });
         let end = |child: &mut Child| {
             kill_group(child.id(), SIGTERM);
             let _ = child.kill();
@@ -326,17 +377,17 @@ impl McpServer {
             Ok(gateway) => gateway,
             Err(e) => {
                 end(&mut child);
-                return Err(format!("{} could not be downloaded: {e}.", request.name));
+                return Err(format!("{program} could not be given a way to the internet: {e}."));
             }
         };
-        let until = Instant::now() + DOWNLOAD_TIMEOUT;
+        let until = Instant::now() + limit;
         let status = loop {
             let why = if stopped() {
                 "The server was stopped.".to_string()
             } else if self.network.is_offline() {
                 OFFLINE_MESSAGE.to_string()
             } else if Instant::now() > until {
-                format!("{} was not downloaded within {} minutes.", request.name, DOWNLOAD_TIMEOUT.as_secs() / 60)
+                format!("{program} did not finish within {} minutes.", limit.as_secs() / 60)
             } else {
                 match child.try_wait() {
                     Ok(None) => {
@@ -350,13 +401,11 @@ impl McpServer {
             end(&mut child);
             return Err(why);
         };
-        if let Some(reading) = reading {
-            let _ = reading.join();
+        if let Some(listening) = listening {
+            let _ = listening.join();
         }
-        if !status.success() {
-            return Err(format!("{} could not be downloaded. The output says why.", request.spec));
-        }
-        Ok(())
+        let said = reading.and_then(|reading| reading.join().ok()).unwrap_or_default();
+        Ok(status.success().then_some(said))
     }
 
     /// Start the program. What comes back tells it from one started later.
@@ -865,6 +914,8 @@ pub struct McpRegistry {
     persist: Box<dyn Fn(&[McpServerConfig]) + Send + Sync>,
     data_dir: Option<PathBuf>,
     network: Arc<NetworkGate>,
+    /// Held while a newer version of a package is downloaded.
+    updating: Mutex<()>,
     on_state: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
@@ -875,6 +926,7 @@ impl McpRegistry {
             persist: Box::new(persist),
             data_dir: None,
             network: Arc::new(NetworkGate::new(false)),
+            updating: Mutex::new(()),
             on_state: Mutex::new(None),
         }
     }
@@ -979,6 +1031,49 @@ impl McpRegistry {
             .iter()
             .map(|server| server.state())
             .collect()
+    }
+
+    fn server(&self, id: &str) -> Result<Arc<McpServer>, String> {
+        let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner());
+        servers.iter().find(|server| server.config.id == id).cloned().ok_or_else(|| "That server is no longer in the list.".into())
+    }
+
+    /// The version a server's package could be updated to, if there is one.
+    pub fn newer_version(&self, id: &str) -> Result<Option<String>, String> {
+        self.server(id)?.newer_version()
+    }
+
+    /// Download `version` of a server's package while the one it has runs on.
+    /// What comes back is the list with that version in the server's command,
+    /// to be saved and applied. When this fails, nothing has changed.
+    pub fn download_version(&self, id: &str, version: &str) -> Result<Vec<McpServerConfig>, String> {
+        let _one_at_a_time = self.updating.lock().unwrap_or_else(|e| e.into_inner());
+        let server = self.server(id)?;
+        let args = mcp_package::at_version(&server.config.command, &server.config.args, version)?;
+        let next = McpServer::new(McpServerConfig { args: args.clone(), ..server.config.clone() }).keeping_in(self.data_dir.clone(), self.network.clone());
+        // Removed or changed meanwhile, there is nothing to update.
+        let changed = || !self.server(id).is_ok_and(|now| same_command(&now.config, &server.config));
+        if let Err(why) = next.have_package(&changed) {
+            for line in next.state().log {
+                add_line(&server.log, line);
+            }
+            return Err(why);
+        }
+        let mut configs = self.configs();
+        for config in configs.iter_mut().filter(|config| config.id == id) {
+            config.args = args.clone();
+        }
+        Ok(configs)
+    }
+
+    /// Delete the versions of a server's package that it no longer runs from.
+    pub fn forget_old_versions(&self, id: &str) {
+        let _one_at_a_time = self.updating.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(data_dir) = &self.data_dir else { return };
+        let Ok(Some((_, _, current))) = self.server(id).and_then(|server| server.wanted_package()) else { return };
+        for old in std::fs::read_dir(mcp_package::folder(data_dir, id)).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| *path != current) {
+            let _ = std::fs::remove_dir_all(old);
+        }
     }
 
     pub fn tools(&self) -> Vec<ToolDefinition> {
