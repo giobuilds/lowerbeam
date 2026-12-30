@@ -26,7 +26,7 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 pub const MAX_PAGES: usize = 50;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerConfig {
     pub id: String,
@@ -114,7 +114,10 @@ struct LiveStdio {
 }
 
 pub struct McpServer {
-    pub config: McpServerConfig,
+    /// What it was made from: its id and how it is started, which never change.
+    /// Its name and whether it is switched on can, so those are asked of `saved`.
+    config: McpServerConfig,
+    saved: Mutex<McpServerConfig>,
     status: Mutex<String>,
     error: Mutex<Option<String>>,
     tools: Mutex<Vec<ToolDefinition>>,
@@ -129,6 +132,7 @@ pub struct McpServer {
 impl McpServer {
     pub fn new(config: McpServerConfig) -> Self {
         Self {
+            saved: Mutex::new(config.clone()),
             config,
             status: Mutex::new("stopped".into()),
             error: Mutex::new(None),
@@ -146,10 +150,15 @@ impl McpServer {
         *self.on_state.lock().unwrap_or_else(|e| e.into_inner()) = Some(listener);
     }
 
+    /// The settings as they were last saved.
+    fn saved(&self) -> McpServerConfig {
+        self.saved.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
     pub fn state(&self) -> McpServerState {
         McpServerState {
             id: self.config.id.clone(),
-            name: self.config.name.clone(),
+            name: self.saved().name,
             status: self.status.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             error: self.error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             tools: self.tools.lock().unwrap_or_else(|e| e.into_inner()).clone(),
@@ -303,7 +312,7 @@ impl McpServer {
             },
             None => String::new(),
         };
-        let why = format!("{} stopped by itself{how}. Switch it off and on to start it again.", self.config.name);
+        let why = format!("{} stopped by itself{how}. Switch it off and on to start it again.", self.saved().name);
         // Marked while the place is held, so that a stop or a start that comes
         // now has the last word.
         self.tools.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -348,7 +357,7 @@ impl McpServer {
             if !held.as_ref().is_some_and(|live| Arc::ptr_eq(&live.stop, stop)) {
                 return Err("The server is not running.".into());
             }
-            *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, listed);
+            *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.saved(), listed);
             self.mark("ready", None);
         }
         self.notify();
@@ -386,7 +395,7 @@ impl McpServer {
         match connected {
             Ok(connected) => {
                 *self.server_name.lock().unwrap_or_else(|e| e.into_inner()) = connected.server_name;
-                *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.config, connected.tools);
+                *self.tools.lock().unwrap_or_else(|e| e.into_inner()) = tools_from(&self.saved(), connected.tools);
                 *self.log.lock().unwrap_or_else(|e| e.into_inner()) = connected.notes;
                 drop(http);
                 self.set_status("ready", None);
@@ -405,7 +414,7 @@ impl McpServer {
     /// whatever it was doing, and comes back when the network does.
     pub fn set_offline(self: &Arc<Self>, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
-        if !self.config.enabled || !is_http_command(&self.config.command) {
+        if !self.saved().enabled || !is_http_command(&self.config.command) {
             return;
         }
         if offline {
@@ -427,7 +436,7 @@ impl McpServer {
         if state.status != "ready" {
             return ToolResult {
                 ok: false,
-                summary: format!("{} is not running", self.config.name),
+                summary: format!("{} is not running", self.saved().name),
                 content: state.error.unwrap_or_else(|| "The server is not available.".into()),
             };
         }
@@ -461,7 +470,7 @@ impl McpServer {
                 let is_error = value.get("isError").and_then(Value::as_bool).unwrap_or(false);
                 ToolResult {
                     ok: !is_error,
-                    summary: format!("{bare} via {}", self.config.name),
+                    summary: format!("{bare} via {}", self.saved().name),
                     content: if text.trim().is_empty() {
                         "(the tool returned nothing)".into()
                     } else {
@@ -656,6 +665,7 @@ impl McpRegistry {
                 let held = before.iter().position(|server| server.config.id == config.id).map(|at| before.remove(at));
                 if let Some(existing) = held {
                     if same_command(&existing.config, config) {
+                        *existing.saved.lock().unwrap_or_else(|e| e.into_inner()) = config.clone();
                         let stopped = existing.state().status == "stopped";
                         if config.enabled && stopped {
                             starting.push(existing.clone());
@@ -717,7 +727,7 @@ impl McpRegistry {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .map(|server| server.config.clone())
+            .map(|server| server.saved())
             .collect()
     }
 
@@ -911,6 +921,40 @@ mod tests {
             assert!(!is_alive(old), "{what} left process {old} running");
             registry.shutdown();
         }
+    }
+
+    /// The window shows this list and saves it back with one thing changed, so
+    /// what it says of a server must be what was saved last.
+    #[test]
+    fn the_list_has_what_was_saved_last_and_offline_goes_by_it() {
+        let config = |id: &str, command: &str, name: &str, enabled| McpServerConfig {
+            id: id.into(),
+            name: name.into(),
+            command: command.into(),
+            args: vec![],
+            env: None,
+            enabled,
+        };
+        let program = mock_mcp().to_string_lossy().into_owned();
+        // Nothing answers there, and a start would say so.
+        let web = "http://127.0.0.1:9/mcp";
+        let registry = McpRegistry::new(|_| {});
+        registry.apply_wait(vec![config("one", &program, "One", true), config("web", web, "Web", true)], false);
+        let off = vec![config("one", &program, "Renamed", false), config("web", web, "Web", false)];
+        registry.apply_wait(off.clone(), false);
+        assert_eq!(registry.configs(), off);
+        assert_eq!(registry.states()[0].name, "Renamed");
+
+        registry.set_offline(true);
+        registry.set_offline(false);
+        thread::sleep(Duration::from_millis(300));
+        assert!(registry.states().iter().all(|state| state.status == "stopped"), "one that is switched off was started");
+
+        let on = vec![config("one", &program, "Renamed", true), config("web", web, "Web", false)];
+        registry.apply_wait(on.clone(), false);
+        assert_eq!(registry.configs(), on);
+        assert_eq!(registry.states()[0].status, "ready");
+        registry.shutdown();
     }
 
     #[test]
