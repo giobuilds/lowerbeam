@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { DEFAULT_TERMS, groupCodingConversations, type CodingRunSummary, type CodingStartRequest, type JournalEvent } from '../../src/shared/coding.js'
+import { DEFAULT_TERMS, groupCodingConversations, shownArgs, waitingFor, type CodingRunSummary, type CodingStartRequest, type JournalEvent } from '../../src/shared/coding.js'
 import { readCollapsedProjects, subscribeToCoding, useCodingStore } from '../../src/renderer/src/state/codingStore.js'
 
 const saved: CodingRunSummary[] = []
@@ -140,4 +140,22 @@ assert.deepEqual(readCollapsedProjects(), [])
 settings.set('coding.collapsedProjects', '[true, null, "", "/valid", "/valid"]')
 assert.deepEqual(readCollapsedProjects(), ['/valid'])
 stop()
-console.log('45 assertions passed')
+
+// The question a run is waiting on.
+const base = { seq: 1, at: 0 }
+const question = { ...base, type: 'approval.asked' as const, approval: 1, callId: 'c', server: 'Tracker', web: true, tool: 'add', about: '', args: {} }
+const reply = { ...base, seq: 2, type: 'approval.answered' as const, approval: 1, allowed: true }
+assert.equal(waitingFor({ outcome: 'running' }, []), null)
+assert.equal(waitingFor({ outcome: 'running' }, [question])?.approval, 1)
+assert.equal(waitingFor({ outcome: 'running' }, [question, reply]), null)
+assert.equal(waitingFor({ outcome: 'running' }, [question, reply, { ...question, seq: 3, approval: 2 }])?.approval, 2)
+// A run that was stopped while it waited has no answer, and waits no more.
+assert.equal(waitingFor({ outcome: 'cancelled' }, [question]), null)
+assert.deepEqual(shownArgs({ title: 'One\ntwo', count: 2, API_KEY: 'k', accessToken: 't', list: ['a'] }), [
+  ['title', 'One\ntwo'],
+  ['count', '2'],
+  ['API_KEY', '(hidden: it looks like a secret)'],
+  ['accessToken', '(hidden: it looks like a secret)'],
+  ['list', '[\n  "a"\n]']
+])
+console.log('51 assertions passed')

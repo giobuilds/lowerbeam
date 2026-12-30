@@ -148,6 +148,7 @@ impl Runtime {
                 let _ = app_measure.emit("coding:measure", progress);
             }),
         );
+        coding.set_outside(mcp.clone());
         coding.set_corpus(crate::measure::corpus_in(app.path().resource_dir().ok()));
         coding.set_memory(crate::memory_note::prompt_from_settings(&current));
         let packaged = !cfg!(debug_assertions) || std::env::var_os("APPIMAGE").is_some() || crate::updater::test_feed().is_some();

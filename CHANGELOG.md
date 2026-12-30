@@ -23,7 +23,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - On Linux, an MCP server on this computer can run in a sandbox. New ones do, unless you switch it off for that server under *Tools*. There it has a folder of its own, and the folders you choose, each *Read only* or *Can change*. It has no network unless you turn on *Allow internet*, and then it reaches the internet but not your local network or other programs on this computer. Files that look like credentials are hidden from it. One started with `npx` or `uvx` is downloaded once, at one exact version and without running install scripts, and that version is used until you press *Check for update* and then *Update*. The version it has stays if the new one cannot be downloaded. If the sandbox does not work, the server is not started. Servers you already have stay outside the sandbox and are marked so.
-- Each tool of an MCP server has a switch under *Tools*. One that is off is not offered in any chat, and the server keeps running.
+- Each tool of an MCP server has a switch under *Tools*. One that is off is not offered to any model, and the server keeps running.
+- Coding can use MCP servers. Under *Tools* you choose where each one is offered: Chat, *Inspect*, *Edit in a copy*, *Edit and run*. It is only Chat until you choose more. The run pauses before each call, shows what it will send, and goes on when you press *Allow* or *Don’t allow*. Servers in the sandbox cannot be used in Coding yet, and `lowerbeam run` offers none, as it has no window to ask in.
 
 ### Fixed
 

@@ -27,6 +27,41 @@ export interface TokenCount {
   cacheTokens?: number
 }
 
+/** The run waits for the person before a call to an MCP server. */
+export interface ApprovalAsked extends Base {
+  type: 'approval.asked'
+  /** The question's number in this run; the answer names it. */
+  approval: number
+  callId: string
+  /** The server, as the person named it. */
+  server: string
+  /** It is on the web, and not a program on this computer. */
+  web: boolean
+  tool: string
+  /** What the server says the tool does. */
+  about: string
+  args: Record<string, unknown>
+}
+
+/** The question a run is waiting on. */
+export function waitingFor(run: Pick<CodingRunSummary, 'outcome'>, events: readonly JournalEvent[]): ApprovalAsked | null {
+  if (run.outcome !== 'running') return null
+  for (let at = events.length - 1; at >= 0; at -= 1) {
+    const event = events[at]!
+    if (event.type === 'approval.answered') return null
+    if (event.type === 'approval.asked') return event
+  }
+  return null
+}
+
+/** What a call sends, as text. A value named like a secret is not put on the screen. */
+export function shownArgs(args: Record<string, unknown>): Array<[string, string]> {
+  return Object.entries(args).map(([name, value]) => {
+    if (/token|secret|passw|api[-_]?key|credential/i.test(name)) return [name, '(hidden: it looks like a secret)']
+    return [name, typeof value === 'string' ? value : JSON.stringify(value, null, 2)]
+  })
+}
+
 export type JournalEvent =
   | (Base & {
       type: 'run.started'
@@ -82,6 +117,13 @@ export type JournalEvent =
       callId: string
       name: string
       args: Record<string, unknown>
+    })
+  | ApprovalAsked
+  | (Base & {
+      /** What the person said. Absent when the run was stopped instead. */
+      type: 'approval.answered'
+      approval: number
+      allowed: boolean
     })
   | (Base & {
       type: 'tool.result'

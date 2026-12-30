@@ -127,6 +127,7 @@ export const mcpServersSchema = z.array(
         internet: z.boolean().default(false)
       })
       .optional(),
+    offeredIn: z.array(z.enum(['chat', 'ask', 'edit', 'build'])).max(4).optional(),
     toolsOff: z.array(z.string().max(1000)).max(1000).optional()
   })
 ).max(20)

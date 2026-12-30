@@ -391,6 +391,10 @@ fn normalize_mcp(value: Option<&Value>) -> Result<Value, String> {
             let sandbox: crate::mcp::McpSandbox = serde_json::from_value(sandbox.clone()).map_err(|e| format!("mcpServers.{index}.sandbox: {e}"))?;
             server.insert("sandbox".into(), json!(sandbox));
         }
+        if let Some(places) = object.get("offeredIn").filter(|places| !places.is_null()) {
+            let places: Vec<crate::mcp::McpPlace> = serde_json::from_value(places.clone()).map_err(|e| format!("mcpServers.{index}.offeredIn: {e}"))?;
+            server.insert("offeredIn".into(), json!(places));
+        }
         if let Some(names) = object.get("toolsOff").filter(|names| !names.is_null()) {
             let names: Vec<String> = serde_json::from_value(names.clone()).map_err(|e| format!("mcpServers.{index}.toolsOff: {e}"))?;
             server.insert("toolsOff".into(), json!(names));
@@ -772,6 +776,7 @@ mod tests {
                 "env": { "TOKEN": "x" },
                 "enabled": true,
                 "sandbox": { "folders": [{ "path": "/notes", "write": true }] },
+                "offeredIn": ["chat", "edit"],
                 "toolsOff": ["write"]
             }],
             "searxngUrl": "https://search.example",
@@ -806,6 +811,7 @@ mod tests {
         assert_eq!(saved["llamaUpdateOffer"]["tag"], "b1300");
         assert_eq!(saved["mcpServers"][0]["env"]["TOKEN"], "x");
         assert_eq!(saved["mcpServers"][0]["sandbox"], json!({ "folders": [{ "path": "/notes", "write": true }], "internet": false }));
+        assert_eq!(saved["mcpServers"][0]["offeredIn"], json!(["chat", "edit"]));
         assert_eq!(saved["mcpServers"][0]["toolsOff"], json!(["write"]));
         assert_eq!(saved["localApi"]["apiKey"], "secret");
         assert_eq!(saved["downloadHistory"][0]["state"], "done");

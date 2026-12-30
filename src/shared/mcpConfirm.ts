@@ -1,8 +1,9 @@
 /**
  * Chat asks before it runs a tool from an MCP server.
  *
- * Built-in search and page fetch stay immediate. A coding run does not use
- * this: it states a grant up front and does not ask mid-run.
+ * Built-in search and page fetch stay immediate. A coding run asks too, but
+ * not through this: the app holds the call until it is answered
+ * (`approval.rs`), so the window cannot let one through by mistake.
  */
 
 export type ToolSource = 'builtin' | 'mcp'

@@ -52,15 +52,44 @@ pub struct McpServerConfig {
     /// the sandbox, as all did before there was one, and reaches what the person can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox: Option<McpSandbox>,
+    /// Where its tools are offered. None is only in Chat, as before there was a choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered_in: Option<Vec<McpPlace>>,
     /// Its tools that are switched off, by the names the server gives them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools_off: Vec<String>,
 }
 
 impl McpServerConfig {
-    fn offers(&self, tool_name: &str) -> bool {
+    fn offers(&self, place: McpPlace, tool_name: &str) -> bool {
+        // The one that runs in the sandbox has the folders chosen for it, and not a run's copy of the project.
+        if place != McpPlace::Chat && self.sandbox.is_some() {
+            return false;
+        }
+        let there = self.offered_in.as_ref().map_or(place == McpPlace::Chat, |places| places.contains(&place));
         let bare = tool_name.strip_prefix(&self.id).and_then(|rest| rest.strip_prefix("__")).unwrap_or(tool_name);
-        !self.tools_off.iter().any(|off| off == bare)
+        there && !self.tools_off.iter().any(|off| off == bare)
+    }
+}
+
+/// Where a model can be offered a server's tools: Chat, and the modes of a coding run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum McpPlace {
+    Chat,
+    Ask,
+    Edit,
+    Build,
+}
+
+impl McpPlace {
+    /// A coding mode, by the name a run's record gives it.
+    fn of_mode(mode: &str) -> Self {
+        match mode {
+            "run" => Self::Build,
+            "edit" => Self::Edit,
+            _ => Self::Ask,
+        }
     }
 }
 
@@ -1096,14 +1125,14 @@ impl McpRegistry {
         }
     }
 
-    /// The tools a model can be offered: of servers that run, those not switched off.
-    pub fn tools(&self) -> Vec<ToolDefinition> {
+    /// The tools a model is offered there: of servers that run, those not switched off.
+    pub fn tools(&self, place: McpPlace) -> Vec<ToolDefinition> {
         let servers = self.servers.lock().unwrap_or_else(|e| e.into_inner()).clone();
         servers
             .iter()
             .map(|server| (server.saved(), server.state()))
             .filter(|(_, state)| state.status == "ready")
-            .flat_map(|(config, state)| state.tools.into_iter().filter(move |tool| config.offers(&tool.name)))
+            .flat_map(|(config, state)| state.tools.into_iter().filter(move |tool| config.offers(place, &tool.name)))
             .collect()
     }
 
@@ -1113,7 +1142,7 @@ impl McpRegistry {
             .any(|config| tool_name.starts_with(&format!("{}__", config.id)))
     }
 
-    pub fn call(&self, tool_name: &str, args: &Value) -> ToolResult {
+    pub fn call(&self, place: McpPlace, tool_name: &str, args: &Value) -> ToolResult {
         // The list is let go before the call: a slow tool must not hold up
         // the settings page, or stopping the server it runs on.
         let server = self
@@ -1125,7 +1154,7 @@ impl McpRegistry {
             .cloned();
         if let Some(server) = server {
             // A reply that was under way when it was switched off still has it.
-            if !server.saved().offers(tool_name) {
+            if !server.saved().offers(place, tool_name) {
                 return ToolResult {
                     ok: false,
                     summary: "Not run".into(),
@@ -1164,6 +1193,23 @@ impl McpRegistry {
     }
 }
 
+impl crate::coding::OutsideTools for McpRegistry {
+    fn tools(&self, mode: &str) -> Vec<crate::coding::OutsideTool> {
+        let configs = self.configs();
+        McpRegistry::tools(self, McpPlace::of_mode(mode))
+            .into_iter()
+            .filter_map(|tool| {
+                let config = configs.iter().find(|config| tool.name.starts_with(&format!("{}__", config.id)))?;
+                Some(crate::coding::OutsideTool { server: config.name.clone(), web: is_http_command(&config.command), tool })
+            })
+            .collect()
+    }
+
+    fn call(&self, mode: &str, name: &str, args: &Value) -> ToolResult {
+        McpRegistry::call(self, McpPlace::of_mode(mode), name, args)
+    }
+}
+
 fn same_command(a: &McpServerConfig, b: &McpServerConfig) -> bool {
     a.command == b.command && a.args == b.args && a.env == b.env && a.sandbox == b.sandbox
 }
@@ -1189,6 +1235,9 @@ pub fn parse_configs(raw: &Value) -> Result<Vec<McpServerConfig>, String> {
             if sandbox.folders.len() > 20 || sandbox.folders.iter().any(|folder| folder.path.is_empty() || folder.path.len() > 4096) {
                 return Err(format!("mcpServers.{index}.sandbox.folders: length"));
             }
+        }
+        if config.offered_in.as_ref().is_some_and(|places| places.len() > 4) {
+            return Err(format!("mcpServers.{index}.offeredIn: too many"));
         }
         if config.tools_off.len() > 1000 || config.tools_off.iter().any(|name| name.len() > 1000) {
             return Err(format!("mcpServers.{index}.toolsOff: length"));
@@ -1313,12 +1362,12 @@ mod tests {
             ..Default::default()
         };
         let registry = McpRegistry::new(|_| {});
-        let names = || registry.tools().into_iter().map(|tool| tool.label).collect::<Vec<_>>();
+        let names = || registry.tools(McpPlace::Chat).into_iter().map(|tool| tool.label).collect::<Vec<_>>();
         let pid = || registry.servers.lock().unwrap()[0].pid();
         registry.apply_wait(vec![base.clone()], false);
         let (all, running) = (names(), pid());
         let called = format!("one__{}", all[0]);
-        let runs = || registry.call(&called, &json!({})).summary != "Not run";
+        let runs = || registry.call(McpPlace::Chat, &called, &json!({})).summary != "Not run";
         assert!(runs());
 
         registry.apply_wait(vec![McpServerConfig { tools_off: vec![all[0].clone()], ..base.clone() }], false);
@@ -1332,6 +1381,30 @@ mod tests {
         assert!(runs());
         assert_eq!(pid(), running, "the server was restarted");
         registry.shutdown();
+    }
+
+    #[test]
+    fn a_server_is_offered_where_it_was_chosen_and_one_in_the_sandbox_only_in_chat() {
+        use crate::coding::OutsideTools;
+        let base = McpServerConfig { id: "one".into(), name: "One".into(), command: mock_mcp().to_string_lossy().into_owned(), enabled: true, ..Default::default() };
+        let registry = McpRegistry::new(|_| {});
+        let places = [McpPlace::Chat, McpPlace::Ask, McpPlace::Edit, McpPlace::Build];
+        let offered = || places.map(|place| !registry.tools(place).is_empty());
+        registry.apply_wait(vec![base.clone()], false);
+        assert_eq!(offered(), [true, false, false, false]);
+        let called = registry.tools(McpPlace::Chat)[0].name.clone();
+        assert_eq!(OutsideTools::call(&registry, "run", &called, &json!({})).summary, "Not run");
+
+        registry.apply_wait(vec![McpServerConfig { offered_in: Some(vec![McpPlace::Ask, McpPlace::Build]), ..base.clone() }], false);
+        assert_eq!(offered(), [false, true, false, true]);
+        assert_eq!(registry.call(McpPlace::Chat, &called, &json!({})).summary, "Not run");
+        let there = OutsideTools::tools(&registry, "inspect");
+        assert_eq!((there[0].server.as_str(), there[0].web), ("One", false));
+        assert_ne!(OutsideTools::call(&registry, "run", &called, &json!({})).summary, "Not run");
+        registry.shutdown();
+
+        let boxed = McpServerConfig { sandbox: Some(McpSandbox::default()), offered_in: Some(places.to_vec()), ..base };
+        assert_eq!(places.map(|place| boxed.offers(place, &called)), [true, false, false, false]);
     }
 
     /// The window shows this list and saves it back with one thing changed, so

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { McpFolder, McpSandbox, McpServerConfig, McpServerState, McpSnapshot, ToolDefinition } from '@shared/types.js'
+import type { McpFolder, McpPlace, McpSandbox, McpServerConfig, McpServerState, McpSnapshot, ToolDefinition } from '@shared/types.js'
 import { useChatStore } from '../state/chatStore.js'
-import { withServerTool } from '@shared/chatTools.js'
+import { withServerPlace, withServerTool } from '@shared/chatTools.js'
 import { splitCommand, slug } from '@shared/command.js'
 import { hostOf } from '@shared/url.js'
 import { INHERITED_ENV, envLines, isWebServer, parseEnvLines, unseenPaths } from '@shared/mcpEnv.js'
@@ -179,6 +179,9 @@ function McpServers({
   }
   const setEnv = (id: string, env: Record<string, string>): Promise<void> =>
     onSave(configs.map((c) => (c.id === id ? { ...c, env } : c)))
+  const setPlace = (id: string, place: McpPlace, on: boolean): void => {
+    void onSave(configs.map((c) => (c.id === id ? withServerPlace(c, place, on) : c)))
+  }
   const setTool = (id: string, tool: string, on: boolean): void => {
     void onSave(configs.map((c) => (c.id === id ? withServerTool(c, tool, on) : c)))
   }
@@ -235,6 +238,7 @@ function McpServers({
             onRemove={() => remove(config.id)}
             onSaveEnv={(env) => setEnv(config.id, env)}
             onTool={(tool, on) => setTool(config.id, tool, on)}
+            onPlace={(place, on) => setPlace(config.id, place, on)}
           />
         ))}
       </ul>
@@ -264,7 +268,8 @@ function ServerRow({
   onToggle,
   onRemove,
   onSaveEnv,
-  onTool
+  onTool,
+  onPlace
 }: {
   config: McpServerConfig
   state: McpServerState | undefined
@@ -276,6 +281,7 @@ function ServerRow({
   onRemove: () => void
   onSaveEnv: (env: Record<string, string>) => Promise<void>
   onTool: (tool: string, on: boolean) => void
+  onPlace: (place: McpPlace, on: boolean) => void
 }): React.JSX.Element {
   const [showLog, setShowLog] = useState(false)
   const [editingEnv, setEditingEnv] = useState(false)
@@ -332,6 +338,8 @@ function ServerRow({
 
       {!web && <SandboxRow name={config.name} args={config.args} sandbox={config.sandbox} box={box} busy={busy} onChange={onSandbox} />}
 
+      <OfferedIn places={config.offeredIn ?? ['chat']} boxed={config.sandbox !== undefined} busy={busy} onPlace={onPlace} />
+
       {config.sandbox && state?.package && (
         <VersionRow id={config.id} installed={state.package} enabled={config.enabled} busy={busy || status === 'downloading'} offline={offline} />
       )}
@@ -364,7 +372,45 @@ function ServerRow({
   )
 }
 
-/** What a running server offers, each with a switch. One that is off is not offered in any chat. */
+const PLACES: Array<{ place: McpPlace; label: string }> = [
+  { place: 'chat', label: 'Chat' },
+  { place: 'ask', label: 'Inspect' },
+  { place: 'edit', label: 'Edit in a copy' },
+  { place: 'build', label: 'Edit and run' }
+]
+
+/** Where a model is offered this server: Chat, and the modes of Coding. */
+function OfferedIn({
+  places,
+  boxed,
+  busy,
+  onPlace
+}: {
+  places: McpPlace[]
+  boxed: boolean
+  busy: boolean
+  onPlace: (place: McpPlace, on: boolean) => void
+}): React.JSX.Element {
+  return (
+    <div role="group" aria-label="Offered in" className="mt-1 text-[11px] text-muted">
+      <div className="flex flex-wrap items-center gap-x-3">
+        <span>Offered in</span>
+        {PLACES.map(({ place, label }) => {
+          const not = boxed && place !== 'chat'
+          return (
+            <label key={place} className={`flex items-center gap-1 ${not ? 'opacity-50' : ''}`}>
+              <input type="checkbox" checked={!not && places.includes(place)} disabled={busy || not} onChange={(e) => onPlace(place, e.target.checked)} />
+              {label}
+            </label>
+          )
+        })}
+      </div>
+      <p className="mt-0.5">{boxed ? 'Coding cannot use a server in the sandbox yet.' : 'You are asked before each call.'}</p>
+    </div>
+  )
+}
+
+/** What a running server offers, each with a switch. One that is off is not offered anywhere. */
 function ServerTools({
   tools,
   off,
@@ -390,7 +436,7 @@ function ServerTools({
       </button>
       {open && (
         <>
-          <p className="mt-1 leading-snug">A tool that is off is not offered in any chat.</p>
+          <p className="mt-1 leading-snug">A tool that is off is not offered to any model.</p>
           <ul className="mt-1 max-h-60 space-y-1 overflow-y-auto">
             {tools.map((tool) => (
               <li key={tool.name}>

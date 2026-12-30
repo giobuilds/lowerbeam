@@ -9,6 +9,7 @@ import {
   setServerTools,
   toggleToolName,
   toolTokenCost,
+  withServerPlace,
   withServerTool
 } from '../../src/shared/chatTools.js'
 
@@ -116,6 +117,15 @@ console.log('A tool of a server is switched off for every chat, and on again')
   assert.deepEqual(off, { ...server, toolsOff: ['write'] })
   assert.deepEqual(withServerTool(withServerTool(off, 'read', false), 'write', true).toolsOff, ['read'])
   ok('the other tools and settings stay as they were')
+}
+
+console.log('A server is offered in Chat until something else is chosen')
+{
+  const server: McpServerConfig = { id: 'notes', name: 'Notes', command: 'notes', args: [], enabled: true }
+  assert.deepEqual(withServerPlace(server, 'ask', true).offeredIn, ['chat', 'ask'])
+  assert.deepEqual(withServerPlace(server, 'chat', false).offeredIn, [])
+  assert.deepEqual(withServerPlace(withServerPlace(server, 'ask', true), 'ask', true).offeredIn, ['chat', 'ask'])
+  ok('a place is added to Chat, and Chat can be taken away')
 }
 
 console.log(`\n${n} assertions passed`)

@@ -74,6 +74,8 @@ interface CodingState {
   setTask: (task: string) => void
   start: () => Promise<void>
   cancel: (runId?: string) => Promise<void>
+  /** Allow or refuse the call a run is waiting to make. False when the answer was not taken. */
+  decide: (runId: string, approval: number, allow: boolean) => Promise<boolean>
   open: (id: string) => Promise<void>
   loadEvents: (runId: string) => Promise<void>
   clearError: () => void
@@ -371,6 +373,16 @@ export const useCodingStore = create<CodingState>((set, get) => ({
   async cancel(runId) {
     const id = runId ?? get().runs.find((run) => run.outcome === 'running')?.id
     if (id) await window.llama.coding.cancel(id)
+  },
+
+  async decide(runId, approval, allow) {
+    try {
+      await window.llama.coding.decide(runId, approval, allow)
+      return true
+    } catch (err) {
+      set({ error: (err as Error).message })
+      return false
+    }
   },
 
   async open(id) {

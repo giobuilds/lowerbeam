@@ -212,6 +212,8 @@ export interface LlamaGuiApi {
     pickReadRoot: () => Promise<string | null>
     start: (req: CodingStartRequest) => Promise<CodingRunSummary>
     cancel: (runId: string) => Promise<null>
+    /** Answer the question a run is waiting on. Refused when it no longer waits for that one. */
+    decide: (runId: string, approval: number, allow: boolean) => Promise<null>
     list: () => Promise<{ runs: CodingRunSummary[]; lastProject: string | null }>
     get: (runId: string) => Promise<JournalEvent[]>
     changes: (runId: string) => Promise<ChangeSet | null>
