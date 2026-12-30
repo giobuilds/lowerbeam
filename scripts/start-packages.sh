@@ -45,6 +45,10 @@ if [ "${1:-}" = "--inside" ]; then
       echo "  ok   $name starts"
     else
       echo "  FAIL $name does not start: $(kill -0 "$app" 2>/dev/null && echo 'nothing after a minute' || echo 'it ended')"
+      # What it waits for, if it is still there.
+      ps -eo pid,ppid,stat,wchan:22,args --forest | grep -v ' ps -eo' | cut -c1-170
+      head -n 20 /tmp/app.log
+      echo ...
       tail -n 15 /tmp/app.log
       failed=1
     fi
@@ -93,7 +97,7 @@ for i in "${!systems[@]}"; do
   if [ "$code" -ne 0 ]; then
     status=1
     [ "$code" -eq 124 ] && echo '  FAIL took longer than 10 minutes'
-    grep -vE '^  (ok|FAIL)' "$logs/$i" | tail -n 25 | sed 's/^/       /'
+    grep -vE '^  (ok|FAIL)' "$logs/$i" | tail -n 80 | sed 's/^/       /'
   fi
 done
 [ "$status" -eq 0 ] && echo && echo 'All packages start.'
