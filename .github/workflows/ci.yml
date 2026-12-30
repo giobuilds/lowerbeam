@@ -370,12 +370,8 @@ jobs:
           name: windows-installer
           path: packages
 
-      # GitHub adds modules for Azure, AWS and SQL Server. PowerShell reads all of
-      # them before it says that there is no such command, which takes it longer
-      # here than a command may take.
-      - name: Set GitHub's PowerShell modules aside
-        run: mv '/c/Program Files/WindowsPowerShell/Modules' '/c/Program Files/WindowsPowerShell/Set aside'
-
+      # GitHub adds large PowerShell modules, such as those for AWS and SQL Server.
+      # They stay: a command that does not exist must be refused in time with them.
       - name: Test the sandbox and the coding runs in it
         working-directory: src-tauri
         timeout-minutes: 8

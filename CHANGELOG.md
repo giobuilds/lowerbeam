@@ -52,6 +52,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- In *Edit and run* on Windows, a command that does not exist is refused as fast as any other is run. PowerShell read all its modules first, each time, which could take over a minute with large ones such as Azure's.
 - Code in Coding's answers is shown as a code block, as in Chat, and its *Copy* button works. It also works in the preview of a Markdown file in Chat.
 - Coding no longer says *Not confirmed: no test was run* after you ask for a script and it was written and run without an error. A task about tests is still held to them.
 - *Edit and run* works on Ubuntu 24.04 when Lowerbeam is installed from the deb. That Ubuntu blocks the sandbox it needs unless a program has a rule for it, and the deb now installs one for Lowerbeam alone. The AppImage can't do that, so prefer the deb there; the README has the commands if you want the AppImage. The deb and the RPM also bring bubblewrap.

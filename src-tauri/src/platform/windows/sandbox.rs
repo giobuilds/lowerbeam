@@ -113,6 +113,10 @@ pub fn probe() -> Probe {
         None => found.note,
     };
     let reason = if api().is_none() { Some(NEEDS.to_string()) } else { trial_box().err().map(|err| format!("Windows could not start a sandbox here ({err}), so commands cannot be contained.")) };
+    if reason.is_none() {
+        // Beside the rest: it takes a few seconds, and with many modules a minute.
+        thread::spawn(|| COMMANDS.get_or_init(learn_commands));
+    }
     Probe { ok: reason.is_none(), bubblewrap: None, user_namespaces: false, landlock: false, reason, toolchain }
 }
 
@@ -123,6 +127,26 @@ fn trial_box() -> Result<(), String> {
     let line = format!("\"{}\" /d /c exit 0", system.join("cmd.exe").display());
     let done = start(&Walls::default(), &line, &system, &environment(&temp.0, None), Duration::from_secs(20), 0, &AtomicBool::new(false))?;
     if done.exit_code == Some(0) { Ok(()) } else { Err("an empty one did not end well".into()) }
+}
+
+/// Which commands PowerShell's modules have, as PowerShell itself keeps it. One that starts without
+/// reads every module before it can say that there is no such command. None if that did not work out.
+static COMMANDS: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+
+/// Has PowerShell look for a command that does not exist, and keeps what it wrote down. In a box as
+/// well, so it knows only of modules that every command in one can see.
+fn learn_commands() -> Option<Vec<u8>> {
+    let place = Temp::new(&plain(&std::env::temp_dir())).ok()?;
+    // It writes ten seconds after it last learned something, and is done when the file no longer grows.
+    let command = "try{lowerbeam-nothing}catch{}
+        foreach($try in 1..600){
+            Start-Sleep -Milliseconds 500
+            $before=$size;$size=(Get-Item $env:PSModuleAnalysisCachePath -ErrorAction SilentlyContinue).Length
+            if($size -and $size -eq $before){Copy-Item $env:PSModuleAnalysisCachePath commands;break}
+        }";
+    let ask = SandboxCommand { workspace: &place.0, project_root: &place.0, command, timeout: Duration::from_secs(300), max_output_bytes: 1024, terms: &Default::default() };
+    run(&ask, &AtomicBool::new(false)).ok()?;
+    fs::read(place.0.join("commands")).ok()
 }
 
 // ------------------------------------------------- the walls
@@ -376,8 +400,12 @@ pub fn run(cmd: &SandboxCommand, stop: &AtomicBool) -> Result<SandboxResult, Str
     let _link = Link::lend(deps.as_deref(), &workspace.join("node_modules"))?;
     let mut variables = environment(&temp.0, node.as_ref().map(|node| node.bin.as_path()));
     variables.push(("LOWERBEAM_COMMAND".into(), command));
-    // Without a place for it, PowerShell leaves this in the copy.
-    variables.push(("PSModuleAnalysisCachePath".into(), text(&temp.0.join("modules"))));
+    // Without a place for it, PowerShell leaves this in the copy. A copy for each: a command can write to it.
+    let known = temp.0.join("modules");
+    if let Some(Some(commands)) = COMMANDS.get() {
+        let _ = fs::write(&known, commands);
+    }
+    variables.push(("PSModuleAnalysisCachePath".into(), text(&known)));
     let shell = system_root().join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
     let line = format!("\"{}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"{}\"", shell.display(), powershell::HOST.replace('\n', ""));
     let mut done = start(&walls, &line, &workspace, &variables, cmd.timeout, cmd.max_output_bytes, stop)?;
@@ -1003,11 +1031,30 @@ mod tests {
         assert_eq!(powershell::translate("a || b; c"), format!("{};if(!$global:lbOk){{{}}}; c", step("a"), step("b")));
     }
 
+    /// On GitHub's Windows 11 the modules are so large that it took more than the minute it gets here.
+    #[test]
+    fn a_command_that_does_not_exist_is_refused_without_reading_every_module() {
+        if !available_for_tests() {
+            return;
+        }
+        let place = Place::new();
+        let known = COMMANDS.get_or_init(learn_commands).as_ref().expect("nothing was learned");
+        let names = String::from_utf8_lossy(known);
+        assert!(names.contains("Get-FileHash") && names.contains("Expand-Archive"), "{} bytes", known.len());
+        let users = text(&home()).to_lowercase();
+        assert!(!names.to_lowercase().contains(&users), "it knows of modules of the person's own");
+        let done = place.run("nosuchtool", &GrantTerms::default());
+        assert_eq!(done.exit_code, Some(127), "{done:?}");
+        println!("refused after {} ms, knowing {} bytes", done.ms, known.len());
+    }
+
     #[test]
     fn a_command_runs_in_the_copy_and_reports_its_exit_code() {
         if !available_for_tests() {
             return;
         }
+        // Four of these are for a command that does not exist, which can take a minute until this is known.
+        COMMANDS.get_or_init(learn_commands);
         let here = "(pwd).Path -eq $env:HERE";
         let cases: &[(&str, i32, &str)] = &[
             (here, 0, "False"),
