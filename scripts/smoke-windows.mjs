@@ -12,13 +12,15 @@
  * installer still writes its Start menu entry and its line in Installed apps,
  * and the uninstaller takes them out, so it refuses to run where Lowerbeam is
  * installed. The app's window opens on your desktop for a few seconds.
+ *
+ * Run it from an ordinary terminal, not as an administrator: see POLICIES.
  */
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createSocket } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -84,6 +86,29 @@ while ((Get-Date) -lt $until) {
 exit 1
 `
 
+/**
+ * What there is to know when the page cannot be reached: the programs this
+ * test started, with the arguments they got, and whether they run as an
+ * administrator. On CI, where the desktop is nobody's, a picture of it too.
+ */
+const LOOK = `
+$me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+"administrator: $($me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and "$($_.CommandLine)" -match "$([regex]::Escape($env:SMOKE_NAME))|--webview-exe-name=lowerbeam\\.exe" } | ForEach-Object {
+  $title = (Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue).MainWindowTitle
+  ""
+  "$($_.Name) $($_.ProcessId), started by $($_.ParentProcessId), window '$title'"
+  $_.CommandLine
+}
+if ($env:CI) {
+  Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+  $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+  $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+  [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+  $picture.Save($env:SMOKE_PICTURE)
+}
+`
+
 function must(ok, why) {
   if (!ok) throw new Error(typeof why === 'string' ? why : JSON.stringify(why))
 }
@@ -121,6 +146,23 @@ const inRegistry = (key) => {
   }
 }
 const isInstalled = () => inRegistry(INSTALLED)
+
+/**
+ * WebView2 ignores WEBVIEW2_* in a program that runs as an administrator, as
+ * everything on a CI runner does, and takes only what is set for the whole
+ * computer. So it is set there on CI, and nowhere else: left behind, it would
+ * keep a debugging port open in the Lowerbeam someone uses.
+ * https://learn.microsoft.com/microsoft-edge/webview2/concepts/security
+ */
+const POLICIES = 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Edge\\WebView2'
+// By its full name: Git Bash has a whoami of its own. These are the high and system integrity levels.
+const whoami = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe')
+const elevated = /S-1-16-(12288|16384)/.test(execFileSync(whoami, ['/groups'], { encoding: 'utf8' }))
+const policies = []
+function setPolicy(name, value) {
+  execFileSync('reg', ['add', `${POLICIES}\\${name}`, '/v', 'lowerbeam.exe', '/t', 'REG_SZ', '/d', value, '/f'], { stdio: 'ignore' })
+  policies.push(name)
+}
 
 /** Run an installer or uninstaller. NSIS wants /D= last and unquoted, spaces and all. */
 const run = (program, line) =>
@@ -172,9 +214,12 @@ async function openPage(port, app) {
 
 must(existsSync(installer), `There is no installer at ${installer}. Build it with npm run tauri:build.`)
 must(!isInstalled(), 'Lowerbeam is installed here, and this would remove it.')
+must(!elevated || process.env.CI, 'This is running as an administrator, where WebView2 cannot be tested. Run it from an ordinary terminal.')
 
 // With a space, as most people's folders have.
-const root = mkdtempSync(join(tmpdir(), 'lowerbeam smoke-'))
+// Spelled in full: TEMP can be the short C:\Users\RUNNER~1, which the save
+// window does not answer with.
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lowerbeam smoke-')))
 const place = join(root, 'app')
 const data = join(root, 'data')
 const web = { served: 0 }
@@ -197,6 +242,17 @@ async function check(what, fn) {
     writeFileSync(join(artifacts, 'stderr.txt'), stderr)
     const picture = await Promise.race([page?.screenshot().catch(() => null), delay(5000)])
     if (picture) writeFileSync(join(artifacts, 'window.png'), picture)
+    try {
+      const programs = execFileSync('powershell', ['-NoProfile', '-Command', LOOK], {
+        encoding: 'utf8',
+        env: { ...process.env, SMOKE_NAME: basename(root), SMOKE_PICTURE: join(artifacts, 'desktop.png') },
+        timeout: 30000
+      })
+      writeFileSync(join(artifacts, 'programs.txt'), programs)
+      console.log(programs)
+    } catch (err) {
+      console.log(`       and its programs could not be listed: ${err.message}`)
+    }
   }
 }
 
@@ -209,12 +265,18 @@ await check('installs without asking for an administrator', async () => {
 
 await check('opens its window and answers', async () => {
   const port = await freePort()
+  const profile = join(root, 'webview')
+  const debugging = `--remote-debugging-port=${port}`
+  if (elevated) {
+    setPolicy('UserDataFolder', profile)
+    setPolicy('AdditionalBrowserArguments', debugging)
+  }
   app = spawn(join(place, 'lowerbeam.exe'), [], {
     env: {
       ...process.env,
       LOWERBEAM_DATA_DIR: data,
-      WEBVIEW2_USER_DATA_FOLDER: join(root, 'webview'),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`
+      WEBVIEW2_USER_DATA_FOLDER: profile,
+      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: debugging
     },
     stdio: ['ignore', 'ignore', 'pipe']
   })
@@ -290,6 +352,7 @@ if (app && app.exitCode === null) {
 }
 if (isInstalled() && existsSync(join(place, 'uninstall.exe'))) await run(join(place, 'uninstall.exe'), `/S _?=${place}`).catch(() => {})
 if (!remembered && inRegistry(REMEMBERED)) execFileSync('reg', ['delete', REMEMBERED, '/f'], { stdio: 'ignore' })
+for (const name of policies) execFileSync('reg', ['delete', `${POLICIES}\\${name}`, '/v', 'lowerbeam.exe', '/f'], { stdio: 'ignore' })
 if (process.env.SMOKE_KEEP) console.log(`kept ${root}`)
 else rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
 console.log(failed ? '\nfailed' : '\nall passed')
