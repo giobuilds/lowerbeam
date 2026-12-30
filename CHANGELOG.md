@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- An MCP server that you switch off under *Tools* now shows as off, and can be switched on again. It stayed ticked and did not start again until Lowerbeam was restarted, and a change to another server could switch it back on.
+
 ## [0.21.0] - 2026-12-30
 
 ### Added
