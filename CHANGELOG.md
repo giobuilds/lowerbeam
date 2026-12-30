@@ -51,6 +51,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- When *Edit and run* can't be used on a computer, Coding says so under the mode and gives the reason, with a link to what to do. Before, the mode was only greyed out.
 - In the AppImage, programs Lowerbeam starts no longer get the AppImage's own library and Python paths. Tools written in Python, such as `rocm-smi`, could not start because of them.
 - The addresses other computers can use for the Local API show on Arch too.
 - In a coding run that may use the internet, secure downloads work on Arch and openSUSE. The sandbox could not see their certificates.
