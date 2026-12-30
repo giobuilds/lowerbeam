@@ -126,8 +126,7 @@ fn nvidia_smi_args() -> Vec<String> {
 
 fn run_tool(bins: &[&str], args: &[impl AsRef<str>]) -> Option<String> {
     let args: Vec<&str> = args.iter().map(|a| a.as_ref()).collect();
-    // On Windows `/usr/bin` is a folder anyone on the computer may make.
-    for bin in bins.iter().filter(|bin| !cfg!(windows) || !bin.contains('/')) {
+    for bin in bins.iter().filter(|bin| crate::platform::process::may_start(bin)) {
         let mut cmd = crate::process::command(bin);
         crate::process::quiet(&mut cmd).args(&args);
         if let Ok(output) = wait_timeout(cmd, Duration::from_millis(2500)) {

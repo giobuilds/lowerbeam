@@ -3,6 +3,7 @@
 
 use crate::perms::{set_mode, symlink};
 use crate::grant::odd_name;
+use crate::platform::llama;
 use crate::probe::{exe, parse_version, probe_binary, Candidate};
 use crate::types::BinaryInfo;
 use flate2::read::{DeflateDecoder, GzDecoder};
@@ -120,7 +121,7 @@ impl ReleaseClient {
         on_progress: &dyn Fn(u64, u64),
     ) -> Result<InstalledBuild, String> {
         self.guard()?;
-        require_glibc()?;
+        llama::check_system()?;
         let asset = self.resolve(backend, channel)?;
         self.install_resolved(root, &asset, on_progress)
     }
@@ -132,13 +133,13 @@ impl ReleaseClient {
         on_progress: &dyn Fn(u64, u64),
     ) -> Result<InstalledBuild, String> {
         self.guard()?;
-        require_glibc()?;
+        llama::check_system()?;
         let dest = root.join(format!("{}-{}", asset.tag, asset.backend));
         if dest.exists() {
             let llama = dest.join(exe("llama"));
             let binary = confirm_binary(&llama)?;
             if asset.backend == "vulkan" && vulkan_devices(&binary).is_empty() {
-                return Err(no_vulkan_message());
+                return Err(llama::no_vulkan_message());
             }
             return Ok(InstalledBuild {
                 tag: asset.tag.clone(),
@@ -157,7 +158,7 @@ impl ReleaseClient {
                 let _ = fs::remove_file(&archive);
                 let _ = prune_old_builds(root, None);
                 if asset.backend == "vulkan" && vulkan_devices(&binary).is_empty() {
-                    return Err(no_vulkan_message());
+                    return Err(llama::no_vulkan_message());
                 }
                 Ok(InstalledBuild {
                     tag: asset.tag.clone(),
@@ -375,12 +376,7 @@ fn assets_of(release: &serde_json::Value) -> Result<Vec<AssetTuple>, String> {
 
 /// The official build for this system. Windows gets a zip.
 fn asset_name(backend: &str, tag: &str) -> String {
-    let kind = match (cfg!(windows), backend == "vulkan") {
-        (true, true) => "win-vulkan-x64.zip",
-        (true, false) => "win-cpu-x64.zip",
-        (false, true) => "ubuntu-vulkan-x64.tar.gz",
-        (false, false) => "ubuntu-x64.tar.gz",
-    };
+    let kind = if backend == "vulkan" { llama::VULKAN_BUILD } else { llama::CPU_BUILD };
     format!("llama-{tag}-bin-{kind}")
 }
 
@@ -447,12 +443,8 @@ fn file_matches(path: &Path, size: u64, digest: &str) -> bool {
 
 fn confirm_binary(path: &Path) -> Result<BinaryInfo, String> {
     let text = crate::probe::capture(&path.to_string_lossy(), &["--version".into()]).unwrap_or_default();
-    if let Some(line) = text.lines().find(|line| line.contains("error while loading shared libraries")) {
-        return Err(missing_library(line, &fs::read_to_string("/etc/os-release").unwrap_or_default()));
-    }
-    // Windows shows nothing for a missing library, only a number as it ends.
-    if cfg!(windows) && text.trim().is_empty() {
-        return Err("llama.cpp could not start. It needs the Microsoft Visual C++ Redistributable (x64): install it from Microsoft and try again. If it is installed, check that your antivirus has not blocked llama.exe.".into());
+    if let Some(why) = llama::why_not_started(&text) {
+        return Err(why);
     }
     if parse_version(&text) == "unknown" {
         return Err("The build did not report a version. Use your own build.".into());
@@ -463,31 +455,6 @@ fn confirm_binary(path: &Path) -> Result<BinaryInfo, String> {
     })
 }
 
-/// What to do about a library the system does not have. The official builds
-/// need OpenSSL 3, and Arch and Fedora 45 come with OpenSSL 4 alone.
-fn missing_library(line: &str, os_release: &str) -> String {
-    let library = line.split("shared libraries: ").nth(1).and_then(|rest| rest.split(':').next()).unwrap_or("").trim();
-    let system: Vec<&str> = os_release
-        .lines()
-        .filter_map(|l| l.strip_prefix("ID=").or_else(|| l.strip_prefix("ID_LIKE=")))
-        .flat_map(|ids| ids.trim_matches('"').split_whitespace())
-        .collect();
-    let is = |id: &str| system.iter().any(|s| s.starts_with(id));
-    let openssl = matches!(library, "libssl.so.3" | "libcrypto.so.3");
-    let install = match library {
-        _ if openssl && is("arch") => "sudo pacman -S openssl-3",
-        _ if openssl && is("fedora") => "sudo dnf install openssl3-libs",
-        _ if openssl && (is("debian") || is("ubuntu")) => "sudo apt install libssl3",
-        _ if openssl && (is("suse") || is("opensuse")) => "sudo zypper install libopenssl3",
-        _ => "",
-    };
-    let what = if openssl { format!("OpenSSL 3 ({library})") } else { format!("the library {library}") };
-    if install.is_empty() {
-        format!("llama.cpp needs {what}, which is not on this system. Install it and try again, or use your own build.")
-    } else {
-        format!("llama.cpp needs {what}, which is not on this system. Run this in a terminal, then try again: {install}")
-    }
-}
 
 pub fn vulkan_devices(binary: &BinaryInfo) -> Vec<String> {
     binary
@@ -498,54 +465,9 @@ pub fn vulkan_devices(binary: &BinaryInfo) -> Vec<String> {
         .collect()
 }
 
-pub fn no_vulkan_message() -> String {
-    if cfg!(windows) {
-        return "No Vulkan GPU was found. Without a graphics card, as in most virtual machines, choose the CPU build. With one, install the newest driver from its maker (NVIDIA, AMD or Intel) and try again.".into();
-    }
-    "No Vulkan GPU was found. Without a graphics card, as in most virtual machines, choose the CPU build. With one, install its Vulkan driver and try again (Fedora: vulkan-loader and mesa-vulkan-drivers. Debian or Ubuntu: libvulkan1 and mesa-vulkan-drivers. NVIDIA: the proprietary driver.)".into()
-}
 
-fn require_glibc() -> Result<(), String> {
-    // Git for Windows has an `ldd` too, which says nothing about llama.cpp.
-    if cfg!(windows) {
-        return Ok(());
-    }
-    if let Some(version) = glibc_runtime() {
-        if glibc_older_than(&version, "2.34") {
-            return Err(format!(
-                "The official build needs glibc 2.34 or newer (this system has {version}). Use your own build."
-            ));
-        }
-    }
-    Ok(())
-}
 
-pub fn glibc_runtime() -> Option<String> {
-    let output = crate::process::command("ldd").arg("--version").output().ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let text = if text.trim().is_empty() {
-        String::from_utf8_lossy(&output.stderr).into_owned()
-    } else {
-        text.into_owned()
-    };
-    text.lines().next().and_then(|line| {
-        line.split_whitespace()
-            .rev()
-            .find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))
-            .map(str::to_string)
-    })
-}
 
-pub fn glibc_older_than(runtime: &str, minimum: &str) -> bool {
-    let parse = |text: &str| {
-        let mut parts = text.split('.');
-        Some((parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?))
-    };
-    match (parse(runtime), parse(minimum)) {
-        (Some(got), Some(need)) => got < need,
-        _ => false,
-    }
-}
 
 /// Unpack a verified `.tar.gz` or `.zip` into `<root>/<tag>-<backend>`.
 pub fn extract_release_archive(
@@ -1219,18 +1141,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn a_missing_library_is_named_with_how_to_install_it() {
-        let line = "/x/llama: error while loading shared libraries: libssl.so.3: cannot open shared object file: No such file or directory";
-        let says = |os: &str| missing_library(line, os);
-        assert!(says("NAME=\"Arch Linux\"\nID=arch\n").ends_with("sudo pacman -S openssl-3"));
-        assert!(says("ID=manjaro\nID_LIKE=arch\n").ends_with("sudo pacman -S openssl-3"));
-        assert!(says("ID=fedora\nVERSION_ID=45\n").ends_with("sudo dnf install openssl3-libs"));
-        assert!(says("ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n").ends_with("sudo zypper install libopenssl3"));
-        assert!(says("").contains("needs OpenSSL 3 (libssl.so.3)"));
-        let other = missing_library("llama: error while loading shared libraries: libgomp.so.1: cannot open", "ID=arch\n");
-        assert!(other.contains("the library libgomp.so.1") && !other.contains("pacman"), "{other}");
-    }
 
     #[test]
     fn offline_guard_blocks_resolve() {

@@ -6,8 +6,6 @@ mod cli;
 mod chat_stream;
 mod commands;
 mod context_menu;
-#[cfg(windows)]
-mod console;
 mod conversations;
 mod decide;
 mod edit_match;
@@ -28,20 +26,15 @@ mod llama_update;
 mod local;
 mod logs;
 mod measure;
-mod memory;
 mod memory_note;
 mod menu;
-#[cfg(unix)]
-mod migrate;
 mod models;
 mod moe_fit;
 mod nav;
 mod network;
 mod paths;
-#[cfg_attr(windows, path = "pdf_windows.rs")]
-mod pdf;
 mod pdf_page;
-mod perms;
+mod platform;
 mod probe;
 mod process;
 mod profiles;
@@ -51,8 +44,6 @@ mod recorder;
 mod repeat_guard;
 mod repo_map;
 mod sandbox;
-#[cfg(windows)]
-mod sandbox_windows;
 mod text_tools;
 mod slots;
 mod snapshot;
@@ -63,8 +54,6 @@ mod store;
 mod quit;
 mod runtime;
 mod settings;
-#[cfg_attr(windows, path = "signals_windows.rs")]
-mod signals;
 mod supervisor;
 mod types;
 mod vram_planner;
@@ -87,6 +76,7 @@ use std::sync::{Mutex, OnceLock};
 use bridge::shell_info;
 use commands::apply_theme;
 use nav::allow_navigation;
+use platform::{console, memory, migrate, pdf, perms, signals};
 use network::NetworkGate;
 use profiles::ProfileStore;
 use quit::QuitHooks;
@@ -112,7 +102,6 @@ pub fn run() {
     // Help and a bad invocation come first, before the data folder is touched
     // or the lock is taken, so they work while the app is open.
     let command = cli::parse_cli(&args);
-    #[cfg(windows)]
     if matches!(command, cli::Cli::Help(_) | cli::Cli::Error { .. } | cli::Cli::Run(_) | cli::Cli::Serve(_)) {
         console::use_the_terminal();
     }
@@ -153,9 +142,6 @@ pub fn run() {
         eprintln!("could not delete {path}");
     }
 
-    // The app never had its old name on Windows. There this would look beside
-    // the data folder, in the person's home, and take a project for it.
-    #[cfg(unix)]
     if let Some(from) = migrate::migrate_legacy_user_data(&data_dir) {
         eprintln!("carried settings across from {}", from.display());
     }

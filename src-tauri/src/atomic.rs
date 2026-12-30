@@ -45,7 +45,7 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         match fs::rename(from, to) {
-            Err(err) if cfg!(windows) && err.kind() == io::ErrorKind::PermissionDenied && std::time::Instant::now() < deadline => {
+            Err(err) if crate::perms::in_use(&err) && std::time::Instant::now() < deadline => {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
             done => return done,

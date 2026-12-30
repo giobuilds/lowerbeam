@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::atomic::write_file_atomic;
-use crate::perms::{mode_of, set_mode};
+use crate::perms::{mode_of, refused_by_mode, remove_link, set_mode};
 
 const NOTE: &str = ".delete-all-data";
 
@@ -57,7 +57,6 @@ pub fn ask(data_dir: &Path) -> Result<(), String> {
 pub fn if_asked(data_dir: &Path, outside: &[PathBuf]) -> Option<Vec<String>> {
     let note = data_dir.join(NOTE);
     fs::symlink_metadata(&note).ok()?;
-    #[cfg(unix)]
     crate::migrate::do_not_carry_across(data_dir);
     let mut left = Vec::new();
     // Helpers of the window that just closed may still be writing.
@@ -102,14 +101,12 @@ fn remove(path: &Path, deadline: Instant) -> io::Result<()> {
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
             Err(err) => Err(err),
             Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
-            // Windows removes a link to a folder the way it does a folder.
-            Ok(meta) if cfg!(windows) && meta.is_symlink() => fs::remove_file(path).or_else(|_| fs::remove_dir(path)),
+            Ok(meta) if meta.is_symlink() => remove_link(path),
             Ok(_) => fs::remove_file(path),
         };
         match gone {
-            // A copy of a project can hold folders it made read-only. Windows
-            // says the same of a file that is still open, so there it waits.
-            Err(err) if cfg!(unix) && err.kind() == ErrorKind::PermissionDenied => {
+            // A copy of a project can hold folders it made read-only.
+            Err(err) if refused_by_mode(&err) => {
                 if !open_up(path) {
                     return Err(err);
                 }

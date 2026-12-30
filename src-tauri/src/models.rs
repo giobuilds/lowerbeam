@@ -1,5 +1,6 @@
 //! Local GGUF library scan, matching Electron's `registry.ts`.
 
+pub use crate::platform::folders::default_model_dirs;
 use crate::gguf::{is_later_shard, model_display_name, read_gguf_metadata, GgufMetadata};
 use crate::types::ModelEntryView;
 use std::collections::{HashMap, HashSet};
@@ -9,30 +10,7 @@ use std::time::UNIX_EPOCH;
 
 const MAX_DEPTH: u32 = 4;
 
-/// `models` and `Models` are one folder on Windows, and llama.cpp keeps its
-/// downloads with the other programs' data there.
-#[cfg(windows)]
-pub fn default_model_dirs() -> Vec<PathBuf> {
-    let Some(home) = crate::paths::home_dir() else { return vec![] };
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|dir| dir.is_absolute());
-    vec![
-        local.unwrap_or_else(|| home.join("AppData").join("Local")).join("llama.cpp"),
-        home.join(".cache").join("huggingface").join("hub"),
-        home.join("models"),
-    ]
-}
 
-#[cfg(unix)]
-pub fn default_model_dirs() -> Vec<PathBuf> {
-    let home = std::env::var("HOME").unwrap_or_default();
-    vec![
-        PathBuf::from(format!("{home}/.cache/llama.cpp")),
-        PathBuf::from(format!("{home}/.cache/huggingface/hub")),
-        PathBuf::from(format!("{home}/models")),
-        PathBuf::from(format!("{home}/Models")),
-        PathBuf::from(format!("{home}/.local/share/models")),
-    ]
-}
 
 pub fn scan_models(dirs: &[PathBuf]) -> Vec<ModelEntryView> {
     let mut paths = Vec::new();

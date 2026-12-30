@@ -5,7 +5,8 @@
 # WebKitGTK 4.1, a Rust toolchain at or above src-tauri/Cargo.toml's
 # rust-version, the renderer build, then cargo check and cargo test, then
 # the AppImage, RPM and deb, and last the built app itself, started on a
-# virtual display and used (scripts/smoke.mjs). On Windows, the types, the unit
+# virtual display and used (scripts/smoke.mjs). Those packages are then started
+# on each distribution the README names. On Windows, the types, the unit
 # tier and the Rust tests again, then the installer, which is run, and the app
 # it installs used (scripts/smoke-windows.mjs), and the same for the Microsoft
 # Store package (scripts/msix.mjs). Cargo's registry and dependency artifacts are
@@ -60,7 +61,7 @@ jobs:
           tauri=false
           while IFS= read -r file; do
             case "$file" in
-              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|scripts/smoke-windows.mjs|scripts/msix.mjs|scripts/tiny-model.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
+              src/*|src-tauri/*|resources/*|scripts/smoke.mjs|scripts/start-packages.sh|scripts/smoke-windows.mjs|scripts/msix.mjs|scripts/tiny-model.mjs|package.json|package-lock.json|vite.tauri.config.ts|.github/workflows/ci.yml|tsconfig.json|tsconfig.node.json|tsconfig.web.json)
                 tauri=true
                 ;;
             esac
@@ -109,7 +110,8 @@ jobs:
       always() && !cancelled() &&
       (needs.changes.result == 'skipped' ||
        (needs.changes.result == 'success' && needs.changes.outputs.tauri == 'true'))
-    runs-on: ubuntu-latest
+    # Named, not latest: as in release.yml, for the glibc the AppImage needs.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -163,27 +165,54 @@ jobs:
       - name: Build the Tauri packages
         run: npm run tauri:build
 
-      # New, so it does not decide the result yet: a failure is a warning on the
-      # run and an artifact to look at. Remove continue-on-error once it has
-      # passed 10 to 20 runs in a row.
       - name: Use the built app
         id: smoke
-        continue-on-error: true
         timeout-minutes: 5
         run: npm run test:app -- --artifacts smoke-artifacts
 
-      - name: Say that the app test failed
-        if: steps.smoke.outcome == 'failure'
-        run: echo "::warning title=App smoke test failed::See the “Use the built app” step and the smoke-artifacts download."
-
       - name: Keep the screenshot and stderr of a failed app test
-        if: steps.smoke.outcome == 'failure'
+        if: failure() && steps.smoke.outcome == 'failure'
         uses: actions/upload-artifact@v5
         with:
           name: smoke-artifacts
           path: smoke-artifacts/
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Gather the packages
+        run: |
+          mkdir dist
+          cp src-tauri/target/release/bundle/appimage/*.AppImage dist/Lowerbeam.AppImage
+          cp src-tauri/target/release/bundle/rpm/*.rpm src-tauri/target/release/bundle/deb/*.deb dist/
+
+      - name: Keep the packages
+        uses: actions/upload-artifact@v5
+        with:
+          name: linux-packages
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Ubuntu, Debian, Fedora, openSUSE and Arch. What works on the system it was
+  # built on may not open on another.
+  distributions:
+    name: distributions
+    needs: tauri
+    if: always() && needs.tauri.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v6
+        with:
+          name: linux-packages
+          path: dist
+
+      - name: Start each package on the systems the README names
+        run: |
+          chmod +x dist/Lowerbeam.AppImage
+          scripts/start-packages.sh dist
 
   # Nothing here is released: the installer is kept for a week, to try.
   windows:
@@ -235,7 +264,9 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # New, so it does not decide the result yet, like the Linux one above.
+      # New, so it does not decide the result yet: a failure is a warning on the
+      # run and an artifact to look at. Remove continue-on-error once it has
+      # passed 10 to 20 runs in a row.
       - name: Install and use the app
         id: smoke
         continue-on-error: true

@@ -28,8 +28,7 @@ impl<T> BridgeOk<T> {
     }
 }
 
-/// What draws the window.
-pub const WEBVIEW: &str = if cfg!(windows) { "WebView2" } else { "WebKitGTK" };
+pub use crate::platform::desktop::WEBVIEW;
 
 pub fn shell_info_value() -> ShellInfo {
     ShellInfo {

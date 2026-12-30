@@ -78,14 +78,14 @@ pub fn is_http_command(command: &str) -> bool {
 pub fn server_env(own: &HashMap<String, String>) -> HashMap<String, String> {
     let mut env = HashMap::new();
     for (name, value) in std::env::vars() {
-        if inherited(&name) {
+        if crate::platform::process::inherited(&name) {
             env.insert(name, value);
         }
     }
     for (name, value) in crate::process::outside_env() {
         let name = name.to_string_lossy();
         match value {
-            Some(value) if inherited(&name) => env.insert(name.into_owned(), value.to_string_lossy().into_owned()),
+            Some(value) if crate::platform::process::inherited(&name) => env.insert(name.into_owned(), value.to_string_lossy().into_owned()),
             _ => env.remove(name.as_ref()),
         };
     }
@@ -97,28 +97,7 @@ pub fn server_env(own: &HashMap<String, String>) -> HashMap<String, String> {
     env
 }
 
-/// What a program on Windows cannot do without, and nothing that could hold a
-/// key: the list the MCP project's own clients pass on, with what finds and
-/// runs a `.cmd` file.
-#[cfg(windows)]
-fn inherited(name: &str) -> bool {
-    [
-        "PATH", "PATHEXT", "COMSPEC", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "TEMP", "TMP",
-        "USERNAME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)",
-        "PROGRAMW6432", "COMMONPROGRAMFILES", "LANG", "TZ",
-    ]
-    .iter()
-    .any(|one| one.eq_ignore_ascii_case(name))
-}
 
-#[cfg(not(windows))]
-fn inherited(name: &str) -> bool {
-    matches!(
-        name,
-        "PATH" | "HOME" | "USER" | "LOGNAME" | "SHELL" | "LANG" | "TZ" | "TERM" | "TMPDIR"
-    ) || name.starts_with("LC_")
-        || name.starts_with("XDG_")
-}
 
 struct Pending {
     tx: std::sync::mpsc::Sender<Result<Value, String>>,

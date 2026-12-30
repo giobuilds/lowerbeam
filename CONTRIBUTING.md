@@ -78,6 +78,7 @@ and Rust 1.92 or newer. On Windows it writes an installer: see the
 | Path | What it holds |
 | --- | --- |
 | `src-tauri/` | The Rust and Tauri v2 shell: llama.cpp lifecycle, models, downloads, coding, MCP and updates |
+| `src-tauri/src/platform/` | What differs between Linux, its distributions and Windows. The rest of the Rust code asks nothing about the system |
 | `src/context/` | Context management and compaction |
 | `src/renderer/` | The React interface |
 | `src/shared/` | Types, the `window.llama` contract and schemas used by the window |

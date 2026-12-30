@@ -12,6 +12,7 @@
 use crate::atomic::{ensure_private_dir, write_file_atomic, PRIVATE_FILE};
 use crate::conversations::uuid_v4;
 use crate::grant::{odd_name, same_name, secret_reason};
+use crate::platform::names::goes_by;
 use crate::perms::{set_open_mode, symlink, OpenOptionsExt};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -695,16 +696,6 @@ fn missing_folders(project: &Path, rel: &str) -> Vec<String> {
     missing
 }
 
-/// The real name of what is at `path`, when that is not `name`. Windows gives
-/// long names a short one too, so a run that makes `GIT~1/config` in its copy
-/// would have it land in the project's `.git`.
-fn goes_by(path: &Path, name: &str) -> Option<String> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let real = fs::canonicalize(path).ok()?.file_name()?.to_string_lossy().into_owned();
-    (!same_name(&real, name)).then_some(real)
-}
 
 /// Why `rel` must not be written under `project`, or none when it may. Every
 /// part that exists must be real, not a link: one pointing back inside the

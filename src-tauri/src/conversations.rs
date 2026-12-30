@@ -628,24 +628,11 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-#[cfg(unix)]
-fn fill_random(bytes: &mut [u8]) -> bool {
-    use std::io::Read;
-    let Ok(mut file) = fs::File::open("/dev/urandom") else { return false };
-    let _ = file.read_exact(bytes);
-    true
-}
 
-#[cfg(windows)]
-fn fill_random(bytes: &mut [u8]) -> bool {
-    use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
-    // SAFETY: the buffer is ours, and its length goes with it.
-    unsafe { BCryptGenRandom(None, bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok()
-}
 
 pub fn uuid_v4() -> String {
     let mut bytes = [0u8; 16];
-    if !fill_random(&mut bytes) {
+    if !crate::platform::random::fill(&mut bytes) {
         let now = now_ms();
         bytes[..8].copy_from_slice(&now.to_le_bytes());
     }

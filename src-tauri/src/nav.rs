@@ -7,6 +7,8 @@
 
 use url::Url;
 
+pub use crate::platform::desktop::open_in_desktop;
+
 /// True when the webview may load this URL as the app itself.
 pub fn is_app_navigation(url: &Url) -> bool {
     match url.scheme() {
@@ -28,42 +30,7 @@ pub fn is_loopback_host(url: &Url) -> bool {
     matches!(url.host_str(), Some("localhost") | Some("127.0.0.1") | Some("[::1]") | Some("::1"))
 }
 
-/// Open a web address or a folder with whatever the desktop has for it.
-#[cfg(not(windows))]
-pub fn open_in_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
-    use std::process::Stdio;
-    let mut cmd = crate::process::command("xdg-open");
-    cmd.arg(target).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
-}
 
-/// Open a web address or a folder with whatever the desktop has for it. It
-/// opens anything, programs too, so callers hand it nothing else.
-#[cfg(windows)]
-pub fn open_in_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
-    use windows::core::{w, HSTRING};
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
-    use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
-    let target = HSTRING::from(target.as_ref());
-    // Some programs are opened through COM, which each thread sets up for itself.
-    let opened = std::thread::spawn(move || {
-        // SAFETY: the strings outlive the call, and COM is let go of as often as it was taken.
-        unsafe {
-            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            let code = ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL).0 as isize;
-            if com.is_ok() {
-                CoUninitialize();
-            }
-            code
-        }
-    });
-    match opened.join() {
-        // More than 32 is success, whatever the number.
-        Ok(code) if code > 32 => Ok(()),
-        Ok(code) => Err(format!("Windows could not open it (error {code}).")),
-        Err(_) => Err("Windows could not open it.".into()),
-    }
-}
 
 /// Hand an http(s) URL to the desktop browser. Failure is ignored: the window
 /// still refuses to navigate, which is the part that keeps the bridge safe.

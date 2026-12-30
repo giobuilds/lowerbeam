@@ -114,7 +114,7 @@ mod tests {
         use std::io::{BufRead, BufReader};
         use std::os::unix::process::ExitStatusExt;
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "signals::tests::frozen", "--ignored", "--nocapture"])
+            .args(["--exact", "platform::linux::signals::tests::frozen", "--ignored", "--nocapture"])
             .stdout(std::process::Stdio::piped())
             .spawn()
             .unwrap();
