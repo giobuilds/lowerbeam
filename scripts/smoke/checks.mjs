@@ -225,7 +225,7 @@ export class Page {
   /** Opens a page from the column on the left. The ones beside Chat and Work are behind Settings. */
   goTo(name) {
     return waitFor(`the ${name} page`, () => this.run((wanted) => {
-      const buttons = [...document.querySelectorAll('nav[aria-label="Main"] button')]
+      const buttons = [...document.querySelectorAll('nav[aria-label="Main"] button, [role=banner] nav button')]
       const to = buttons.find((b) => b.textContent.trim().split(',')[0] === wanted)
       ;(to ?? buttons.find((b) => b.getAttribute('aria-label') === 'Settings'))?.click()
       return Boolean(to)
@@ -435,20 +435,37 @@ async function firstRun(session, check) {
     await press('1', 'Digit1')
     await page.shows('New chat')
   })
-  await check(session.ownTitleBar ? 'draws its title bar, and fills the screen from it' : 'leaves the title bar to the desktop', async () => {
+  await check(`has the title bar of ${session.look}`, async () => {
+    const gnome = session.look === 'gnome'
     const frame = await page.call('frame.state')
-    must(frame.own === session.ownTitleBar, frame)
-    must((await page.run(() => Boolean(document.querySelector('[role=banner]')))) === session.ownTitleBar, 'not the bar that was expected')
+    const shown = await page.run(() => ({
+      look: document.documentElement.dataset.look,
+      buttons: [...document.querySelectorAll('[role=banner] button[aria-label]')].map((b) => b.getAttribute('aria-label')).join(),
+      mica: document.documentElement.hasAttribute('data-mica'),
+      paint: getComputedStyle(document.body).backgroundColor
+    }))
+    must(frame.look === session.look && shown.look === session.look, { frame, shown })
+    must(shown.buttons === (gnome ? 'Sidebar,New chat,Menu,Close window' : 'Menu,Minimise,Maximise,Close window'), shown)
     // Mica is there from Windows 11 on, and the page lets it through only there.
-    const shown = await page.run(() => ({ mica: document.documentElement.hasAttribute('data-mica'), paint: getComputedStyle(document.body).backgroundColor }))
     must(shown.mica === frame.mica && (frame.mica || !shown.paint.includes('/')), { frame, shown })
-    if (!session.ownTitleBar) return
+    if (gnome) {
+      const column = () => page.run(() => {
+        document.querySelector('[role=banner] [aria-label=Sidebar]').click()
+        return new Promise((done) => setTimeout(() => done(Boolean(document.querySelector('nav[aria-label=Main]'))), 50))
+      })
+      must(!(await column()), 'the column is still there')
+      must(await column(), 'the column did not come back')
+    }
+    if (!session.canFill) return
     for (const [label, maximized] of [['Maximise', true], ['Restore', false]]) {
-      await waitFor(`the ${label} button`, () => page.run((name) => {
-        const button = document.querySelector(`[role=banner] [aria-label="${name}"]`)
-        button?.click()
-        return Boolean(button)
-      }, label))
+      await waitFor(`${label} to be there`, () => page.run((name) => {
+        // GNOME has no button for it: a double click on the bar does it.
+        const bar = document.querySelector('[role=banner]')
+        const button = bar.querySelector(`[aria-label="${name}"]`)
+        if (name) button?.click()
+        else bar.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 2 }))
+        return Boolean(button || !name)
+      }, gnome ? null : label))
       await waitFor(`${label} to do it`, async () => (await page.call('frame.state')).maximized === maximized)
     }
   })
@@ -1221,8 +1238,12 @@ async function setUpAgain({ page, opened, root }, check) {
     const [model] = await page.call('models.list')
     await page.call('profiles.forget', model.path)
     await page.call('graphics.use', 'graphics')
-    await page.run(() => void setTimeout(() => location.reload(), 0))
-    await delay(500)
+    await page.run(() => {
+      window.smokeOld = true
+      setTimeout(() => location.reload(), 0)
+    })
+    // An answer asked of the old page would never come.
+    await waitFor('the page again', () => page.evaluate('!window.smokeOld && Boolean(document.querySelector("nav[aria-label=Main]"))'))
     await page.goTo('Server')
     await page.click('Use a matching profile')
     await page.shows('Ryzen 5 5600', '41 tokens a second')

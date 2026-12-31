@@ -196,7 +196,9 @@ class Session extends shared.Session {
     const runtime = await session.folder('runtime')
     session.llama = join(session.root, 'llama')
     session.mcp = join(session.root, 'mock-mcp.sh')
-    session.ownTitleBar = false
+    // Every desktop has its turn. None of them is running, so nothing can fill the screen.
+    const [desktop, look] = { 'first run': ['ubuntu:GNOME', 'gnome'], chat: ['KDE', 'kde'] }[name] ?? ['XFCE', 'neutral']
+    session.look = look
     await copyFile(join(fixtures, 'fake-llama.sh'), session.llama)
     await copyFile(join(fixtures, 'mock-mcp.sh'), session.mcp)
     await chmod(session.llama, 0o755)
@@ -217,6 +219,7 @@ class Session extends shared.Session {
       ...base,
       DISPLAY: display,
       DBUS_SESSION_BUS_ADDRESS: await firstLine(dbus, dbus.stdout, 'dbus-daemon'),
+      XDG_CURRENT_DESKTOP: desktop,
       LOWERBEAM_DATA_DIR: session.data,
       LOWERBEAM_UPDATE_URL: `${web.url}/feed`,
       LOWERBEAM_PROFILES_URL: `${web.url}/profiles`,

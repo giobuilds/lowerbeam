@@ -351,7 +351,7 @@ pub fn run() {
                 .cloned()
                 .ok_or("tauri.conf.json is missing the main window")?;
 
-            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?.decorations(!platform::desktop::OWN_TITLE_BAR);
+            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?.decorations(false);
             if platform::desktop::mica() {
                 builder = builder.transparent(true).effects(EffectsBuilder::new().effect(Effect::Mica).build());
             }

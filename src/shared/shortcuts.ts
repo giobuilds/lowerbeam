@@ -1,5 +1,6 @@
 /** What only the window can do. `src-tauri/src/frame.rs` has the same list. */
 export const WINDOW_ACTS = [
+  'window:drag',
   'window:minimize',
   'window:maximize',
   'window:close',
@@ -31,9 +32,11 @@ export type PageAct =
 
 export type Act = WindowAct | PageAct
 
-/** The window, for the title bar the page draws where the system draws none. */
+/** The desktop whose font, corners and title bar the page has. `neutral` is for every other one. */
+export type Look = 'windows' | 'gnome' | 'kde' | 'neutral'
+
 export interface Frame {
-  own: boolean
+  look: Look
   mica: boolean
   maximized: boolean
   fullscreen: boolean

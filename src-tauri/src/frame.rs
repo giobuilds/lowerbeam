@@ -3,16 +3,33 @@
 //! There is no menu bar. The page has a menu and the shortcuts, and asks here
 //! for what only the window can do.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
-use crate::platform::desktop::mica;
+use crate::platform::desktop;
 use crate::AppState;
+
+/// The page looks at home on the desktop it is on: its font, its corners, and
+/// the title bar, which the page draws on every system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Look {
+    Windows,
+    Gnome,
+    Kde,
+    /// Every other desktop.
+    Neutral,
+}
+
+/// The desktop's look. `LOWERBEAM_LOOK` asks for another one, for tests and pictures.
+fn look() -> Look {
+    let asked = std::env::var("LOWERBEAM_LOOK").ok();
+    asked.and_then(|name| serde_json::from_value(name.into()).ok()).unwrap_or_else(desktop::look)
+}
 
 #[derive(Debug, Serialize)]
 pub struct Frame {
-    /// The page draws the title bar, because the system draws none.
-    pub own: bool,
+    pub look: Look,
     /// Windows paints Mica behind the page, where the page lets it through.
     pub mica: bool,
     pub maximized: bool,
@@ -21,6 +38,7 @@ pub struct Frame {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Act {
+    Drag,
     Minimize,
     Maximize,
     Close,
@@ -35,6 +53,7 @@ enum Act {
 
 fn named(action: &str) -> Option<Act> {
     Some(match action {
+        "window:drag" => Act::Drag,
         "window:minimize" => Act::Minimize,
         "window:maximize" => Act::Maximize,
         "window:close" => Act::Close,
@@ -50,12 +69,14 @@ fn named(action: &str) -> Option<Act> {
 }
 
 pub fn state<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Frame> {
-    Ok(Frame { own: !window.is_decorated()?, mica: mica(), maximized: window.is_maximized()?, fullscreen: window.is_fullscreen()? })
+    let look = look();
+    Ok(Frame { look, mica: look == Look::Windows && desktop::mica(), maximized: window.is_maximized()?, fullscreen: window.is_fullscreen()? })
 }
 
 pub fn act<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, action: &str) -> Result<(), String> {
     let act = named(action).ok_or_else(|| format!("The window cannot do “{action}”."))?;
     match act {
+        Act::Drag => window.start_dragging(),
         Act::Minimize => window.minimize(),
         Act::Maximize if window.is_maximized().unwrap_or(false) => window.unmaximize(),
         Act::Maximize => window.maximize(),
@@ -113,7 +134,7 @@ mod tests {
         let source = include_str!("../../src/shared/shortcuts.ts");
         let list = source.split("WINDOW_ACTS = [").nth(1).and_then(|rest| rest.split(']').next()).expect("the list of actions");
         let acts: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
-        assert_eq!(acts.len(), 10, "{acts:?}");
+        assert_eq!(acts.len(), 11, "{acts:?}");
         for act in acts {
             assert!(named(act).is_some(), "{act}");
         }

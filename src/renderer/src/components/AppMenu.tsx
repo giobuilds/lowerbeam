@@ -14,7 +14,7 @@ const REST: [PageAct, string][] = [
 ]
 
 /** The app's menu: under its button in the title bar, or above it at the foot of the column. */
-export function AppMenu({ below, onAct }: { below?: 'right'; onAct: (act: PageAct) => void }): React.JSX.Element {
+export function AppMenu({ below, icon, onAct }: { below?: 'right'; icon: 'more' | 'menu'; onAct: (act: PageAct) => void }): React.JSX.Element {
   const item = (close: () => void, act: PageAct, label: string, icon?: IconName): React.JSX.Element => (
     <button
       key={act}
@@ -36,9 +36,9 @@ export function AppMenu({ below, onAct }: { below?: 'right'; onAct: (act: PageAc
       label="Menu"
       title="Menu"
       below={below}
-      buttonClass="grid size-8.5 place-items-center rounded-md text-text hover:bg-hover"
+      buttonClass="grid size-8.5 place-items-center rounded-md text-text hover:bg-hover kde:size-6.5"
       className="w-55 p-1"
-      button={<Icon name="more" className="size-4.5 stroke-3" />}
+      button={<Icon name={icon} className={icon === 'more' ? 'size-4.5 stroke-3' : 'size-4.5'} />}
     >
       {(close) => (
         <>

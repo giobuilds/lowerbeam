@@ -381,7 +381,7 @@ export function createLlamaMock(): LlamaGuiApi {
       onChanged: (_cb) => unsubscribe()
     },
     frame: {
-      state: async () => canned({ own: true, mica: false, maximized: false, fullscreen: false }),
+      state: async () => canned({ look: 'neutral' as const, mica: false, maximized: false, fullscreen: false }),
       act: async () => canned(null)
     },
     machine: {
