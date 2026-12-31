@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ThemeChoice } from '@shared/theme.js'
 import type { NetworkView } from '@shared/network.js'
 import {
@@ -13,49 +13,25 @@ import {
 } from '@shared/memoryNote.js'
 import { applyTheme } from '../theme.js'
 import { useChatStore } from '../state/chatStore.js'
-import { useDialog } from './useDialog.js'
 
 /**
  * Settings for the app itself.
  *
- * One page, opened from the File menu. Appearance is the first section.
- * Later choices go here as further sections, not as new windows.
+ * One page, opened from the column on the left. Appearance is the first
+ * section. Later choices go here as further sections, not as new windows.
  */
-export function AppSettings({ onClose }: { onClose: () => void }): React.JSX.Element {
-  const dialog = useDialog<HTMLDivElement>(onClose)
+export function AppSettings(): React.JSX.Element {
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
-      onClick={onClose}
-    >
-      <div
-        className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-edge bg-panel"
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="appsettings-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-center border-b border-edge px-4 py-2.5">
-          <div>
-            <h2 id="appsettings-title" className="text-sm font-semibold">Settings</h2>
-            <p className="text-[11px] text-muted">Choices for this app, kept on this machine</p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto rounded px-2 py-1 text-xs text-muted hover:text-slate-200"
-          >
-            Close
-          </button>
-        </header>
+    <div className="flex h-full min-h-0 flex-col" aria-labelledby="appsettings-title">
+      <header className="border-b border-edge px-5 py-3">
+        <h1 id="appsettings-title" className="text-sm font-semibold">Settings</h1>
+        <p className="text-[11px] text-muted">Choices for this app, kept on this machine</p>
+      </header>
 
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
-          <Appearance />
-          <Memory />
-          <Network />
-        </div>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+        <Appearance />
+        <Memory />
+        <Network />
       </div>
     </div>
   )
@@ -95,7 +71,7 @@ function Appearance(): React.JSX.Element {
 
   return (
     <section className="rounded border border-edge bg-ink/40 p-3">
-      <h3 className="text-xs font-semibold text-slate-200">Appearance</h3>
+      <h2 className="text-xs font-semibold text-slate-200">Appearance</h2>
       <fieldset className="mt-2 space-y-2">
         <legend className="sr-only">Appearance</legend>
         {APPEARANCE.map((option) => (
@@ -123,20 +99,43 @@ function Memory(): React.JSX.Element {
   const [notes, setNotes] = useState<MemoryNotes>({ ...EMPTY_MEMORY_NOTES })
   const [error, setError] = useState('')
   const setMemoryNotes = useChatStore((s) => s.setMemoryNotes)
+  const notesRef = useRef(notes)
+  const ready = useRef(false)
+  const leaving = useRef(false)
+
+  const remember = (next: MemoryNotes): void => {
+    notesRef.current = next
+    setNotes(next)
+  }
 
   useEffect(() => {
-    void window.llama.settings.memory().then(setNotes).catch((e: unknown) => {
+    void window.llama.settings.memory().then((loaded) => {
+      remember(loaded)
+      ready.current = true
+    }).catch((e: unknown) => {
       setError(e instanceof Error ? e.message : String(e))
     })
   }, [])
 
+  // Leaving the page can blur a box after its text is already gone. Save the
+  // notes that were typed, and ignore that late blur.
+  useLayoutEffect(() => {
+    leaving.current = false
+    return () => {
+      leaving.current = true
+      if (ready.current) void window.llama.settings.setMemory(notesRef.current)
+    }
+  }, [])
+
   const save = (next: MemoryNotes): void => {
-    setNotes(next)
+    if (leaving.current) return
+    remember(next)
     setError('')
     void window.llama.settings
       .setMemory(next)
       .then((saved) => {
-        setNotes(saved)
+        if (leaving.current) return
+        remember(saved)
         setMemoryNotes(saved)
       })
       .catch((e: unknown) => {
@@ -148,7 +147,7 @@ function Memory(): React.JSX.Element {
 
   return (
     <section className="rounded border border-edge bg-ink/40 p-3">
-      <h3 className="text-xs font-semibold text-slate-200">Memory</h3>
+      <h2 className="text-xs font-semibold text-slate-200">Memory</h2>
       <p className="mt-1 text-[11px] leading-snug text-muted">
         Short notes sent at the start of every chat and Work run. Kept on this machine. Leave a box empty to send nothing. Caps keep a small model’s context from filling up.
       </p>
@@ -157,16 +156,16 @@ function Memory(): React.JSX.Element {
         hint="Name, preferences, how you like answers written."
         value={notes.userNote}
         max={USER_NOTE_CHARS}
-        onChange={(userNote) => setNotes({ ...notes, userNote })}
-        onSave={(userNote) => save({ ...notes, userNote })}
+        onChange={(userNote) => remember({ ...notesRef.current, userNote })}
+        onSave={(userNote) => save({ ...notesRef.current, userNote })}
       />
       <NoteField
         label="About the work"
         hint="Project facts, decisions and names a new chat would otherwise forget."
         value={notes.memoryNote}
         max={MEMORY_NOTE_CHARS}
-        onChange={(memoryNote) => setNotes({ ...notes, memoryNote })}
-        onSave={(memoryNote) => save({ ...notes, memoryNote })}
+        onChange={(memoryNote) => remember({ ...notesRef.current, memoryNote })}
+        onSave={(memoryNote) => save({ ...notesRef.current, memoryNote })}
       />
       <p className="mt-2 text-[11px] text-muted">
         {totalTokens > 0
@@ -241,7 +240,7 @@ function Network(): React.JSX.Element {
 
   return (
     <section className="rounded border border-edge bg-ink/40 p-3">
-      <h3 className="text-xs font-semibold text-slate-200">Network</h3>
+      <h2 className="text-xs font-semibold text-slate-200">Network</h2>
       <label className="mt-2 flex cursor-pointer items-start gap-2">
         <input
           type="checkbox"

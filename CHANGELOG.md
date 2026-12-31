@@ -38,6 +38,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- App settings is a page of its own, not a window over the app. Appearance, memory notes and Offline are on that page.
 - Models is one page: the models on this machine and the downloads side by side, then the search for more.
 - Chat greets an empty conversation, and a question you asked sits in a bubble. The message box says *Ask anything*. A model's reasoning is under *Thought*.
 - Coding is now Work. Its modes are *Ask*, *Edit* and *Build*, in place of *Inspect*, *Edit in a copy* and *Edit and run*. What each mode can do is the same. `lowerbeam run --mode` still takes `inspect`, `edit` and `run`.
@@ -51,6 +52,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Memory notes stay after you leave App settings. Leaving could save the boxes again after their text was gone.
 - A model is told everything it needs to call an MCP tool: which values are allowed, what a list holds, and the fields inside an object. Before, it only saw the name, type and description of each top-level argument, and had to guess the rest.
 - A long answer from an MCP tool no longer fills the model's context in Chat. The model gets the first 6,000 characters, as with a web page, and is told how much was left out.
 - *Delete all app data* on Windows no longer leaves the window’s own storage behind when Windows is slow to let go of it. Lowerbeam waits up to 10 seconds for that instead of 3, and still tells you if something could not be deleted.
