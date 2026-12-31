@@ -27,11 +27,7 @@ pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
             seen.insert(path.to_string());
         }
     }
-    if let Some(path) = crate::store::llama().filter(|path| is_executable(path)) {
-        if seen.insert(path.clone()) {
-            found.push(Candidate { path, kind: "unified".into() });
-        }
-    }
+    let included = crate::store::llama().filter(|path| is_executable(path) && !seen.contains(path)).map(|path| Candidate { path, kind: "unified".into() });
     let dirs = crate::platform::folders::llama_dirs();
     for (name, kind) in [("llama", "unified"), ("llama-server", "llama-server")] {
         for dir in &dirs {
@@ -45,6 +41,17 @@ pub fn discover_binaries(explicit: Option<&str>) -> Vec<Candidate> {
                 seen.insert(path);
             }
         }
+    }
+    with_included(found, included, explicit, crate::store::package().is_some())
+}
+
+/// The first one is used when none was chosen. The Store's version is made
+/// around its own; elsewhere a person's own build, perhaps for CUDA or ROCm,
+/// must not be left for the included one.
+fn with_included(mut found: Vec<Candidate>, included: Option<Candidate>, chosen: Option<&str>, store: bool) -> Vec<Candidate> {
+    if let Some(included) = included {
+        let after_chosen = usize::from(found.first().is_some_and(|first| Some(first.path.as_str()) == chosen));
+        found.insert(if store { after_chosen } else { found.len() }, included);
     }
     found
 }
@@ -330,6 +337,20 @@ fn _p(p: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_included_build_is_left_for_a_persons_own_but_in_the_store() {
+        let one = |path: &str| Candidate { path: path.into(), kind: "unified".into() };
+        let order = |found: &[&str], chosen, store| {
+            let found = found.iter().map(|path| one(path)).collect();
+            with_included(found, Some(one("in")), chosen, store).into_iter().map(|c| c.path).collect::<Vec<_>>()
+        };
+        assert_eq!(order(&[], None, false), ["in"]);
+        assert_eq!(order(&["own"], None, false), ["own", "in"]);
+        assert_eq!(order(&["chosen", "own"], Some("chosen"), false), ["chosen", "own", "in"]);
+        assert_eq!(order(&["own"], None, true), ["in", "own"]);
+        assert_eq!(order(&["chosen", "own"], Some("chosen"), true), ["chosen", "in", "own"]);
+    }
 
     #[test]
     fn a_help_text_bigger_than_the_pipe_is_read_whole_and_at_once() {

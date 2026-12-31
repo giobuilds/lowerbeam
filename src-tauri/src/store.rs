@@ -17,10 +17,17 @@ fn package_of(program: &Path) -> Option<PathBuf> {
     dir.join("AppxManifest.xml").is_file().then(|| dir.to_path_buf())
 }
 
-/// The llama.cpp in the package. Its folder is another one after every update,
-/// so this path is never saved.
+/// The llama.cpp that came with this version, if one did: in the Store's
+/// package, or in the Linux ones. Its folder can be another one after every
+/// update, and an AppImage's is at every start, so this path is never saved.
 pub fn llama() -> Option<String> {
-    Some(llama_in(package()?))
+    static INCLUDED: OnceLock<Option<String>> = OnceLock::new();
+    INCLUDED
+        .get_or_init(|| match package() {
+            Some(package) => Some(llama_in(package)),
+            None => crate::platform::llama::included(&std::env::current_exe().ok()?).map(|path| path.to_string_lossy().into_owned()),
+        })
+        .clone()
 }
 
 fn llama_in(package: &Path) -> String {

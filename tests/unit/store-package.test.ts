@@ -39,8 +39,8 @@ console.log('\nthe llama.cpp for the Linux packages')
   assert.equal(pin.tag, pinOf('windows/store/llama.json').tag)
   ok('it is the same build as on Windows: move both pins together')
   const has = (library: string): boolean => SYSTEM.some((known: RegExp) => known.test(library))
-  assert.deepEqual(['libc.so.6', 'libstdc++.so.6', 'libgomp.so.1', 'libvulkan.so.1', 'ld-linux-x86-64.so.2'].filter((library) => !has(library)), [])
-  assert.deepEqual(['libssl.so.3', 'libcrypto.so.3', 'libcurl.so.4', 'libcrypt.so.1', 'libmtmd.so.1'].filter(has), [])
+  assert.deepEqual(['libc.so.6', 'libstdc++.so.6', 'libvulkan.so.1', 'ld-linux-x86-64.so.2'].filter((library) => !has(library)), [])
+  assert.deepEqual(['libssl.so.3', 'libcrypto.so.3', 'libcurl.so.4', 'libgomp.so.1', 'libcrypt.so.1', 'libmtmd.so.1'].filter(has), [])
   ok('it may not need OpenSSL, or anything else a system can be without')
 }
 

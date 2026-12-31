@@ -1,12 +1,20 @@
 //! The official llama.cpp build for this system, and what it needs.
 
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::distro::Distro;
 
 /// The files of a release, after `llama-<tag>-bin-`.
 pub const VULKAN_BUILD: &str = "ubuntu-vulkan-x64.tar.gz";
 pub const CPU_BUILD: &str = "ubuntu-x64.tar.gz";
+
+/// The build in the packages, which `scripts/llama-linux.mjs` makes. The .deb,
+/// the .rpm and the AppImage all have it in the same place from the program.
+pub fn included(program: &Path) -> Option<PathBuf> {
+    let llama = program.parent()?.parent()?.join("lib/Lowerbeam/llama.cpp/llama");
+    llama.is_file().then_some(llama)
+}
 
 /// Why a build did not start, from what it printed.
 pub fn why_not_started(printed: &str) -> Option<String> {
@@ -72,6 +80,18 @@ fn glibc_older_than(runtime: &str, minimum: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_build_in_a_package_is_found_from_the_program() {
+        let root = std::env::temp_dir().join(format!("lowerbeam-included-{}", std::process::id()));
+        let program = root.join("usr/bin/lowerbeam");
+        let llama = root.join("usr/lib/Lowerbeam/llama.cpp/llama");
+        assert_eq!(included(&program), None);
+        fs::create_dir_all(llama.parent().unwrap()).unwrap();
+        fs::write(&llama, "").unwrap();
+        assert_eq!(included(&program), Some(llama));
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn a_missing_library_is_named_with_how_to_install_it() {

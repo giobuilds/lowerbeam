@@ -26,6 +26,7 @@
     "tauri:dev": "tauri dev",
     "tauri:build": "tauri build",
     "llama:build": "node scripts/llama-linux.mjs",
+    "tauri:packages": "npm run llama:build && tauri build --config src-tauri/linux/packages.json",
     "tauri:store": "tauri build --no-bundle && node scripts/msix.mjs",
     "tauri:frontend": "vite build --config vite.tauri.config.ts",
     "tauri:frontend:dev": "vite --config vite.tauri.config.ts"

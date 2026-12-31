@@ -120,9 +120,20 @@ jobs:
       - name: Build it, unless it was kept
         run: npm run llama:build
 
+      # As one file: an artifact does not keep which of them are programs.
+      - run: tar -cf llama.tar -C out llama.cpp
+
+      - name: Hand it to the packages
+        uses: actions/upload-artifact@v5
+        with:
+          name: llama-linux
+          path: llama.tar
+          if-no-files-found: error
+          retention-days: 1
+
   linux:
     name: linux
-    needs: paths
+    needs: [paths, llama]
     if: needs.paths.outputs.linux == 'true'
     # Named, not latest: as in release.yml, for the glibc the AppImage needs.
     runs-on: ubuntu-24.04
@@ -177,16 +188,28 @@ jobs:
           LOWERBEAM_REQUIRE_SANDBOX: '1'
         run: cargo test
 
+      - uses: actions/download-artifact@v6
+        with:
+          name: llama-linux
+          path: out
+
       - name: Build the packages
-        run: npm run tauri:build
+        run: tar -xf out/llama.tar -C out && npm run tauri:packages
 
       - name: Use the built app
         id: smoke
         timeout-minutes: 5
         run: npm run test:app -- --artifacts smoke-artifacts
 
+      - name: Use the llama.cpp in the package
+        id: included
+        timeout-minutes: 3
+        run: |
+          dpkg -x src-tauri/target/release/bundle/deb/*.deb unpacked
+          npm run test:app -- --artifacts smoke-artifacts --package unpacked
+
       - name: Keep the screenshot and stderr of a failed app test
-        if: failure() && steps.smoke.outcome == 'failure'
+        if: failure() && (steps.smoke.outcome == 'failure' || steps.included.outcome == 'failure')
         uses: actions/upload-artifact@v5
         with:
           name: smoke-artifacts

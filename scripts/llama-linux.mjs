@@ -36,7 +36,7 @@ const HEADERS = 'https://github.com/KhronosGroup/Vulkan-Headers'
 const page = (tag) => `https://huggingface.co/buckets/ggml-org/llama-ui/resolve/${tag}/dist.tar.gz?download=true`
 
 /** What a system has, or its graphics driver brings. Anything else would be missing somewhere. */
-export const SYSTEM = [/^ld-linux-x86-64\.so/, /^lib(c|m|gcc_s|stdc\+\+|gomp|vulkan)\.so/]
+export const SYSTEM = [/^ld-linux-x86-64\.so/, /^lib(c|m|gcc_s|stdc\+\+|vulkan)\.so/]
 
 const read = (program, args, options = {}) => execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 26, ...options })
 const show = (program, args) => execFileSync(program, args, { stdio: 'inherit' })
@@ -137,11 +137,18 @@ async function build() {
     copyFileSync(file, join(ready, name))
     read('strip', ['--strip-unneeded', join(ready, name)])
   }
+  // Not on every system: a bare Debian or Ubuntu is without it.
+  const gomp = read(process.env.CXX ?? 'g++', ['-print-file-name=libgomp.so.1']).trim()
+  copyFileSync(realpathSync(must(gomp.startsWith('/') && gomp, 'The compiler has no libgomp.so.1.')), join(ready, 'libgomp.so.1'))
   check(ready, llama)
 
   // `llama licenses` leaves out what comes with the shader compiler.
   const parts = join(out, 'vk-shaderc/_deps')
   const more = [['glslang', 'glslang-src/LICENSE.txt'], ['SPIRV-Tools', 'spirv-tools-src/LICENSE'], ['SPIRV-Headers', 'spirv-headers-src/LICENSE'], ['Vulkan-Headers', join(headers, 'LICENSE.md')]]
+  // Where Debian and Ubuntu keep it, and the packages are built on Ubuntu.
+  const gompLicence = '/usr/share/doc/libgomp1/copyright'
+  if (existsSync(gompLicence)) more.push(['libgomp', gompLicence])
+  else console.warn('The licence of libgomp was not found, so do not hand this build out.')
   const texts = more.map(([name, file]) => `License for ${name}\n${'='.repeat(12 + name.length)}\n\n${readFileSync(resolve(parts, file), 'utf8')}`)
   writeFileSync(join(ready, 'LICENSES.txt'), [read(join(ready, 'llama'), ['licenses']), ...texts].join('\n'))
 
