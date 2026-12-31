@@ -30,7 +30,7 @@ const HELPERS_END: Duration = Duration::from_secs(10);
 const OURS: &[&str] = &[
     "coding", "conversations", "slots", "settings.json", "settings.json.corrupt.bak", "profiles.json",
     "profiles.json.corrupt.bak", "shared-profiles", "profile-hashes.json", "server.json", "router-presets.ini",
-    "router-cache", "llama.cpp", "mcp", "mcp-packages", "speech",
+    "router-cache", "llama.cpp", "mcp", "mcp-packages", "speech", "documents",
 ];
 
 /// What the Electron version left in the same folder.

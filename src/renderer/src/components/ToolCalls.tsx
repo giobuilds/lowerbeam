@@ -1,13 +1,17 @@
 import { useState } from 'react'
 import type { ToolCallView } from '@shared/types.js'
 import { mcpDecisions } from '@shared/mcpConfirm.js'
+import { WEB_TOOLS } from '@shared/autoSearch.js'
+import { SEARCH_DOCUMENTS } from '@shared/documents.js'
+import { useChatStore } from '../state/chatStore.js'
 
 const LABELS: Record<string, string> = {
   web_search: 'Searched the web',
   fetch_page: 'Read a page',
   create_file: 'Writing a file',
   calculate: 'Calculated',
-  date_time: 'Worked out a date or time'
+  date_time: 'Worked out a date or time',
+  [SEARCH_DOCUMENTS]: 'Searched your documents'
 }
 
 /**
@@ -60,7 +64,9 @@ export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Eleme
             {call.awaiting && (
               <div className="mt-1.5">
                 <p className="text-[11px] leading-snug text-slate-300">
-                  This runs a tool from an MCP server. It does not run until you allow it.
+                  {(WEB_TOOLS as readonly string[]).includes(call.name)
+                    ? 'This chat has passages from your documents, and this sends what is below to the internet. It does not run until you allow it.'
+                    : 'This runs a tool from an MCP server. It does not run until you allow it.'}
                 </p>
                 {call.argumentsJson && call.argumentsJson !== '{}' && (
                   <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-ink p-2 text-[11px] text-muted">
@@ -88,11 +94,17 @@ export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Eleme
 
             {call.sources && call.sources.length > 0 && (
               <ul className="mt-1 space-y-0.5">
-                {call.sources.map((s) => (
-                  <li key={s.url} className="truncate text-[11px]">
-                    <a href={s.url} className="text-accent hover:underline" title={s.url}>
-                      {s.title || s.url}
-                    </a>
+                {call.sources.map((s, at) => (
+                  <li key={at} className="truncate text-[11px]">
+                    {s.file ? (
+                      <button type="button" onClick={() => openDocument(s.file!)} className="text-accent hover:underline" title={`Open ${s.file}`}>
+                        {s.title}
+                      </button>
+                    ) : (
+                      <a href={s.url} className="text-accent hover:underline" title={s.url}>
+                        {s.title || s.url}
+                      </a>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -108,6 +120,10 @@ export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Eleme
       })}
     </div>
   )
+}
+
+function openDocument(file: string): void {
+  void window.llama.documents.open(file).catch((err: Error) => useChatStore.setState({ error: err.message }))
 }
 
 function formatArgs(argumentsJson: string): string {

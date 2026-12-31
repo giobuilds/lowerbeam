@@ -23,6 +23,7 @@ import { compactConversation } from '@context/engine.js'
 import { DEFAULT_OUTPUT, outputConstraint, type OutputSetting } from '@shared/structuredOutput.js'
 import { projectConversation } from '@context/project.js'
 import { chatDay } from '@shared/chatDay.js'
+import { hasPassages } from '@shared/documents.js'
 import { declinedMcpCall, isMcpTool, mcpDecisions } from '@shared/mcpConfirm.js'
 import {
   declaredToolsForReply,
@@ -993,7 +994,8 @@ async function runCompletion(
         if (auto && !auto.why && isWebTool(call.name)) return AUTO_SEARCH_NOT_NEEDED
         if (held.includes(call)) return heldNote
         let confirmed = false
-        if (isMcpTool(call.name, get().availableTools)) {
+        const messages = get().byId[conversationId]?.messages ?? []
+        if (isMcpTool(call.name, get().availableTools) || (isWebTool(call.name) && hasPassages(messages))) {
           entry.awaiting = true
           apply({ toolCalls: [...toolCalls] })
           confirmed = await mcpDecisions.ask(call.id, signal)

@@ -526,7 +526,7 @@ pub fn list_project_files(root: &Path) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-fn skipped(name: &str) -> bool {
+pub fn skipped(name: &str) -> bool {
     SKIP.iter().any(|one| same_name(one, name))
 }
 

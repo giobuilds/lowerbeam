@@ -88,7 +88,7 @@ impl SettingsStore {
         for (key, value) in patch {
             // A cleared selection leaves the key out. JSON null is how a
             // caller says the same thing `undefined` says in Electron.
-            if (key == "binaryPath" || key == "lastProject") && value.is_null() {
+            if ["binaryPath", "lastProject", "documentsFolder"].contains(&key.as_str()) && value.is_null() {
                 object.remove(key);
                 continue;
             }
@@ -169,6 +169,9 @@ pub fn normalize_settings(value: &Value) -> Result<Value, String> {
     out.insert("graphics".into(), crate::graphics::normalize(input.get("graphics")));
     if let Some(project) = optional_string(input.get("lastProject"), "lastProject")? {
         out.insert("lastProject".into(), Value::String(project));
+    }
+    if let Some(folder) = optional_string(input.get("documentsFolder"), "documentsFolder")? {
+        out.insert("documentsFolder".into(), Value::String(folder));
     }
     out.insert("mcpServers".into(), normalize_mcp(input.get("mcpServers"))?);
     out.insert(

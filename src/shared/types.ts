@@ -707,7 +707,34 @@ export interface ToolDefinition {
 
 export interface ToolSource {
   title: string
+  /** Empty for a document. */
   url: string
+  /** A document in the chosen folder, in place of an address. */
+  file?: string
+}
+
+/** The folder that Search documents looks in. */
+export interface DocumentsView {
+  folder: string | null
+  /** Those that can be searched. */
+  documents: number
+  reading: boolean
+  /** PDFs this window has to read. */
+  waiting: number
+  /** The folder is not there, as when its disk was unplugged. */
+  missing: boolean
+  /** There is more in it than is searched. */
+  full: boolean
+  problems: Array<{ file: string; why: string }>
+  moreProblems: number
+}
+
+/** A PDF for the window to read, in base64. */
+export interface DocumentsPdf {
+  file: string
+  /** When it was changed, and its size. */
+  stamp: [number, number]
+  data: string
 }
 
 export interface ToolResult {

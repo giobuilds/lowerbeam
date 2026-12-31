@@ -122,6 +122,15 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       onChanged: (cb) => on('dictation', 'onChanged', cb),
       onText: (cb) => on('dictation', 'onText', cb)
     },
+    documents: {
+      state: () => cmd('documents', 'state', {}),
+      choose: () => cmd('documents', 'choose', {}),
+      forget: () => cmd('documents', 'forget', {}),
+      open: (file) => cmd('documents', 'open', { file }),
+      nextPdf: () => cmd('documents', 'nextPdf', {}),
+      pdfText: (file, stamp, pages, problem) => cmd('documents', 'pdfText', { file, stamp, pages, problem }),
+      onChanged: (cb) => on('documents', 'onChanged', cb)
+    },
     graphics: {
       state: () => cmd('graphics', 'state', {}),
       test: (modelPath) => cmd('graphics', 'test', { modelPath }),

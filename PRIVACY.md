@@ -26,6 +26,15 @@ One switch turns off every request in this table except the links you open and w
 Your models, chats, prompts and projects are never uploaded anywhere by the
 app. Inference happens in the llama.cpp server on your machine.
 
+## Your documents
+
+*Search documents* reads the folder you choose, and nothing outside it. Links in
+it are not followed, and files that look like keys or passwords are left out.
+What it finds goes to the model on your computer and is kept with the chat's
+answer as the names of the documents. From then on, a web search or a page the
+model wants to read in that chat waits until you allow it, and shows what it
+would send. A tool of an MCP server always asks first.
+
 ## The microphone
 
 Lowerbeam uses the microphone only for dictation, and only while its button is
@@ -51,8 +60,9 @@ deleted when you uninstall it.
 
 | Path | What it holds | How to delete it |
 | --- | --- | --- |
-| `settings.json` | Your settings: model folders, MCP server configurations (including any environment values or headers you gave them), the SearXNG URL, prompt presets, the memory notes sent at the start of a chat or coding run, download history, update and retention choices, whether the app's own network requests are switched off, the official llama.cpp build you downloaded (its tag, backend and digest), whether to look once a day for a newer one, the earlier build kept so you can go back, which of integrated graphics and the processor ran a model faster, and the **Local API key in plain text** | About → Data → *Delete all app data* |
+| `settings.json` | Your settings: model folders, MCP server configurations (including any environment values or headers you gave them), the SearXNG URL, the folder for *Search documents*, prompt presets, the memory notes sent at the start of a chat or coding run, download history, update and retention choices, whether the app's own network requests are switched off, the official llama.cpp build you downloaded (its tag, backend and digest), whether to look once a day for a newer one, the earlier build kept so you can go back, which of integrated graphics and the processor ran a model faster, and the **Local API key in plain text** | About → Data → *Delete all app data* |
 | `llama.cpp/` | Official llama.cpp builds downloaded from the Server panel, and a partial download if one was cancelled | *Remove* beside that build, or *Delete all app data* |
+| `documents/` | The text of the PDFs in the folder you chose for *Search documents*, so that they are not read again at each start. Other documents are only held in memory while the app runs. The folder itself is never changed | *Stop using it* under Tools → Search documents, or *Delete all app data* |
 | `speech/` | The speech model for dictation, once you downloaded it, and a partial download if one was cancelled. No recordings | *Delete* under App settings → Dictation, or *Delete all app data* |
 | `profiles.json` | The launch settings that last worked for each model, keyed by file name and size | *Delete all app data*, or *Forget* on a model's profile |
 | `shared-profiles/`, `profile-hashes.json` | Left by version 0.19.0, if you used it: a public catalog of launch settings, and the SHA-256 of model files compared with it. Nothing reads or writes them now | *Delete all app data* |

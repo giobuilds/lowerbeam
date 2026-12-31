@@ -77,6 +77,7 @@ pub struct Runtime {
     pub bench: crate::bench::BenchRunner,
     pub graphics: crate::graphics::Tester,
     pub dictation: Arc<crate::dictation::Dictation>,
+    pub documents: Arc<crate::documents::Documents>,
     /// Chat or coding-edit: Auto speculation follows this until the next task.
     pub speculation_task: Mutex<crate::speculation::Task>,
 }
@@ -159,6 +160,11 @@ impl Runtime {
             offline.clone(),
             packaged,
         ));
+        let app_documents = app.clone();
+        let folder = current["documentsFolder"].as_str().map(PathBuf::from);
+        let documents = crate::documents::Documents::new(data_dir.join("documents"), folder, move |view| {
+            let _ = app_documents.emit("documents:changed", view);
+        });
         let app_dictation = app.clone();
         let dictation = Arc::new(crate::dictation::Dictation::new(data_dir.join("speech"), offline.clone(), move |event| {
             let _ = match event {
@@ -185,6 +191,7 @@ impl Runtime {
             bench: crate::bench::BenchRunner::new(),
             graphics: crate::graphics::Tester::new(),
             dictation,
+            documents,
             speculation_task: Mutex::new(crate::speculation::Task::Chat),
         };
         runtime.slots.sweep(|id| runtime.conversations.get(id).is_some());

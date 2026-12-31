@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { PromptPreset, ToolDefinition } from '@shared/types.js'
 import { DEFAULT_OUTPUT, outputConstraint, type OutputMode } from '@shared/structuredOutput.js'
 import { chosenTools, searchMode, type SearchMode } from '@shared/autoSearch.js'
+import { SEARCH_DOCUMENTS } from '@shared/documents.js'
 import { enabledToolCost, groupChatTools, serverToggleState } from '@shared/chatTools.js'
 import { activeConversation, isStreaming, useChatStore } from '../state/chatStore.js'
 import { useServerStore } from '../state/serverStore.js'
@@ -110,6 +111,13 @@ function ToolToggles({ onConfigure }: { onConfigure: () => void }): React.JSX.El
               onConfigure={onConfigure}
             />
           )
+        )}
+
+        {!tools.some((t) => t.name === SEARCH_DOCUMENTS) && (
+          <p className="pl-5 text-xs text-muted">
+            Search documents{' '}
+            <button type="button" onClick={onConfigure} className="text-[11px] text-accent hover:underline">Choose a folder first</button>
+          </p>
         )}
 
         {grouped.servers.map((server) => {

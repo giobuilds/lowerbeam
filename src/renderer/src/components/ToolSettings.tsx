@@ -5,6 +5,7 @@ import { withServerPlace, withServerTool } from '@shared/chatTools.js'
 import { splitCommand, slug } from '@shared/command.js'
 import { hostOf } from '@shared/url.js'
 import { INHERITED_ENV, envLines, isWebServer, parseEnvLines, unseenPaths } from '@shared/mcpEnv.js'
+import { DocumentsFolder } from './DocumentsFolder.js'
 import { Field, inputClass } from './Field.js'
 
 /**
@@ -88,10 +89,7 @@ function BuiltinTools({ onMemory }: { onMemory: () => void }): React.JSX.Element
               <p className="text-[11px] text-muted">{desc}</p>
             </li>
           ))}
-          <li className="opacity-60">
-            <p className="text-xs text-slate-200">Search documents <span className="text-[11px] text-muted">Coming soon</span></p>
-            <p className="text-[11px] text-muted">Finds passages in a folder you choose</p>
-          </li>
+          <li><DocumentsFolder /></li>
           <li className="flex items-center gap-3 pt-1">
             <div className="min-w-0 flex-1">
               <p className="text-xs text-slate-200">Memory notes</p>

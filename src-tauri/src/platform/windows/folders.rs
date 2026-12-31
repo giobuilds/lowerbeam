@@ -55,6 +55,13 @@ pub fn shown(path: &Path) -> PathBuf {
     plain().unwrap_or_else(|| path.to_path_buf())
 }
 
+/// Whether a file is only a name here, as OneDrive leaves them. Opening one downloads it.
+pub fn only_online(meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN};
+    meta.file_attributes() & (FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN).0 != 0
+}
+
 /// A path inside a project as the app keeps it, with `/` between folders.
 pub fn slashed(path: &str) -> String {
     path.replace('\\', "/")
