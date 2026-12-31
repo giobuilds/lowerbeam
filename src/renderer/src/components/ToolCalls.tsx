@@ -5,7 +5,8 @@ import { mcpDecisions } from '@shared/mcpConfirm.js'
 const LABELS: Record<string, string> = {
   web_search: 'Searched the web',
   fetch_page: 'Read a page',
-  create_file: 'Writing a file'
+  create_file: 'Writing a file',
+  calculate: 'Calculated'
 }
 
 /**
@@ -119,7 +120,7 @@ function formatArgs(argumentsJson: string): string {
 function readQuery(call: ToolCallView): string {
   try {
     const args = JSON.parse(call.argumentsJson) as Record<string, unknown>
-    return String(args['query'] ?? args['url'] ?? args['name'] ?? '')
+    return String(args['query'] ?? args['url'] ?? args['name'] ?? args['expression'] ?? '')
   } catch {
     return ''
   }

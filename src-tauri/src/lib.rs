@@ -2,6 +2,7 @@ mod approval;
 mod atomic;
 mod bench;
 mod bridge;
+mod calculator;
 mod capability;
 mod cli;
 mod chat_stream;
