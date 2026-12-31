@@ -38,6 +38,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Models is one page: the models on this machine and the downloads side by side, then the search for more.
 - Chat greets an empty conversation, and a question you asked sits in a bubble. The message box says *Ask anything*. A model's reasoning is under *Thought*.
 - Coding is now Work. Its modes are *Ask*, *Edit* and *Build*, in place of *Inspect*, *Edit in a copy* and *Edit and run*. What each mode can do is the same. `lowerbeam run --mode` still takes `inspect`, `edit` and `run`.
 - Tools is a page of its own, not a window over the app. It lists the tools that come with Lowerbeam, the ones still to come, the search engine, and the MCP servers.

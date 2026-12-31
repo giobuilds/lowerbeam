@@ -333,7 +333,7 @@ async function firstRun(session, check) {
     Chat: 'Ask something below',
     Work: 'Open folder',
     Server: 'official llama.cpp build',
-    Models: 'Chat-runnable only',
+    Models: 'On this machine',
     Tuning: 'Measures how launch settings affect speed'
   }
   for (const [tab, text] of Object.entries(tabs)) {

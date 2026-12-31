@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { LaunchPanel } from './views/LaunchPanel.js'
 import { LogPane } from './views/LogPane.js'
 import { Chat } from './views/Chat.js'
-import { Downloads } from './views/Downloads.js'
+import { DownloadJobs, Downloads } from './views/Downloads.js'
 import { Tuning } from './views/Tuning.js'
 import { Coding } from './views/Coding.js'
 import { subscribeToMain, useServerStore } from './state/serverStore.js'
@@ -206,9 +206,18 @@ export default function App(): React.JSX.Element {
         {tab === 'chat' ? (
           <Chat onConfigureTools={() => setTab('tools')} />
         ) : tab === 'models' ? (
-          <div className="flex h-full min-h-0">
-            <InstalledModels />
-            <div className="min-w-0 flex-1">
+          <div className="flex h-full min-h-0 flex-col">
+            <header className="border-b border-edge px-5 py-3">
+              <h1 className="text-sm font-semibold">Models</h1>
+              <p className="text-[11px] text-muted">What is on this machine, and what you can download</p>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="grid border-b border-edge lg:grid-cols-2">
+                <InstalledModels />
+                <div className="border-t border-edge lg:border-l lg:border-t-0">
+                  <DownloadJobs />
+                </div>
+              </div>
               <Downloads />
             </div>
           </div>

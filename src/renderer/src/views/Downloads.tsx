@@ -22,16 +22,13 @@ const compact = (n: number): string =>
 export function Downloads(): React.JSX.Element {
   const {
     query, results, searching, expanded, files, filesLoading,
-    fits, fitsLoading, sortBy, onlyFitting, chatOnly, jobs, error
+    fits, fitsLoading, sortBy, onlyFitting, chatOnly, error
   } = useDownloadStore()
   const setQuery = useDownloadStore((s) => s.setQuery)
   const search = useDownloadStore((s) => s.search)
   const expand = useDownloadStore((s) => s.expand)
   const start = useDownloadStore((s) => s.start)
-  const cancel = useDownloadStore((s) => s.cancel)
   const clearError = useDownloadStore((s) => s.clearError)
-  const forget = useDownloadStore((s) => s.forget)
-  const clearFinished = useDownloadStore((s) => s.clearFinished)
   const setSortBy = useDownloadStore((s) => s.setSortBy)
   const setOnlyFitting = useDownloadStore((s) => s.setOnlyFitting)
   const setChatOnly = useDownloadStore((s) => s.setChatOnly)
@@ -45,13 +42,11 @@ export function Downloads(): React.JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const active = jobs.filter((j) => j.state === 'running' || j.state === 'queued')
-  const recent = jobs.filter((j) => j.state !== 'running' && j.state !== 'queued').slice(0, 6)
-
   return (
-    <div className="flex h-full min-h-0">
-      <section className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-2 border-b border-edge px-4 py-2">
+    <div>
+      <section>
+        <h2 className="px-5 pt-4 text-xs font-semibold text-slate-200">Find models</h2>
+        <header className="flex items-center gap-2 px-5 py-2">
           <input
             aria-label="Search Hugging Face"
             value={query}
@@ -90,7 +85,7 @@ export function Downloads(): React.JSX.Element {
           </p>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div>
           {!query && results.length > 0 && (
             <p className="border-b border-edge/60 px-4 py-1.5 text-[11px] text-muted">
               Popular chat models. Search for a name to look through every GGUF, including vision and embeddings.
@@ -203,36 +198,48 @@ export function Downloads(): React.JSX.Element {
           </ul>
         </div>
       </section>
-
-      <aside className="flex w-80 shrink-0 flex-col border-l border-edge bg-panel">
-        <div className="flex items-center gap-2 border-b border-edge px-3 py-2">
-          <h2 className="text-xs font-semibold text-muted">Downloads</h2>
-          {recent.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void clearFinished()}
-              title="Remove finished entries from this list. Downloaded files are not deleted."
-              className="ml-auto text-[11px] text-muted hover:text-accent"
-            >
-              Clear
-            </button>
-          )}
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
-          {active.length === 0 && recent.length === 0 && (
-            <p className="px-1 py-2 text-[11px] text-muted">
-              Nothing downloaded through this app yet.
-            </p>
-          )}
-          {active.map((j) => (
-            <JobRow key={j.id} job={j} onCancel={() => void cancel(j.id)} onForget={() => void forget(j.id)} />
-          ))}
-          {recent.map((j) => (
-            <JobRow key={j.id} job={j} onCancel={() => void cancel(j.id)} onForget={() => void forget(j.id)} />
-          ))}
-        </div>
-      </aside>
     </div>
+  )
+}
+
+/** Downloads in progress, and the ones that just finished. */
+export function DownloadJobs(): React.JSX.Element {
+  const jobs = useDownloadStore((s) => s.jobs)
+  const cancel = useDownloadStore((s) => s.cancel)
+  const forget = useDownloadStore((s) => s.forget)
+  const clearFinished = useDownloadStore((s) => s.clearFinished)
+  const active = jobs.filter((j) => j.state === 'running' || j.state === 'queued')
+  const recent = jobs.filter((j) => j.state !== 'running' && j.state !== 'queued').slice(0, 6)
+
+  return (
+    <section>
+      <div className="flex items-center gap-2 px-5 py-3">
+        <h2 className="text-xs font-semibold text-slate-200">Downloads</h2>
+        {recent.length > 0 && (
+          <button
+            type="button"
+            onClick={() => void clearFinished()}
+            title="Remove finished entries from this list. Downloaded files are not deleted."
+            className="ml-auto text-[11px] text-muted hover:text-accent"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+      <div className="px-3 pb-4">
+        {active.length === 0 && recent.length === 0 && (
+          <p className="px-1 py-2 text-[11px] text-muted">
+            Nothing downloaded through this app yet.
+          </p>
+        )}
+        {active.map((j) => (
+          <JobRow key={j.id} job={j} onCancel={() => void cancel(j.id)} onForget={() => void forget(j.id)} />
+        ))}
+        {recent.map((j) => (
+          <JobRow key={j.id} job={j} onCancel={() => void cancel(j.id)} onForget={() => void forget(j.id)} />
+        ))}
+      </div>
+    </section>
   )
 }
 
