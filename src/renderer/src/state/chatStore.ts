@@ -22,6 +22,7 @@ import {
 import { compactConversation } from '@context/engine.js'
 import { DEFAULT_OUTPUT, outputConstraint, type OutputSetting } from '@shared/structuredOutput.js'
 import { projectConversation } from '@context/project.js'
+import { chatDay } from '@shared/chatDay.js'
 import { declinedMcpCall, isMcpTool, mcpDecisions } from '@shared/mcpConfirm.js'
 import {
   declaredToolsForReply,
@@ -321,6 +322,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       role: 'user',
       content: trimmed,
       ...(images?.length ? { images } : {}),
+      day: chatDay(),
       createdAt: Date.now()
     }
     const withUser: ConversationView = {
@@ -473,7 +475,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const idx = conversation?.messages.findIndex((m) => m.id === id) ?? -1
     if (!conversation || idx < 0) return
     const messages = conversation.messages.slice(0, idx + 1)
-    messages[idx] = { ...messages[idx]!, content }
+    messages[idx] = { ...messages[idx]!, content, day: chatDay() }
     await oneReply(chatId, set, get, async (signal) => {
       put(set, get, withMessages(conversation, messages))
       await untilStopped(persist(chatId, set, get), signal)

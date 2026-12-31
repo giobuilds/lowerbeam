@@ -846,6 +846,8 @@ export interface ChatMessageView {
   content: string
   /** Data URLs for images attached to a user turn. */
   images?: string[]
+  /** The day a user turn was sent, for the model. Not shown. */
+  day?: string
   /** Tool calls the assistant made on this turn, with what came back. */
   toolCalls?: ToolCallView[]
   /** The server's own token counts for the request that produced this turn. */

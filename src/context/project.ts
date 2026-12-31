@@ -79,7 +79,12 @@ export function projectConversation(
   contextPerSlot: number | null = null
 ): ChatTurn[] {
   const turns: ChatTurn[] = []
-  const system = withMemoryPrompt(conversation.systemPrompt, notes)
+  // The day the chat began goes here and never changes, so the start of the
+  // prompt stays cached. With every message instead, a small model reads it out
+  // to someone who said hello, or loses itself in why it was told.
+  let day = conversation.messages.find((m) => m.role === 'user')?.day
+  const began = day ? `This chat began on ${day}.` : ''
+  const system = [withMemoryPrompt(conversation.systemPrompt, notes).trimEnd(), began].filter(Boolean).join('\n\n')
   if (system.trim()) {
     turns.push({ role: 'system', content: system })
   }
@@ -148,8 +153,11 @@ export function projectConversation(
       turns.push({ role: 'assistant', content: [note, m.content].filter(Boolean).join('\n\n') || 'Done.' })
       continue
     }
-    const content = aside && m.role === 'user' ? `${m.content}\n\n${aside}`.trim() : m.content
+    // Only a message of another day than the last one sent says which.
+    const today = m.role === 'user' && m.day && m.day !== day ? `[Today is ${m.day}.]` : ''
+    const content = m.role === 'user' ? [m.content, aside, today].filter(Boolean).join('\n\n') : m.content
     if (m.role === 'user') aside = ''
+    if (today) day = m.day
     turns.push({ role: m.role, content, ...(m.images?.length ? { images: m.images } : {}) })
   }
   return turns

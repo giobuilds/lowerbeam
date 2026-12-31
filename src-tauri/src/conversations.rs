@@ -478,6 +478,9 @@ fn normalize_message(raw: &Value) -> Result<Value, String> {
         }
         out.insert("images".into(), json!(urls));
     }
+    if let Some(day) = obj.get("day").and_then(Value::as_str) {
+        out.insert("day".into(), json!(day));
+    }
     if let Some(Value::Array(calls)) = obj.get("toolCalls") {
         out.insert("toolCalls".into(), Value::Array(calls.clone()));
     }
@@ -767,6 +770,13 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["where"], "message");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_day_a_message_was_sent_is_kept() {
+        let kept = |day: Value| normalize_message(&json!({ "id": "u", "role": "user", "content": "hi", "createdAt": 1, "day": day })).unwrap();
+        assert_eq!(kept(json!("Thursday 31 December 2026, time zone Europe/Lisbon"))["day"], "Thursday 31 December 2026, time zone Europe/Lisbon");
+        assert!(kept(Value::Null).get("day").is_none());
     }
 
     #[test]
