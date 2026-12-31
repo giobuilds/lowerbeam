@@ -338,6 +338,23 @@ mod tests {
         assert!(zones("2026-12-31 15:00", "UTC", "Asia/Kolkata").unwrap().contains("15:00 on Thursday 31 December 2026 in UTC is 20:30 on Thursday 31 December 2026 in Asia/Kolkata (UTC+5:30)"));
     }
 
+    /// Calls a 30B model at 2 bits made, word for word. It fills in zones that
+    /// are not needed.
+    #[test]
+    fn the_calls_of_a_real_model_are_answered() {
+        for (call, said) in [
+            (json!({"start":"2026-12-31","until":"2027-02-14"}), "45 days"),
+            (json!({"start":"now","from":"Europe/London"}), "09:30"),
+            (json!({"start":"2027-01-05 15:00","from":"America/New_York","to":"Europe/London"}), "is 20:00 on Tuesday 5 January 2027"),
+            (json!({"start":"now","from":"Europe/London","to":"Asia/Tokyo"}), "18:30 on Thursday 31 December 2026 in Asia/Tokyo"),
+            (json!({"start":"1990-03-12","from":"Europe/London","to":"Europe/London","until":"2026-12-31"}), "13,443 days"),
+            (json!({"start":"2027-07-04"}), "Sunday"),
+        ] {
+            let line = ask(call.clone());
+            assert!(line.as_ref().is_ok_and(|line| line.contains(said)), "{call}: {line:?}");
+        }
+    }
+
     #[test]
     fn summer_time_counts_where_it_applies() {
         // The United States change three weeks before Europe.

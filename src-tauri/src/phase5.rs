@@ -107,8 +107,7 @@ const NOT_TEXT: &[&str] = &[
     "doc", "docx", "odt", "rtf", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "epub", "png", "jpg", "jpeg", "gif", "webp", "zip", "gz", "tar", "exe",
 ];
 
-/// `create_file`. The file is the call itself, kept in the chat: nothing is
-/// written until the person downloads it.
+/// The answer of a tool that says it in one line.
 fn one_line(name: &str, answer: Result<String, String>) -> Value {
     match answer {
         Ok(line) => json!({ "ok": true, "summary": line, "content": line }),
@@ -116,6 +115,8 @@ fn one_line(name: &str, answer: Result<String, String>) -> Value {
     }
 }
 
+/// `create_file`. The file is the call itself, kept in the chat: nothing is
+/// written until the person downloads it.
 fn create_file(args: &Value) -> Value {
     let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
     let name = name.rsplit(['/', '\\']).next().unwrap_or("");
