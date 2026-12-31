@@ -132,17 +132,9 @@ export function Message({
   }
 
   return (
-    <div className={`group px-6 py-4 ${isUser ? '' : 'bg-panel/40'}`}>
-      <div className="mx-auto flex max-w-3xl gap-3">
-        <span
-          className={`mt-0.5 shrink-0 self-start rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-            isUser ? 'bg-edge text-slate-300' : 'bg-accent/20 text-accent'
-          }`}
-        >
-          {isUser ? 'You' : 'Model'}
-        </span>
-
-        <div className="min-w-0 flex-1">
+    <div className="group px-6 py-3">
+      <div className={`mx-auto flex max-w-3xl ${isUser ? 'justify-end' : ''}`}>
+        <div className={isUser ? 'max-w-[85%] rounded-2xl bg-raised px-3 py-2' : 'min-w-0 flex-1'}>
           {message.reasoning && (
             <div className="mb-2">
               <button
@@ -151,7 +143,7 @@ export function Message({
                 aria-expanded={showReasoning}
                 className="text-[11px] text-muted hover:text-accent"
               >
-                {showReasoning ? 'Hide' : 'Show'} reasoning
+                {showReasoning ? 'Hide thought' : 'Thought'}
               </button>
               {showReasoning && (
                 <pre className="mt-1 whitespace-pre-wrap rounded border border-edge bg-ink/60 p-2 text-[11px] text-muted">
