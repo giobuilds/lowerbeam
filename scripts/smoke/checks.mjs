@@ -316,7 +316,8 @@ export async function scenario(name, create, { settings, prepare, body }) {
   await body(session, check, prepared)
   await check('closes', () => session.close())
   await check('leaves nothing running', async () => {
-    await waitFor('its programs to end', async () => (await session.processes()).length === 0, 5000).catch(async (err) => {
+    // WebView2's helpers have taken more than five seconds on a busy machine.
+    await waitFor('its programs to end', async () => (await session.processes()).length === 0, 10000).catch(async (err) => {
       throw new Error([err.message, ...(await session.processes()).map((p) => p.command)].join('\n       '))
     })
   })
