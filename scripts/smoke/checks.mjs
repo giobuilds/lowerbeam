@@ -222,6 +222,16 @@ export class Page {
     }, label))
   }
 
+  /** Opens a page from the column on the left. The ones beside Chat and Work are behind Settings. */
+  goTo(name) {
+    return waitFor(`the ${name} page`, () => this.run((wanted) => {
+      const buttons = [...document.querySelectorAll('nav[aria-label="Main"] button')]
+      const to = buttons.find((b) => b.textContent.trim().split(',')[0] === wanted)
+      ;(to ?? buttons.find((b) => b.getAttribute('aria-label') === 'Settings'))?.click()
+      return Boolean(to)
+    }, name))
+  }
+
   type(text) {
     return this.run((value) => {
       const area = document.querySelector('textarea')
@@ -390,22 +400,30 @@ async function firstRun(session, check) {
   }
   for (const [tab, text] of Object.entries(tabs)) {
     await check(`paints the ${tab} tab`, async () => {
-      await page.click(tab)
+      await page.goTo(tab)
       await page.shows(text)
     })
   }
   await check('paints the Tools page', async () => {
-    await page.click('Tools')
+    await page.goTo('Tools')
     await page.shows('Tools and MCP servers', 'Search documents', 'Choose folder', 'Library docs', 'Memory notes')
   })
   await check('paints the Settings page', async () => {
-    await page.click('App settings')
+    await page.goTo('Settings')
     await page.shows('Choices for this app, kept on this machine', 'Follow the system', 'About you', 'Offline')
+  })
+  await check('goes back from there to Chat or Work, where it was opened from', async () => {
+    for (const [from, text] of [['Work', 'Open folder'], ['Chat', 'New chat']]) {
+      await page.goTo(from)
+      await page.goTo('Settings')
+      await page.click('Back')
+      await page.shows(text)
+    }
   })
   // Linux is made to refuse it here. On Windows it is off where the version has no sandbox.
   const box = await page.call('coding.sandbox')
   if (!box.ok || session.refuseTheSandbox) await check('says why Build is off', async () => {
-    await page.click('Work')
+    await page.goTo('Work')
     await waitFor('the reason', () => page.run(() => {
       const why = [...document.querySelectorAll('summary')].find((s) => s.textContent.trim() === 'Build is off. Why?')
       why?.click()
@@ -494,9 +512,9 @@ async function chat(session, check, web) {
     await page.click('Not now')
     const speech = await session.folder('Lowerbeam/speech/ggml-org/Qwen3-ASR-0.6B-GGUF')
     for (const file of ['Qwen3-ASR-0.6B-Q8_0.gguf', 'mmproj-Qwen3-ASR-0.6B-Q8_0.gguf']) await writeFile(join(speech, file), 'speech')
-    await page.click('App settings')
+    await page.goTo('Settings')
     await page.shows('Qwen3-ASR 0.6B · 1.0 GB')
-    await page.click('Chat')
+    await page.goTo('Chat')
     await page.type('Listen:')
     await press('Dictate')
     await page.shows('0:01')
@@ -627,11 +645,11 @@ async function chat(session, check, web) {
     must(!not.toolCalls && web.served === 0, not)
   })
   await check('finds a passage in a PDF, and says on which page', async () => {
-    await page.click('Tools')
+    await page.goTo('Tools')
     await page.shows('2 documents.', '1 document cannot be searched')
     await page.run(() => [...document.querySelectorAll('summary')].find((one) => one.textContent.includes('cannot be searched')).click())
     await page.shows('broken.pdf: it is damaged')
-    await page.click('Chat')
+    await page.goTo('Chat')
     await page.run(() => [...document.querySelectorAll('header button')].find((b) => b.textContent.trim() === 'Settings').click())
     await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.startsWith('Search documents')).click())
     await waitFor('the tool to be on', async () => (await page.call('chat.get', id)).tools.includes('search_documents'))
@@ -797,7 +815,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     const added = await waitFor('the server to be added', async () => (await page.call('mcp.list')).configs.find((c) => c.id === 'added'))
     const wanted = box.servers ? { folders: [{ path: '/usr/share', write: false }], internet: false } : undefined
     must(JSON.stringify(added.sandbox) === JSON.stringify(wanted), added)
-    await page.click('Chat')
+    await page.goTo('Chat')
     await page.call('mcp.save', configs)
   })
 
@@ -827,7 +845,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     must(!(await page.call('tools.run', 'mock__echo', { text: 'off' }, true)).ok, 'it ran')
     await press('echo')
     await until('the tool to be back', (_status, _, offered) => offered)
-    await page.click('Chat')
+    await page.goTo('Chat')
   })
 
   await check('says so when an MCP server crashes, and starts it again', async () => {
@@ -960,7 +978,7 @@ async function commands(session, check, web, { run, git, original, note }) {
   })
   await check('undoes a run from Work', async () => {
     await page.call('coding.apply', run, {})
-    await page.click('Work')
+    await page.goTo('Work')
     await page.click('Change the note')
     await page.shows('applied to the project', '+changed by the run')
     await page.click('Undo')
@@ -1014,7 +1032,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('mcp.save', [...configs, server])
     await page.call('server.start', LAUNCH)
     await session.serverReady()
-    await page.click('Work')
+    await page.goTo('Work')
     const asks = async (title) => {
       const { id } = await page.call('coding.start', { projectRoot: session.project, task: `Call asked__say ${title}`, mode: 'inspect' })
       await page.click(`Call asked__say ${title}`)
@@ -1121,7 +1139,7 @@ async function setUpAgain({ page, opened, root }, check) {
   }, name))
   await check('goes through the setup with a model that is here', async () => {
     await page.shows('Ask something below')
-    await page.click('App settings')
+    await page.goTo('Settings')
     await page.click('Run again')
     await page.click('Get started')
     await page.shows('Your computer', 'Test GPU', 'part of the processor')
@@ -1151,7 +1169,7 @@ async function setUpAgain({ page, opened, root }, check) {
     await page.call('graphics.use', 'graphics')
     await page.run(() => void setTimeout(() => location.reload(), 0))
     await delay(500)
-    await page.click('Server')
+    await page.goTo('Server')
     await page.click('Use a matching profile')
     await page.shows('Ryzen 5 5600', '41 tokens a second')
     await picked('Ryzen 5 5600')

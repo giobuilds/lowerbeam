@@ -8,7 +8,7 @@ import { Coding } from './views/Coding.js'
 import { Setup } from './views/Setup.js'
 import { subscribeToMain, useServerStore } from './state/serverStore.js'
 import { useChatStore } from './state/chatStore.js'
-import { subscribeToDownloads, useDownloadStore } from './state/downloadStore.js'
+import { subscribeToDownloads } from './state/downloadStore.js'
 import { subscribeToBench } from './state/benchStore.js'
 import { subscribeToDocuments } from './state/documentsStore.js'
 import { useSetupStore } from './state/setupStore.js'
@@ -21,34 +21,22 @@ import { About } from './components/About.js'
 import { CodingHelp } from './components/CodingHelp.js'
 import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
-import { waitingFor } from '@shared/coding.js'
-import { subscribeToCoding, useCodingStore } from './state/codingStore.js'
+import { subscribeToCoding } from './state/codingStore.js'
 import { isWebUrl } from '@shared/url.js'
-import { servedModel } from '@shared/served.js'
-import { StatusBadge } from './components/StatusBadge.js'
-import { NetworkBadge } from './components/NetworkBadge.js'
+import { Sidebar, type Tab } from './components/Sidebar.js'
 import { InstalledModels } from './components/InstalledModels.js'
-import { fileName } from '@shared/paths.js'
-
-type Tab = 'chat' | 'server' | 'models' | 'tuning' | 'coding' | 'tools' | 'settings'
 
 export default function App(): React.JSX.Element {
   const init = useServerStore((s) => s.init)
   const status = useServerStore((s) => s.status)
-  const vision = useServerStore((s) => servedModel(s.status, s.activeModel)?.modalities?.vision ?? false)
   const setup = useSetupStore((s) => s.open)
   const [tab, setTab] = useState<Tab>('chat')
+  const [back, setBack] = useState<'chat' | 'coding'>('chat')
+  if ((tab === 'chat' || tab === 'coding') && tab !== back) setBack(tab)
   const [showFlags, setShowFlags] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [showCodingHelp, setShowCodingHelp] = useState(false)
   const [heldLink, setHeldLink] = useState<HeldLink | null>(null)
-
-  const activeDownloads = useDownloadStore(
-    (s) => s.jobs.filter((j) => j.state === 'running' || j.state === 'queued').length
-  )
-
-  // One run at a time, so there is at most one question.
-  const codingWaits = useCodingStore((s) => s.runs.some((run) => waitingFor(run, s.events[run.id] ?? []) !== null))
 
   useEffect(() => {
     void init()
@@ -164,72 +152,7 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="flex h-full">
-      <nav aria-label="Main" className="flex w-44 shrink-0 flex-col gap-0.5 border-r border-edge bg-panel p-2">
-        <p className="px-2.5 pb-2 pt-1 text-sm font-semibold">Lowerbeam</p>
-        <NavButton active={tab === 'chat'} onClick={() => setTab('chat')}>
-          Chat
-        </NavButton>
-        <NavButton active={tab === 'coding'} onClick={() => setTab('coding')}>
-          <span className="flex-1">Work</span>
-          {codingWaits && (
-            <span className="rounded-full bg-accent px-1.5 text-[10px] text-on-accent">
-              1<span className="sr-only"> task waiting for you</span>
-            </span>
-          )}
-        </NavButton>
-        <NavButton active={tab === 'server'} onClick={() => setTab('server')}>
-          Server
-        </NavButton>
-        <NavButton active={tab === 'models'} onClick={() => setTab('models')}>
-          <span className="flex-1">Models</span>
-          {activeDownloads > 0 && (
-            <span className="rounded-full bg-accent px-1.5 text-[10px] text-on-accent">
-              {activeDownloads}
-              <span className="sr-only"> {activeDownloads === 1 ? 'download' : 'downloads'} running</span>
-            </span>
-          )}
-        </NavButton>
-        <NavButton active={tab === 'tuning'} onClick={() => setTab('tuning')}>
-          Tuning
-        </NavButton>
-
-        <div className="mt-auto flex flex-col gap-2 border-t border-edge px-1 pt-2 text-[11px] text-muted">
-          {status?.phase === 'ready' && status.config?.modelPath && (
-            <span className="truncate px-1.5" title={status.config.modelPath}>
-              {fileName(status.config.modelPath)}
-            </span>
-          )}
-          {status?.phase === 'ready' && status.router && <ModelPicker />}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <StatusBadge live phase={status?.phase ?? 'stopped'} />
-            {vision && (
-              <span
-                title="This model can read images"
-                className="rounded bg-violet-900/50 px-1.5 py-0.5 text-[10px] text-violet-200"
-              >
-                vision
-              </span>
-            )}
-            <NetworkBadge />
-          </div>
-          <button
-            type="button"
-            onClick={() => setTab('tools')}
-            aria-current={tab === 'tools' ? 'page' : undefined}
-            className={`rounded-md px-2 py-1 text-left text-xs hover:bg-hover hover:text-text ${tab === 'tools' ? 'bg-raised font-semibold text-text' : ''}`}
-          >
-            Tools
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('settings')}
-            aria-current={tab === 'settings' ? 'page' : undefined}
-            className={`rounded-md px-2 py-1 text-left text-xs hover:bg-hover hover:text-text ${tab === 'settings' ? 'bg-raised font-semibold text-text' : ''}`}
-          >
-            App settings
-          </button>
-        </div>
-      </nav>
+      <Sidebar tab={tab} back={back} onOpen={setTab} />
 
       <div className="flex min-w-0 flex-1 flex-col">
       <ErasedBanner />
@@ -238,7 +161,7 @@ export default function App(): React.JSX.Element {
       <main className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1">
         {tab === 'chat' ? (
-          <Chat onConfigureTools={() => setTab('tools')} />
+          <Chat onConfigureTools={() => setTab('tools')} onOpenServer={() => setTab('server')} />
         ) : tab === 'models' ? (
           <div className="flex h-full min-h-0 flex-col">
             <header className="border-b border-edge px-5 py-3">
@@ -286,59 +209,5 @@ export default function App(): React.JSX.Element {
       {dialogs}
       </div>
     </div>
-  )
-}
-
-function NavButton({
-  active,
-  onClick,
-  children
-}: {
-  active: boolean
-  onClick: () => void
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-current={active ? 'page' : undefined}
-      className={`flex items-center rounded-md px-2.5 py-1.5 text-left text-[13px] transition-colors ${
-        active ? 'bg-raised font-semibold text-text' : 'text-muted hover:bg-hover hover:text-text'
-      }`}
-    >
-      {children}
-    </button>
-  )
-}
-
-/**
- * In router mode, which model chat and coding send their requests to. Each
- * is listed with what the router is doing with it; picking one that is not
- * loaded loads it on the next request, and may unload another.
- */
-function ModelPicker(): React.JSX.Element | null {
-  const models = useServerStore((s) => s.status?.router?.models ?? null)
-  const active = useServerStore((s) => servedModel(s.status, s.activeModel)?.id ?? '')
-  const setActiveModel = useServerStore((s) => s.setActiveModel)
-  const generation = models?.filter((m) => !m.embed) ?? null
-  if (!generation || generation.length === 0) return null
-  const label = (state: string): string => (state === 'loaded' ? '' : state === 'loading' ? ' (loading)' : state === 'failed' ? ' (failed)' : ' (not loaded)')
-  const shown = generation.some((m) => m.id === active) ? active : (generation.find((m) => m.state === 'loaded')?.id ?? generation[0]?.id ?? '')
-  return (
-    <select
-      aria-label="Model to send requests to"
-      value={shown}
-      onChange={(e) => setActiveModel(e.target.value)}
-      title="The model chat and coding use. One that is not loaded is loaded on the next request. An embedding model is not listed."
-      className="w-full min-w-0 rounded border border-edge bg-ink px-1.5 py-0.5 text-[11px] text-slate-200"
-    >
-      {generation.map((m) => (
-        <option key={m.id} value={m.id}>
-          {m.id}
-          {label(m.state)}
-        </option>
-      ))}
-    </select>
   )
 }
