@@ -290,7 +290,7 @@ impl Dictation {
     /// Turns the microphone on. What it hears comes as `Event::Text`.
     pub fn start(self: &Arc<Self>, binary: BinaryInfo) -> Result<View, String> {
         if binary.path.is_empty() {
-            return Err("Dictation needs llama.cpp. Choose one under Server first.".into());
+            return Err("Dictation needs llama.cpp. Choose one under Models first.".into());
         }
         let files = self.files().ok_or("Dictation needs its speech model first.")?;
         let talk = Arc::new(Talk::default());

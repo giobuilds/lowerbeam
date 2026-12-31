@@ -214,7 +214,7 @@ pub async fn coding_start(state: State<'_, AppState>, req: Value) -> Result<Valu
         )?;
         let status = runtime.supervisor.status();
         if status.phase != "ready" {
-            return Err("Start a model on the Server tab first: a Work run needs one loaded.".into());
+            return Err("Start a model first: a Work run needs one loaded.".into());
         }
         let port = status.port.ok_or("The server has no port.")?;
         let served = runtime.supervisor.ensure_loaded(req.model.clone())?;
@@ -392,7 +392,7 @@ pub async fn coding_measure(app: AppHandle, model: Option<String>) -> Value {
         from_result((|| {
             let runtime = runtime(&state)?;
             let status = runtime.supervisor.status();
-            let port = status.port.filter(|_| status.phase == "ready").ok_or("Start a model on the Server tab first: a measurement needs one loaded.")?;
+            let port = status.port.filter(|_| status.phase == "ready").ok_or("Start a model first: a measurement needs one loaded.")?;
             let served = crate::capability::served_model(&status, model.as_deref()).ok_or("No model is loaded.")?;
             let config = status.config.clone().ok_or("The launch this model runs under is not known.")?;
             runtime.coding.measure(crate::coding::MeasureOn {

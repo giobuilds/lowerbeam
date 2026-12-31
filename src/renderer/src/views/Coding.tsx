@@ -23,7 +23,7 @@ import { RunCompactions } from '../components/RunCompactions.js'
 import { fileName, shortPath } from '@shared/paths.js'
 
 /** A project conversation is a sequence of independent, journalled runs. */
-export function Coding({ onHelp, onOpenServer, onOpenModels }: { onHelp?: () => void; onOpenServer: () => void; onOpenModels: () => void }): React.JSX.Element {
+export function Coding({ onHelp, onOpenLog, onOpenModels }: { onHelp?: () => void; onOpenLog: () => void; onOpenModels: () => void }): React.JSX.Element {
   const init = useCodingStore((s) => s.init)
   const project = useCodingStore((s) => s.project)
   const runs = useCodingStore((s) => s.runs)
@@ -87,13 +87,13 @@ export function Coding({ onHelp, onOpenServer, onOpenModels }: { onHelp?: () => 
         }} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {active ? active.runs.map((run) => <Run key={run.id} run={run} newest={run.id === latest?.id} />) : <Empty hasProject={Boolean(project)} hasModel={Boolean(modelName)} />}
         </div>
-        <Composer disabled={!project || !modelName} onServer={onOpenServer} onModels={onOpenModels} context={<CodingContextMeter key={latest?.id ?? 'new'} run={latest} currentLimit={window_} />} />
+        <Composer disabled={!project || !modelName} onWhy={onOpenLog} onModels={onOpenModels} context={<CodingContextMeter key={latest?.id ?? 'new'} run={latest} currentLimit={window_} />} />
       </section>
     </div>
   )
 }
 
-function Composer({ disabled: noProjectOrModel, context, onServer, onModels }: { disabled: boolean; context: React.ReactNode; onServer: () => void; onModels: () => void }): React.JSX.Element {
+function Composer({ disabled: noProjectOrModel, context, onWhy, onModels }: { disabled: boolean; context: React.ReactNode; onWhy: () => void; onModels: () => void }): React.JSX.Element {
   const task = useCodingStore((s) => s.task)
   const setTask = useCodingStore((s) => s.setTask)
   const start = useCodingStore((s) => s.start)
@@ -115,7 +115,7 @@ function Composer({ disabled: noProjectOrModel, context, onServer, onModels }: {
   return (
     <div className="px-4 pb-4 pt-2">
       <DictateNote box="work" />
-      <ModelTrouble onServer={onServer} />
+      <ModelTrouble onWhy={onWhy} />
       <MessageBox
         left={
           <>

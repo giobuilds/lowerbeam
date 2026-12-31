@@ -20,7 +20,7 @@ export interface SweepPreset {
 export const PRESETS: SweepPreset[] = [
   {
     id: 'calibrate',
-    label: 'Calibrate this machine',
+    label: 'Calibrate this computer',
     description:
       'Measures generation with everything on the GPU and again with nothing on it. ' +
       'The CPU figure is what decides whether a large mixture-of-experts model is usable, ' +
@@ -35,7 +35,7 @@ export const PRESETS: SweepPreset[] = [
   },
   {
     id: 'kv-cache',
-    label: 'KV cache type',
+    label: 'KV cache',
     description:
       'Quantising the cache frees VRAM for more context — this shows what it costs in speed. ' +
       'Quantised caches require flash attention, so they are measured with it on.',
@@ -43,7 +43,7 @@ export const PRESETS: SweepPreset[] = [
   },
   {
     id: 'gpu-layers',
-    label: 'GPU offload',
+    label: 'Layers on the graphics card',
     description: 'How throughput falls as layers move to the CPU.',
     build: ({ layers }) => {
       const total = layers ?? 32
@@ -53,7 +53,7 @@ export const PRESETS: SweepPreset[] = [
   },
   {
     id: 'threads',
-    label: 'CPU threads',
+    label: 'Processor threads',
     description: 'Only matters when part of the model runs on the CPU.',
     build: ({ cpuThreads }) => ({
       threads: [...new Set([2, Math.max(2, cpuThreads >> 1), cpuThreads])].sort((a, b) => a - b)
@@ -117,7 +117,7 @@ export const useBenchStore = create<BenchState>((set, get) => ({
     const server = useServerStore.getState()
     const modelPath = server.draft.modelPath
     if (!modelPath) {
-      set({ error: 'Choose a model on the Server tab first.' })
+      set({ error: 'Choose a model first.' })
       return
     }
     const model = server.models.find((m) => m.path === modelPath)

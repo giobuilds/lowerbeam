@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useServerStore } from '../state/serverStore.js'
+import { INPUT, LINK, Section } from '../components/page.js'
 import type { LogLine } from '@shared/types.js'
 
 const STREAM_COLOR: Record<LogLine['stream'], string> = {
@@ -8,6 +9,7 @@ const STREAM_COLOR: Record<LogLine['stream'], string> = {
   stdout: 'text-slate-400'
 }
 
+/** What llama-server says. */
 export function LogPane(): React.JSX.Element {
   const logs = useServerStore((s) => s.logs)
   const [filter, setFilter] = useState('')
@@ -36,47 +38,29 @@ export function LogPane(): React.JSX.Element {
   }
 
   return (
-    <section className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b border-edge px-4 py-2">
-        <h2 className="text-sm font-semibold">Server log</h2>
-        <input
-          aria-label="Filter the server log"
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter…"
-          className="w-56 rounded-md border border-field bg-ink px-2 py-1 text-xs outline-none focus:border-accent"
-        />
-        <span className="text-[11px] text-muted">
-          {visible.length.toLocaleString()}
-          {filter ? ` of ${logs.length.toLocaleString()}` : ''} lines
-        </span>
-        {!follow && (
-          <button
-            type="button"
-            onClick={() => setFollow(true)}
-            className="ml-auto rounded border border-edge px-2 py-0.5 text-[11px] hover:border-accent"
-          >
-            Jump to latest
-          </button>
-        )}
-      </header>
-
+    <Section
+      title="Log"
+      aside={
+        <>
+          {!follow && <button type="button" onClick={() => setFollow(true)} className={LINK}>Go to the end</button>}
+          <input aria-label="Filter the log" type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter" className={`${INPUT} h-7 w-44`} />
+        </>
+      }
+    >
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-4 py-2 font-mono text-[12px] leading-[1.5]"
+        tabIndex={0}
+        role="log"
+        aria-label="Log"
+        className="h-64 overflow-y-auto rounded-lg border border-edge bg-ink px-3 py-2 font-mono text-xs leading-[1.5]"
       >
-        {visible.length === 0 ? (
-          <p className="text-muted">No output yet. Launch a model to see llama-server's log.</p>
-        ) : (
-          visible.map((line) => (
-            <div key={line.seq} className={`whitespace-pre-wrap break-all ${STREAM_COLOR[line.stream]}`}>
-              {line.text}
-            </div>
-          ))
-        )}
+        {visible.length === 0 ? <p className="text-muted">Nothing yet.</p> : visible.map((line) => (
+          <div key={line.seq} className={`whitespace-pre-wrap break-all ${STREAM_COLOR[line.stream]}`}>
+            {line.text}
+          </div>
+        ))}
       </div>
-    </section>
+    </Section>
   )
 }

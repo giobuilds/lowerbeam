@@ -2,7 +2,8 @@ import { useEffect } from 'react'
 import { RUNS_ON, testSentence } from '@shared/runsOn.js'
 import type { RunsOn } from '@shared/types.js'
 import { subscribeToGraphics, useGraphicsStore } from '../state/graphicsStore.js'
-import { useServerStore } from '../state/serverStore.js'
+import { chatModels, useServerStore } from '../state/serverStore.js'
+import { BUTTON, Row } from './page.js'
 
 /**
  * Integrated graphics or the processor, where the computer has no graphics
@@ -10,12 +11,10 @@ import { useServerStore } from '../state/serverStore.js'
  */
 export function GraphicsChoice({ disabled }: { disabled: boolean }): React.JSX.Element | null {
   const { view, step, error } = useGraphicsStore()
-  const load = useGraphicsStore((s) => s.load)
-  const test = useGraphicsStore((s) => s.test)
-  const cancel = useGraphicsStore((s) => s.cancel)
-  const use = useGraphicsStore((s) => s.use)
+  const { load, test, cancel, use } = useGraphicsStore.getState()
   const path = useServerStore((s) => s.binary?.path)
-  const modelPath = useServerStore((s) => s.draft.modelPath)
+  // The model last chosen is the one to try it with.
+  const modelPath = useServerStore((s) => s.draft.modelPath || chatModels(s.models)[0]?.path)
 
   useEffect(() => subscribeToGraphics(), [])
   useEffect(() => void load(), [load, path])
@@ -23,36 +22,24 @@ export function GraphicsChoice({ disabled }: { disabled: boolean }): React.JSX.E
   if (!view?.shared) return null
   const testing = step !== null || view.testing
   return (
-    <section className="mt-3 rounded-md border border-edge bg-ink/60 p-3 text-[11px]">
-      <h3 id="runs-on" className="text-xs font-medium text-muted">Run models on</h3>
-      <div role="radiogroup" aria-labelledby="runs-on" className="mt-1.5 flex gap-4 text-xs text-slate-200">
-        {(['graphics', 'processor'] as RunsOn[]).map((choice) => (
-          <label key={choice} className="flex items-center gap-1.5">
-            <input type="radio" name="runs-on" checked={view.uses === choice} disabled={disabled || testing} onChange={() => void use(choice)} />
-            {RUNS_ON[choice]}
-          </label>
-        ))}
-      </div>
-      {view.test && <p className="mt-2 leading-snug text-muted">{testSentence(view.test)}</p>}
-      {error && <p role="alert" className="mt-2 text-rose-300">{error}</p>}
-      <div className="mt-2 flex items-center gap-3">
-        {testing ? (
-          <>
-            <span role="status" className="text-muted">Testing the {RUNS_ON[step ?? 'graphics'].toLowerCase()}…</span>
-            <button type="button" onClick={() => void cancel()} className="text-accent hover:underline">Cancel</button>
-          </>
-        ) : (
-          <button
-            type="button"
-            disabled={disabled || !modelPath}
-            title={disabled ? 'Stop the server first' : modelPath ? undefined : 'Choose a model first'}
-            onClick={() => void test(modelPath)}
-            className="rounded border border-edge px-2 py-0.5 hover:border-accent disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {view.test ? 'Test again' : 'Test which is faster'}
+    <Row
+      label="Run models on"
+      hint={
+        error ? <span role="alert" className="text-rose-300">{error}</span>
+          : testing ? <span role="status">Testing the {RUNS_ON[step ?? 'graphics'].toLowerCase()}…</span>
+            : view.test ? testSentence(view.test) : null
+      }
+    >
+      <select aria-label="Run models on" value={view.uses} disabled={disabled || testing} onChange={(e) => void use(e.target.value as RunsOn)} className="h-8 rounded-md border border-field bg-ink px-2 text-[13px] outline-none focus:border-accent disabled:opacity-50">
+        {(['graphics', 'processor'] as RunsOn[]).map((choice) => <option key={choice} value={choice}>{RUNS_ON[choice]}</option>)}
+      </select>
+      {testing
+        ? <button type="button" onClick={() => void cancel()} className={BUTTON}>Cancel</button>
+        : (
+          <button type="button" disabled={disabled || !modelPath} title={disabled ? 'Stop the model first' : modelPath ? 'Finds out which is faster' : 'Get a model first'} onClick={() => modelPath && void test(modelPath)} className={BUTTON}>
+            {view.test ? 'Test again' : 'Test'}
           </button>
         )}
-      </div>
-    </section>
+    </Row>
   )
 }

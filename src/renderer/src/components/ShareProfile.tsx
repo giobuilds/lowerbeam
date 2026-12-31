@@ -5,6 +5,7 @@ import { profileLines, profileToShare, shareUrl, type SharedProfile } from '@sha
 import type { LaunchProfileView } from '@shared/types.js'
 import { measureSpeed, useServerStore } from '../state/serverStore.js'
 import { readComputer } from '../state/sharedStore.js'
+import { BUTTON } from './page.js'
 import { useDialog } from './useDialog.js'
 
 /** The button that shares a launch that worked, and the window that shows what of it is sent. */
@@ -12,7 +13,7 @@ export function ShareProfile({ launch }: { launch: LaunchProfileView }): React.J
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title="Share these settings and their speed" className="text-[11px] text-muted hover:text-slate-200">
+      <button type="button" onClick={() => setOpen(true)} title="Share these settings and their speed" className={BUTTON}>
         Share
       </button>
       {open && createPortal(<ShareDialog launch={launch} onClose={() => setOpen(false)} />, document.body)}

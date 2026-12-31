@@ -36,23 +36,21 @@ chmod +x Lowerbeam.AppImage
 
 Or install the RPM on Fedora, openSUSE and their relatives, or the `.deb` on Debian and Ubuntu.
 
-llama.cpp is included: a Vulkan build, which also runs without a graphics card. Lowerbeam makes it from llama.cpp's unchanged source, without OpenSSL ([how](scripts/llama-linux.mjs)). If you have a llama.cpp of your own, that one is used, and you can switch under *Server*. There you can also download a newer official build into Lowerbeam's data folder. The official build needs glibc 2.34 or newer and OpenSSL 3, which Arch (`sudo pacman -S openssl-3`) and Fedora 45 (`sudo dnf install openssl3-libs`) no longer install by default. Checking for a newer official build is off until you turn it on.
+llama.cpp is included: a Vulkan build, which also runs without a graphics card. Lowerbeam makes it from llama.cpp's unchanged source, without OpenSSL ([how](scripts/llama-linux.mjs)). If you have a llama.cpp of your own, that one is used, and you can switch under *Models*. There you can also download a newer official build into Lowerbeam's data folder. The official build needs glibc 2.34 or newer and OpenSSL 3, which Arch (`sudo pacman -S openssl-3`) and Fedora 45 (`sudo dnf install openssl3-libs`) no longer install by default. Checking for a newer official build is off until you turn it on.
 
 ## What you get
 
 | Area | What it covers |
 | --- | --- |
 | **Setup** | The first start shows what your computer has, suggests a model that suits it, tries it and starts it. You can skip it |
-| **Server** | Launch llama.cpp, live log, GPU temperature, power, clock and VRAM, crash hints, binary check that actually generates tokens |
 | **Local API** | OpenAI-compatible endpoint for editors and agents. `lowerbeam serve` starts the last launched model with no window |
-| **Models** | Scan GGUF on disk, VRAM estimate (or `--fit`), remembered launch settings |
+| **Models** | The GGUF files on your disk, a Hugging Face search that says what fits before you download, and the llama.cpp that runs them, with its log and the temperature and memory of your graphics card |
+| **Settings for each model** | Fitted to your computer by default, or your own, with an estimate of the graphics memory. What worked is remembered. `llama-bench` finds the fastest |
 | **Chat** | Streaming markdown, files the model writes for you to download, search/export, images, JSON/GBNF constraints, compaction |
 | **Your documents** | Choose a folder and ask about what is in it: PDF, Word, LibreOffice, text and Markdown. The answer says which document and page it is from |
 | **Dictation** | Talk instead of typing, in Chat and Work. A speech model on your own computer writes it down |
-| **Downloads** | Hugging Face search with fit and rough speed before you pull |
 | **Work** | Ask about a project, edit a copy you review and apply, or *Build* with sandboxed commands. It looks up your libraries in the versions you have installed. `lowerbeam run --task "..."` does a run from the terminal |
 | **MCP** | Extra tools from stdin/stdout MCP servers |
-| **Tuning** | `llama-bench` sweep for throughput settings |
 
 ## Requirements
 
@@ -63,8 +61,8 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 | Distro | Ubuntu 24.04, Debian 13, openSUSE Leap 16, or newer; or a current Fedora or Arch. Each release is started on Ubuntu, Debian, Fedora, openSUSE and Arch before it is published |
 | glibc | 2.39 or newer, for every package |
 | llama.cpp | Unified `llama` CLI or `llama-server`, or let Lowerbeam download one |
-| GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU). With integrated graphics only, a short test under *Server* finds out whether they or the processor are faster |
-| Memory | Enough for the model you launch; the Server tab says what fits first |
+| GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU). With integrated graphics only, a short test under *Models* finds out whether they or the processor are faster |
+| Memory | Enough for the model you use; *Models* says what fits before you download |
 
 **For *Build*, and MCP servers in the sandbox**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them everything else still works, and the app says which part is missing.
 

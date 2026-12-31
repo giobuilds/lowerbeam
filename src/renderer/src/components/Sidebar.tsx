@@ -5,12 +5,10 @@ import { ModeSwitch } from './ModeSwitch.js'
 import { ProjectList } from './ProjectList.js'
 import { ICON_BUTTON, LABEL, ROW, row } from './sidebarRow.js'
 
-export type Tab = 'chat' | 'server' | 'models' | 'tuning' | 'coding' | 'tools' | 'settings'
+export type Tab = 'chat' | 'coding' | 'models' | 'tools' | 'settings'
 
 const LIBRARY: [Tab, string, IconName][] = [
   ['models', 'Models', 'models'],
-  ['server', 'Server', 'server'],
-  ['tuning', 'Tuning', 'tuning'],
   ['tools', 'Tools', 'tools'],
   ['settings', 'Settings', 'settings']
 ]

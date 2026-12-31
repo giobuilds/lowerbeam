@@ -394,8 +394,9 @@ async function included(session, check) {
     must(found.path === inside && found.version.includes(`build ${tag.slice(1)}`), `${found.path} ${found.version}`)
     const told = await page.call('official.bundled')
     must(told?.path === inside && !told.only, told)
-    await page.goTo('Server')
+    await page.goTo('Models')
     await page.shows('Included with Lowerbeam')
+    await page.click('llama.cpp options')
     await page.shows('Download official build')
     // An AppImage is in another folder at every start, so it must not be written down.
     await page.call('binary.select', inside)

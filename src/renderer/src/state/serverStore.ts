@@ -354,7 +354,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
   /**
    * Choosing a model applies whatever settings last worked for it. Without this
    * you rediscover the same context and offload limits every time you come back
-   * to a model, which is the pain this app exists to remove.
+   * to a model, which is the pain this app exists to remove. One that has not
+   * worked yet starts from the defaults, not from what the model before it had.
    */
   async selectModel(modelPath) {
     const previous = get().draft.modelPath
@@ -363,7 +364,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     // A vision model without its projector loads as text-only and never says
     // so, so the pairing found on disk is applied unless a profile overrides it.
     const projector = get().models.find((m) => m.path === modelPath)?.projectorPath ?? null
-    set((s) => ({
+    set({
       health: null,
       fit: null,
       profile: null,
@@ -372,8 +373,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
       sharedApplied: false,
       sharedCheck: null,
       projectorChoice: null,
-      draft: { ...s.draft, modelPath, mmprojPath: projector }
-    }))
+      draft: { ...DEFAULT_LAUNCH_CONFIG, modelPath, mmprojPath: projector }
+    })
     void get().refreshPlan()
 
     let profile: LaunchProfileView | null = null
@@ -495,6 +496,8 @@ export const useServerStore = create<ServerState>((set, get) => ({
       set({ busy: false, error: (err as Error).message })
       return
     }
+    // The page of another model was opened meanwhile. What is chosen now is not what was asked for.
+    if (get().draft.modelPath !== path) return set({ busy: false })
     await get().start()
   },
 

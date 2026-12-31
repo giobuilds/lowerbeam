@@ -1,121 +1,99 @@
 import { useState } from 'react'
+import type { ModelEntryView } from '@shared/types.js'
 import { useServerStore } from '../state/serverStore.js'
+import { Icon } from './Icon.js'
+import { ITEM } from './ModelChip.js'
+import { modelTitle } from './modelTitle.js'
+import { BUTTON, IconButton, ROWS, Section } from './page.js'
+import { Popover } from './Popover.js'
+import { UseModel, useServed } from './UseModel.js'
 
-const sizeOf = (bytes: number): string =>
-  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.round(bytes / 1e6)} MB`
+export const sizeOf = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`)
 
-const when = (at: number | null | undefined): string => {
-  if (!at) return 'Not launched'
-  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
-/**
- * Models already on disk.
- *
- * The download search finds new ones. This is the other half: what is taking
- * the space, when it was last launched, and which file name sits in more than
- * one folder. Deleting removes that file. A model the server is using has to
- * be stopped first, and the main process is what enforces that.
- */
-export function InstalledModels(): React.JSX.Element {
+/** The models on this computer. A name opens that model's own page. */
+export function InstalledModels({ onOpen }: { onOpen: (path: string) => void }): React.JSX.Element {
   const models = useServerStore((s) => s.models)
   const loading = useServerStore((s) => s.modelsLoading)
-  const loadModels = useServerStore((s) => s.loadModels)
+  const { loadModels, addModelDir } = useServerStore.getState()
+  const [note, setNote] = useState<{ text: string; failed: boolean } | null>(null)
+
+  // What makes a model see is part of it, and goes with it.
+  const shown = models
+    .filter((model) => !model.isProjector || !models.some((other) => other.projectorPath === model.path))
+    .sort((a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0) || b.fileSize - a.fileSize)
+
+  const openFile = async (): Promise<void> => {
+    const path = await window.llama.dialog.pickModelFile()
+    if (path) onOpen(path)
+  }
+
+  return (
+    <Section
+      title="On this machine"
+      aside={
+        <>
+          {note && <span role={note.failed ? 'alert' : 'status'} className={`min-w-0 truncate text-xs ${note.failed ? 'text-rose-300' : 'text-muted'}`} title={note.text}>{note.text}</span>}
+          <Popover kind="menu" label="Add a model you have" title="Add a model you have" below="right" className="w-44 p-1" button={<Icon name="plus" />} buttonClass="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-text">
+            {(close) => (
+              <>
+                <button type="button" role="menuitem" onClick={() => { close(); void addModelDir() }} className={ITEM}>Add a folder…</button>
+                <button type="button" role="menuitem" onClick={() => { close(); void openFile() }} className={ITEM}>Open a file…</button>
+              </>
+            )}
+          </Popover>
+          <IconButton icon="retry" label="Look again" spin={loading} onClick={() => void loadModels(true)} />
+        </>
+      }
+    >
+      <ul className={ROWS}>
+        {shown.length === 0 && <li className="px-3.5 py-3 text-[13px] text-muted">{loading ? 'Looking…' : 'No models yet.'}</li>}
+        {shown.map((model) => <ModelRow key={model.path} model={model} name={modelTitle(model, shown)} onOpen={() => onOpen(model.path)} onNote={setNote} />)}
+      </ul>
+    </Section>
+  )
+}
+
+function ModelRow({ model, name, onOpen, onNote }: { model: ModelEntryView; name: string; onOpen: () => void; onNote: (note: { text: string; failed: boolean } | null) => void }): React.JSX.Element {
   const removeModel = useServerStore((s) => s.removeModel)
-  const [pending, setPending] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [freedNote, setFreedNote] = useState<string | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
+  const served = useServed(model.path)
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const runs = !model.isProjector && !model.error
 
-  const sorted = [...models].sort((a, b) => b.fileSize - a.fileSize)
-  const total = models.reduce((sum, model) => sum + model.fileSize, 0)
-
-  const remove = async (path: string): Promise<void> => {
-    setBusy(path)
-    setError(null)
-    setFreedNote(null)
+  const remove = async (): Promise<void> => {
+    setBusy(true)
+    onNote(null)
     try {
-      const freed = await removeModel(path)
-      setPending(null)
-      setFreedNote(freed > 0 ? `Freed ${sizeOf(freed)}` : 'Removed the link, the file is kept')
+      const freed = await removeModel(model.path)
+      onNote({ text: freed > 0 ? `${sizeOf(freed)} freed` : 'The link is gone, the file is kept', failed: false })
     } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(null)
+      onNote({ text: (err as Error).message, failed: true })
+      setBusy(false)
+      setAsking(false)
     }
   }
 
   return (
-    <section>
-      <header className="flex items-baseline justify-between gap-2 px-5 py-3">
-        <div>
-          <h2 className="text-xs font-medium text-slate-100">On this machine</h2>
-          <p className="text-[11px] text-muted">
-            {models.length === 0 ? 'No models found' : `${models.length} file${models.length === 1 ? '' : 's'} · ${sizeOf(total)}`}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadModels(true)}
-          className="text-[11px] text-muted hover:text-accent"
-        >
-          {loading ? 'Scanning…' : 'Rescan'}
-        </button>
-      </header>
-
-      {error && (
-        <p className="border-b border-rose-900 bg-rose-950/40 px-3 py-2 text-[11px] text-rose-200">{error}</p>
+    <li className="flex min-h-13 items-center gap-2 px-3.5 py-1.5 text-[13px]">
+      <div className="min-w-0 flex-1" title={model.path}>
+        {runs ? <button type="button" onClick={onOpen} className="block max-w-full truncate text-left font-semibold hover:underline">{name}</button> : <span className="block truncate font-semibold">{name}</span>}
+        <span className="block truncate text-xs text-muted">
+          {[model.isProjector ? 'Lets a model read images' : model.quant, sizeOf(model.fileSize)].filter(Boolean).join(' · ')}
+          {model.error && <span className="text-rose-300" title={model.error}> · Cannot be read</span>}
+          {(model.copies ?? 1) > 1 && <span className="text-amber-200"> · Duplicate</span>}
+        </span>
+      </div>
+      {asking ? (
+        <>
+          <button type="button" disabled={busy} onClick={() => void remove()} className={`${BUTTON} text-rose-300`}>{busy ? 'Deleting…' : `Delete ${sizeOf(model.fileSize)}`}</button>
+          <button type="button" disabled={busy} onClick={() => setAsking(false)} className={BUTTON}>Keep</button>
+        </>
+      ) : (
+        <>
+          {runs && <UseModel path={model.path} />}
+          <IconButton icon="trash" danger label={`Delete ${name}`} title={served ? 'Stop it first' : 'Delete'} disabled={served !== null} onClick={() => setAsking(true)} />
+        </>
       )}
-      {!error && freedNote && (
-        <p className="border-b border-edge px-3 py-2 text-[11px] text-emerald-200">{freedNote}</p>
-      )}
-
-      <ul>
-        {sorted.map((model) => {
-          const folder = model.path.slice(0, model.path.length - model.fileName.length).replace(/[\\/]$/, '')
-          const confirming = pending === model.path
-          return (
-            <li key={model.path} className="border-t border-edge/60 px-5 py-2">
-              <div className="truncate text-sm text-slate-100" title={model.path}>
-                {model.name || model.fileName}
-              </div>
-              <div className="mt-0.5 truncate text-[11px] text-muted" title={folder}>
-                {[model.quant, sizeOf(model.fileSize), when(model.lastUsedAt)].filter(Boolean).join(' · ')}
-              </div>
-              {(model.copies ?? 1) > 1 && (
-                <div className="mt-1 text-[10px] text-amber-200">
-                  Duplicate · {(model.copies ?? 1) - 1} other {(model.copies ?? 1) === 2 ? 'copy' : 'copies'}
-                </div>
-              )}
-              <div className="mt-1.5 flex justify-end">
-                {confirming ? (
-                  <span className="flex gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      disabled={busy === model.path}
-                      onClick={() => void remove(model.path)}
-                      className="text-rose-200 hover:text-rose-100 disabled:opacity-40"
-                    >
-                      {busy === model.path ? 'Deleting…' : model.projectorPath ? 'Delete model and projector' : 'Delete file'}
-                    </button>
-                    <button type="button" onClick={() => setPending(null)} className="text-muted hover:text-slate-200">
-                      Cancel
-                    </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setPending(model.path)}
-                    className="text-[11px] text-muted hover:text-rose-200"
-                  >
-                    Delete
-                  </button>
-                )}
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-    </section>
+    </li>
   )
 }

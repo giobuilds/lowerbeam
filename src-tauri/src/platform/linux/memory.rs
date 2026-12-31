@@ -1,5 +1,5 @@
 //! System memory, from `/proc/meminfo`. A missing reading is 0 rather than an
-//! error, so the Server panel still paints.
+//! error, so the Models page still paints.
 
 use std::fs;
 

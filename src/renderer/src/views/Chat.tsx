@@ -21,7 +21,7 @@ import { servedModel } from '@shared/served.js'
 import { WEB_SEARCH } from '@shared/searchBudget.js'
 import { transcriptThrough } from '@context/verify.js'
 
-export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfigureTools: () => void; onOpenServer: () => void; onOpenModels: () => void }): React.JSX.Element {
+export function Chat({ onConfigureTools, onOpenLog, onOpenModels }: { onConfigureTools: () => void; onOpenLog: () => void; onOpenModels: () => void }): React.JSX.Element {
   const active = useChatStore(activeConversation)
   const streaming = useChatStore((s) => (s.activeId ? isStreaming(s, s.activeId) : false))
   const streamingMessageId = useChatStore((s) =>
@@ -227,7 +227,7 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
 
         <footer className="px-4 pb-4 pt-2">
           <DictateNote box="chat" />
-          <ModelTrouble onServer={onOpenServer} />
+          <ModelTrouble onWhy={onOpenLog} />
           {attachError && (
             <p role="alert"
               onClick={() => setAttachError(null)}

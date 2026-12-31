@@ -493,8 +493,13 @@ if (!onlySandbox)
     await page.call('binary.select', included)
     must(!JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')).binaryPath, 'its path was saved')
 
-    await page.goTo('Server')
-    await waitFor('the Server panel', () => page.evaluate("document.body.innerText.includes('Included with Lowerbeam')"))
+    await page.goTo('Models')
+    // Another llama.cpp of this computer may be the one in use. The included one is among the choices then.
+    await waitFor('the choices of llama.cpp', () => page.evaluate(`(() => {
+      const menu = document.querySelector('[role=menu]')
+      if (!menu) document.querySelector('button[aria-label="llama.cpp options"]')?.click()
+      return Boolean(menu?.innerText.includes('Use my own build')) && document.body.innerText.includes('Included with Lowerbeam')
+    })()`))
     const offered = await page.evaluate("document.body.innerText.includes('Download official build')")
     must(offered === !store, store ? 'the panel offers a download' : 'the panel offers no download')
 

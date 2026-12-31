@@ -208,7 +208,7 @@ export class Page {
     })
   }
 
-  /** Click the button whose text is, or else starts with, or else contains `label`. */
+  /** Click the button whose text is, or else starts with, or else contains `label`. An icon has only its label. */
   click(label) {
     return waitFor(`a “${label}” button`, () => this.run((wanted) => {
       const buttons = [...document.querySelectorAll('button')].filter((b) => !b.disabled)
@@ -216,7 +216,8 @@ export class Page {
       const button =
         buttons.find((b) => text(b) === wanted) ??
         buttons.find((b) => text(b).startsWith(wanted)) ??
-        buttons.find((b) => text(b).includes(wanted))
+        buttons.find((b) => text(b).includes(wanted)) ??
+        buttons.find((b) => b.getAttribute('aria-label') === wanted)
       button?.click()
       return Boolean(button)
     }, label))
@@ -394,9 +395,7 @@ async function firstRun(session, check) {
   const tabs = {
     Chat: 'Brainstorm',
     Work: 'Open folder',
-    Server: included ? 'Included with Lowerbeam' : 'official llama.cpp build',
-    Models: 'On this machine',
-    Tuning: 'Measures how launch settings affect speed'
+    Models: 'No models yet.'
   }
   for (const [tab, text] of Object.entries(tabs)) {
     await check(`paints the ${tab} tab`, async () => {
@@ -404,6 +403,12 @@ async function firstRun(session, check) {
       await page.shows(text)
     })
   }
+  await check('has what runs the models on the Models page, and the rest folded away', async () => {
+    await page.shows('Find models', 'Engine', included ? 'Included with Lowerbeam' : 'official llama.cpp build')
+    must(!(await page.run(() => document.body.innerText.includes('For other programs'))), 'it was open already')
+    await page.click('Advanced')
+    await page.shows('Several models at once', 'For other programs', 'Log')
+  })
   await check('paints the Tools page', async () => {
     await page.goTo('Tools')
     await page.shows('Tools and MCP servers', 'Search documents', 'Choose folder', 'Library docs', 'Memory notes')
@@ -1244,13 +1249,15 @@ async function setUpAgain({ page, opened, root }, check) {
     })
     // An answer asked of the old page would never come.
     await waitFor('the page again', () => page.evaluate('!window.smokeOld && Boolean(document.querySelector("nav[aria-label=Main]"))'))
-    await page.goTo('Server')
+    await page.goTo('Models')
+    await page.click('Lowerbeam test model')
+    await page.shows('tiny.gguf', 'Fit to this computer')
     await page.click('Use a matching profile')
     await page.shows('Ryzen 5 5600', '41 tokens a second')
     await picked('Ryzen 5 5600')
     await page.shows('From a shared profile.')
-    await page.click('Launch')
-    await page.shows('30 tokens a second. The shared profile got 41.')
+    await page.click('Use')
+    await page.shows('Loaded', 'Stop it to change them', '30 tokens a second. The shared profile got 41.')
     const { config } = await page.call('server.status')
     must(config.parallel === 2 && config.cacheTypeK === 'q8_0' && config.contextSize === 512, JSON.stringify(config))
   })

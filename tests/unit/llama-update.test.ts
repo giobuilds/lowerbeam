@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import {
   LLAMA_CHECK_INTERVAL_MS,
-  LLAMA_UPDATE_LABEL,
   checkDue,
   llamaUpdateView,
   newerOfficialBuild,
@@ -22,7 +21,6 @@ const DAY = '2026-10-11T00:00:00.000Z'
 
 console.log('what a newer build is')
 {
-  assert.equal(LLAMA_UPDATE_LABEL, 'Check for newer official llama.cpp builds (once a day)')
   assert.equal(offerSentence('b11430'), 'llama.cpp b11430 is available')
   assert.equal(rollbackSentence('b11429'), 'Go back to b11429')
   assert.equal(tagBuildNumber('b11429'), 11429)

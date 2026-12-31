@@ -1,7 +1,7 @@
 import type { GpuDevice, GpuSensor } from './types.js'
 
 /**
- * Turns kernel and nvidia-smi text into the figures the Server panel shows.
+ * Turns kernel and nvidia-smi text into the figures the Models page shows.
  *
  * `--list-devices` is a name and a VRAM total. Temperature, power and clock
  * come from elsewhere. The PCI ids stay beside the figures so a shared profile

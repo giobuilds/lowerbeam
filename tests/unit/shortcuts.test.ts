@@ -13,6 +13,8 @@ is(press('n', 'KeyN', 'c'), 'chat:new')
 is(press('N', 'KeyN', 'c'), 'chat:new') // caps lock
 is(press('2', 'Digit2', 'c'), 'tab:coding')
 is(press('é', 'Digit2', 'c'), 'tab:coding') // a French keyboard
+is(press('3', 'Digit3', 'c'), 'tab:models')
+is(press('5', 'Digit5', 'c'), 'tab:settings')
 is(press('9', 'Digit9', 'c'), null)
 is(press('0', 'Numpad0', 'c'), 'view:zoom-reset')
 is(press('=', 'Equal', 'c'), 'view:zoom-in')

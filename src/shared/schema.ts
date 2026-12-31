@@ -18,7 +18,7 @@ export const managedBuildSchema = z.object({
 })
 
 /**
- * What the Server panel may ask the main process to download.
+ * What the Models page may ask the main process to download.
  * A URL, a path or an asset name is rejected.
  */
 export const llamaInstallSchema = z
@@ -28,7 +28,7 @@ export const llamaInstallSchema = z
   })
   .strict()
 
-/** The Server panel may turn the daily check on or off. A tag or a URL is rejected. */
+/** The Models page may turn the daily check on or off. A tag or a URL is rejected. */
 export const llamaUpdateSetSchema = z.enum(['on', 'off'])
 
 /** A newer pinned build the main process remembered. The renderer does not send this. */

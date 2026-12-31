@@ -1,20 +1,13 @@
-import type { ModelEntryView, ServerPhase } from '@shared/types.js'
-import { fileName } from '@shared/paths.js'
+import type { ServerPhase } from '@shared/types.js'
 import { modelIdOf, servedModel } from '@shared/served.js'
-import { useChatStore } from '../state/chatStore.js'
-import { useCodingStore } from '../state/codingStore.js'
 import { chatModels, useServerStore } from '../state/serverStore.js'
 import { Icon } from './Icon.js'
+import { modelTitle } from './modelTitle.js'
 import { Popover } from './Popover.js'
+import { useAnswering } from './UseModel.js'
 
 export const ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-text hover:bg-hover focus-visible:bg-hover disabled:opacity-40 disabled:hover:bg-transparent'
 const size = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`)
-
-/** Two files can hold one model. Then its quant tells them apart. */
-const called = (model: ModelEntryView, all: ModelEntryView[]): string => {
-  const name = model.name || modelIdOf(model.path)
-  return all.filter((other) => (other.name || modelIdOf(other.path)) === name).length > 1 ? `${name} ${model.quant ?? fileName(model.path)}` : name
-}
 
 /** The model that answers, in the message box. Picking another one starts it in its place. */
 export function ModelChip({ onModels }: { onModels: () => void }): React.JSX.Element {
@@ -28,15 +21,12 @@ export function ModelChip({ onModels }: { onModels: () => void }): React.JSX.Ele
   const chosen = useServerStore((s) => s.draft.modelPath)
   const busy = useServerStore((s) => s.busy)
   const { runModel, setActiveModel, stop } = useServerStore.getState()
-  // What is being written would be cut off.
-  const chatting = useChatStore((s) => Object.keys(s.streams).length > 0)
-  const working = useCodingStore((s) => s.starting || s.measure?.state === 'running' || s.runs.some((run) => run.outcome === 'running'))
-  const inUse = chatting || working
+  const inUse = useAnswering()
 
   const models = chatModels(library)
   const nameOf = (path: string): string => {
     const known = models.find((model) => model.path === path)
-    return known ? called(known, models) : modelIdOf(path)
+    return known ? modelTitle(known, models) : modelIdOf(path)
   }
   const starting = phase === 'starting' || phase === 'loading' || (busy && phase === 'stopped' && Boolean(chosen))
   const up = phase === 'ready' || phase === 'degraded'
@@ -51,7 +41,7 @@ export function ModelChip({ onModels }: { onModels: () => void }): React.JSX.Ele
     : models.map((model) => {
         const current = up && model.path === running?.modelPath
         return {
-          key: model.path, name: called(model, models), on: current, current, off: !current && (inUse || busy || phase === 'stopping'),
+          key: model.path, name: modelTitle(model, models), on: current, current, off: !current && (inUse || busy || phase === 'stopping'),
           hint: size(model.fileSize), pick: () => { if (!current) void runModel(model.path) }
         }
       })
@@ -110,7 +100,7 @@ export function ModelChip({ onModels }: { onModels: () => void }): React.JSX.Ele
 }
 
 /** Above the message box: that a model could not be started, or stopped by itself. */
-export function ModelTrouble({ onServer }: { onServer: () => void }): React.JSX.Element | null {
+export function ModelTrouble({ onWhy }: { onWhy: () => void }): React.JSX.Element | null {
   const crashed = useServerStore((s) => s.status?.phase === 'crashed')
   const error = useServerStore((s) => s.error)
   const clearError = useServerStore((s) => s.clearError)
@@ -119,7 +109,7 @@ export function ModelTrouble({ onServer }: { onServer: () => void }): React.JSX.
   return (
     <p role="alert" className="mx-auto max-w-3xl pb-2 text-xs text-rose-300">
       {error ?? 'The model stopped by itself.'}{' '}
-      {error ? <button type="button" onClick={clearError} className={link}>Dismiss</button> : <button type="button" onClick={onServer} className={link}>See why</button>}
+      {error ? <button type="button" onClick={clearError} className={link}>Dismiss</button> : <button type="button" onClick={onWhy} className={link}>See why</button>}
     </p>
   )
 }

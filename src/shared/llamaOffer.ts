@@ -1,4 +1,4 @@
-import type { LlamaUpdateView, ManagedBuild } from './types.js'
+import type { BinaryInfo, IncludedLlama, LlamaUpdateView, ManagedBuild } from './types.js'
 
 /**
  * The first-run offer replaces the "not found" notice.
@@ -9,16 +9,17 @@ export function showFirstRunOffer(binaryPath: string): boolean {
   return binaryPath === ''
 }
 
-/** "Lowerbeam-managed · llama serve 0.6.0-dev (build 11429) · Vulkan" */
-export function managedLabel(version: string, kind: string, backend: ManagedBuild['backend']): string {
-  const program = kind === 'llama-server' ? 'llama-server' : 'llama serve'
-  const which = backend === 'cpu' ? 'CPU' : 'Vulkan'
-  return `Lowerbeam-managed · ${program} ${version} · ${which}`
+/** `b13368` out of "1.2.0-dev (build 13368, commit abc)", or all of what a build without a number says. */
+export function buildName(version: string): string {
+  const build = /\bbuild (\d+)/.exec(version)?.[1]
+  return build ? `b${build}` : version
 }
 
-/** "Included with Lowerbeam · llama serve 1.2.0-dev (build 13368)", in the Linux packages and the Microsoft Store version */
-export function bundledLabel(version: string): string {
-  return `Included with Lowerbeam · llama serve ${version}`
+/** Where a build is from: the packages, or a download made here. Null for one of the person's own. */
+export function buildOrigin(build: Pick<BinaryInfo, 'path'>, included: IncludedLlama | null, managed: ManagedBuild | null): string | null {
+  if (build.path === included?.path) return 'Included with Lowerbeam'
+  if (build.path === managed?.path) return `Official, ${managed.backend === 'cpu' ? 'CPU' : 'Vulkan'}`
+  return null
 }
 
 export interface DownloadChoice {
@@ -44,9 +45,6 @@ export function downloadRecovery(message: string, choice: DownloadChoice): {
     cpu: message.includes('No Vulkan GPU') && choice.backend === 'vulkan'
   }
 }
-
-/** The Server panel's checkbox. Off unless the person turns it on. */
-export const LLAMA_UPDATE_LABEL = 'Check for newer official llama.cpp builds (once a day)'
 
 /** How long a successful or failed check waits before asking GitHub again. */
 export const LLAMA_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
@@ -100,7 +98,7 @@ export function rollbackSentence(tag: string): string {
 }
 
 /**
- * What the Server panel may show. An offer is hidden when the check is off,
+ * What the Models page may show. An offer is hidden when the check is off,
  * when the selected binary is not the managed one, or when the pinned tag is
  * not newer. Going back stays available after an update even if the check is
  * then turned off, and is hidden when the person is on a binary they chose.

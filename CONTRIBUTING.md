@@ -16,8 +16,8 @@ a pull request.
   - the model and its quantisation;
   - the steps to reproduce it, what you expected and what happened instead;
   - the server log, if the problem involves the server.
-- **Share a profile.** Start a model and press *Share* on its launch profile, on
-  the Server panel. That adds how it runs on your computer to
+- **Share a profile.** Start a model, open it under *Models* and press
+  *Share*. That adds how it runs on your computer to
   [the public list](https://github.com/giobuilds/lowerbeam-profiles), which
   Lowerbeam shows to people with a computer like yours.
 - **Share a measurement.** Figures from other programs, such as `llama-bench`,
@@ -64,7 +64,7 @@ npm run tauri:dev  # starts the app with renderer hot reload
 
 You do not need a GPU or a model to work on most of the app, but you will
 need a llama.cpp build to try the server. Lowerbeam can download the official
-one for you, in the setup of the first start or under *Server*.
+one for you, in the setup of the first start or under *Models*.
 
 The *edit and run* coding mode and its tests need bubblewrap on Linux. The
 Requirements section of the [README](README.md) explains how to install it

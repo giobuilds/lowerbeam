@@ -1,5 +1,5 @@
 //! System memory, from `GlobalMemoryStatusEx`. A missing reading is 0 rather
-//! than an error, so the Server panel still paints.
+//! than an error, so the Models page still paints.
 
 /// Total physical RAM in bytes.
 pub fn total_ram_bytes() -> u64 {
