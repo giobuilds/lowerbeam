@@ -634,6 +634,8 @@ async function commands(session, check, web, { run, git, original, note }) {
     must(http.ok && http.content.includes('hello over http'), http)
     const stdio = await page.call('tools.run', 'mock__echo', { text: 'over stdio' }, true)
     must(stdio.ok && stdio.content.includes('over stdio'), stdio)
+    const long = await page.call('tools.run', 'mock__echo', { text: 'x'.repeat(7000) }, true)
+    must(long.ok && long.content.length < 6300 && long.content.includes('1000 more characters'), long.content.slice(5990))
   })
 
   await check('switches an MCP server off and on, and removes one', async () => {
