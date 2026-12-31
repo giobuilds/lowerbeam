@@ -54,7 +54,6 @@ for (const off of [
   api.official.onProgress(() => {}),
   api.official.onUpdate(() => {}),
   api.downloads.onChanged(() => {}),
-  api.menu.onAction(() => {}),
   api.models.onMeasureSpeculationProgress(() => {}),
   api.bench.onChanged(() => {}),
   api.update.onChanged(() => {}),

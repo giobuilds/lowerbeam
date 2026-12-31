@@ -3,7 +3,6 @@ import { useCodingStore } from '../state/codingStore.js'
 import { useDownloadStore } from '../state/downloadStore.js'
 import { ChatList } from './ChatList.js'
 import { Icon, type IconName } from './Icon.js'
-import { NetworkBadge } from './NetworkBadge.js'
 import { ProjectList } from './ProjectList.js'
 import { ICON_BUTTON, LABEL, ROW, row } from './sidebarRow.js'
 
@@ -19,9 +18,10 @@ const LIBRARY: [Tab, string, IconName][] = [
 
 /**
  * The one column on the left: Chat or Work, and under it what each of them
- * has. The other pages take its place there, with a way back.
+ * has. The other pages take its place there, with a way back. `foot` is what
+ * the title bar has, in a window where the page does not draw one.
  */
-export function Sidebar({ tab, back, onOpen }: { tab: Tab; back: 'chat' | 'coding'; onOpen: (tab: Tab) => void }): React.JSX.Element {
+export function Sidebar({ tab, back, foot, onOpen }: { tab: Tab; back: 'chat' | 'coding'; foot: React.ReactNode; onOpen: (tab: Tab) => void }): React.JSX.Element {
   // One run at a time, so there is at most one question.
   const waits = useCodingStore((s) => s.runs.some((run) => waitingFor(run, s.events[run.id] ?? []) !== null))
   const downloads = useDownloadStore((s) => s.jobs.filter((job) => job.state === 'running' || job.state === 'queued').length)
@@ -70,7 +70,7 @@ export function Sidebar({ tab, back, onOpen }: { tab: Tab; back: 'chat' | 'codin
         <button type="button" onClick={() => onOpen('settings')} title="Settings" aria-label="Settings" className={ICON_BUTTON}>
           <Icon name="settings" className="size-4.5" />
         </button>
-        <span className="ml-auto min-w-0"><NetworkBadge /></span>
+        {foot && <div className="relative ml-auto flex min-w-0 items-center gap-1">{foot}</div>}
       </div>
     </nav>
   )

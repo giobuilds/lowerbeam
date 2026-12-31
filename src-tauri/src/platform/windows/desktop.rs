@@ -3,6 +3,9 @@
 /// What draws the window.
 pub const WEBVIEW: &str = "WebView2";
 
+/// The page draws the title bar, with the menu in it.
+pub const OWN_TITLE_BAR: bool = true;
+
 /// Open a web address or a folder with whatever the desktop has for it. It
 /// opens anything, programs too, so callers hand it nothing else.
 pub fn open_in_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {

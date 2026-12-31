@@ -20,7 +20,7 @@ import { fileName } from '@shared/paths.js'
 /** Phases in which a new launch must not be attempted. */
 const LIVE_PHASES = new Set(['starting', 'loading', 'ready', 'degraded', 'stopping'])
 
-export function LaunchPanel(): React.JSX.Element {
+export function LaunchPanel({ onFlags }: { onFlags: () => void }): React.JSX.Element {
   const { status, binary, binaries, managed, bundled, devices, draft, busy, error, plan, fit, fitLoading, models } =
     useServerStore()
   const adoptBinaries = useServerStore((s) => s.adoptBinaries)
@@ -285,7 +285,7 @@ export function LaunchPanel(): React.JSX.Element {
         )}
       </div>
 
-      <Field label="Extra flags" hint="Passed through verbatim">
+      <Field label="Extra flags">
         <input
           type="text"
           className={inputClass}
@@ -295,6 +295,9 @@ export function LaunchPanel(): React.JSX.Element {
           onChange={(e) => setDraft({ extraArgs: e.target.value })}
         />
       </Field>
+      <button type="button" onClick={onFlags} className="-mt-2 self-start text-[11px] text-accent hover:underline">
+        See every flag
+      </button>
         </>
       ) : (
         <RouterSetup disabled={live} />

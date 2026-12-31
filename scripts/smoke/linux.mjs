@@ -196,6 +196,7 @@ class Session extends shared.Session {
     const runtime = await session.folder('runtime')
     session.llama = join(session.root, 'llama')
     session.mcp = join(session.root, 'mock-mcp.sh')
+    session.ownTitleBar = false
     await copyFile(join(fixtures, 'fake-llama.sh'), session.llama)
     await copyFile(join(fixtures, 'mock-mcp.sh'), session.mcp)
     await chmod(session.llama, 0o755)

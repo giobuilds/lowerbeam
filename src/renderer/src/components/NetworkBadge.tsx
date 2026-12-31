@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { NetworkView } from '@shared/network.js'
+import { Icon } from './Icon.js'
 
 /**
  * Always visible, so “running locally” is something you can check.
@@ -16,19 +17,20 @@ export function NetworkBadge(): React.JSX.Element {
     return () => stop()
   }, [])
 
-  if (!view) return <span className="inline-block w-12" aria-hidden="true" />
+  if (!view) return <span className="inline-block w-18" aria-hidden="true" />
 
   const label = view.offline ? 'Offline' : view.active.length > 0 ? view.active.join(' · ') : 'Local'
+  // What Offline does not stop is said in Settings, beside its switch.
   const title = view.offline
-    ? 'Offline. Lowerbeam is not checking for updates, downloading, searching, fetching pages, or using MCP servers on the web, and an MCP server in the sandbox has no internet. A link you open, commands in Work that you allowed the network, and an MCP server that runs outside the sandbox, can still reach the internet. Click to allow the app’s own requests again.'
+    ? 'Click to go online'
     : view.active.length > 0
-      ? `Reaching the internet: ${view.active.join(', ')}. Click to stop.`
-      : 'Nothing is leaving this machine. Click to turn Lowerbeam’s own network requests off.'
+      ? 'Using the internet. Click to go offline.'
+      : 'Nothing is leaving this computer. Click to go offline.'
   const look = view.offline
-    ? 'border-edge bg-ink text-slate-200'
+    ? 'border-field bg-raised font-semibold text-amber-300'
     : view.active.length > 0
-      ? 'border-amber-900/60 bg-amber-950/30 text-amber-300'
-      : 'border-transparent text-muted hover:border-edge hover:text-slate-200'
+      ? 'border-edge text-accent hover:bg-hover'
+      : 'border-edge text-muted hover:bg-hover hover:text-text'
 
   return (
     <button
@@ -38,9 +40,10 @@ export function NetworkBadge(): React.JSX.Element {
       onClick={() => {
         void window.llama.network.setOffline(!view.offline).then(setView).catch(() => {})
       }}
-      className={`max-w-64 truncate rounded border px-2 py-0.5 text-[11px] ${look}`}
+      className={`flex h-6.5 max-w-64 min-w-0 items-center gap-1.5 rounded-md border px-2.5 text-xs ${look}`}
     >
-      {label}
+      <Icon name="globe" className="size-3.5" />
+      <span className="truncate">{label}</span>
     </button>
   )
 }

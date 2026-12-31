@@ -1,0 +1,118 @@
+//! The window around the page.
+//!
+//! There is no menu bar. The page has a menu and the shortcuts, and asks here
+//! for what only the window can do.
+
+use serde::Serialize;
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
+
+use crate::AppState;
+
+#[derive(Debug, Serialize)]
+pub struct Frame {
+    /// The page draws the title bar, because the system draws none.
+    pub own: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Minimize,
+    Maximize,
+    Close,
+    Fullscreen,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Reload,
+    Devtools,
+    Quit,
+}
+
+fn named(action: &str) -> Option<Act> {
+    Some(match action {
+        "window:minimize" => Act::Minimize,
+        "window:maximize" => Act::Maximize,
+        "window:close" => Act::Close,
+        "view:fullscreen" => Act::Fullscreen,
+        "view:zoom-in" => Act::ZoomIn,
+        "view:zoom-out" => Act::ZoomOut,
+        "view:zoom-reset" => Act::ZoomReset,
+        "view:reload" => Act::Reload,
+        "view:devtools" => Act::Devtools,
+        "app:quit" => Act::Quit,
+        _ => return None,
+    })
+}
+
+pub fn state<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Frame> {
+    Ok(Frame { own: !window.is_decorated()?, maximized: window.is_maximized()?, fullscreen: window.is_fullscreen()? })
+}
+
+pub fn act<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, action: &str) -> Result<(), String> {
+    let act = named(action).ok_or_else(|| format!("The window cannot do “{action}”."))?;
+    match act {
+        Act::Minimize => window.minimize(),
+        Act::Maximize if window.is_maximized().unwrap_or(false) => window.unmaximize(),
+        Act::Maximize => window.maximize(),
+        Act::Close => window.close(),
+        Act::Fullscreen => window.set_fullscreen(!window.is_fullscreen().unwrap_or(false)),
+        Act::ZoomIn => zoom(app, window, |now| now * 1.1),
+        Act::ZoomOut => zoom(app, window, |now| now / 1.1),
+        Act::ZoomReset => zoom(app, window, |_| 1.0),
+        Act::Reload => window.eval("window.location.reload()"),
+        Act::Devtools => {
+            if window.is_devtools_open() {
+                window.close_devtools();
+            } else {
+                window.open_devtools();
+            }
+            Ok(())
+        }
+        // Exiting raises ExitRequested, which stops the server and the coding runs.
+        Act::Quit => {
+            app.exit(0);
+            Ok(())
+        }
+    }
+    .map_err(|e| e.to_string())
+}
+
+fn zoom<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, next: impl Fn(f64) -> f64) -> tauri::Result<()> {
+    let state = app.state::<AppState>();
+    let factor = {
+        let mut zoom = state.zoom.lock().unwrap_or_else(|e| e.into_inner());
+        *zoom = next(*zoom).clamp(0.5, 3.0);
+        *zoom
+    };
+    window.set_zoom(factor)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_does_what_the_page_names_and_nothing_else() {
+        assert_eq!(named("window:close"), Some(Act::Close));
+        assert_eq!(named("view:fullscreen"), Some(Act::Fullscreen));
+        assert_eq!(named("app:quit"), Some(Act::Quit));
+        // What the page does by itself never comes here.
+        assert_eq!(named("tab:chat"), None);
+        assert_eq!(named(""), None);
+    }
+
+    /// The page's shortcuts are written in TypeScript, and an action that is
+    /// named there and not here would do nothing.
+    #[test]
+    fn every_action_the_page_can_ask_for_is_known() {
+        let source = include_str!("../../src/shared/shortcuts.ts");
+        let list = source.split("WINDOW_ACTS = [").nth(1).and_then(|rest| rest.split(']').next()).expect("the list of actions");
+        let acts: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(acts.len(), 10, "{acts:?}");
+        for act in acts {
+            assert!(named(act).is_some(), "{act}");
+        }
+    }
+}

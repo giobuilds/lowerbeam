@@ -34,7 +34,7 @@ mod local;
 mod logs;
 mod measure;
 mod memory_note;
-mod menu;
+mod frame;
 mod models;
 mod moe_fit;
 mod nav;
@@ -210,6 +210,8 @@ pub fn run() {
             commands::profiles_forget,
             commands::profiles_forget_key,
             commands::app_about,
+            commands::frame_state,
+            commands::frame_act,
             commands::server_status,
             commands::server_start,
             commands::server_start_router,
@@ -339,7 +341,6 @@ pub fn run() {
         ])
         .setup(move |app| {
             instance::bind_app(app.handle().clone());
-            menu::install_menu(app.handle())?;
 
             let config = app
                 .config()
@@ -350,6 +351,7 @@ pub fn run() {
                 .ok_or("tauri.conf.json is missing the main window")?;
 
             let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .decorations(!platform::desktop::OWN_TITLE_BAR)
                 .on_navigation(|url| allow_navigation(url))
                 .on_new_window(|url, _features| {
                     // window.open and target=_blank must not spawn a second
@@ -460,7 +462,7 @@ mod threading_tests {
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
         "coding_cancel_measure", "coding_compact", "coding_decide", "coding_get", "coding_list", "coding_measure_state", "data_erased",
         "dictation_cancel", "dictation_cancel_download", "dictation_download", "dictation_state", "dictation_stop", "documents_state", "downloads_cancel",
-        "downloads_clear_finished", "downloads_forget", "downloads_list", "graphics_cancel", "local_api_get", "local_api_set", "logs_since",
+        "downloads_clear_finished", "downloads_forget", "downloads_list", "frame_act", "frame_state", "graphics_cancel", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_bundled", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
         "profiles_list", "profiles_put",

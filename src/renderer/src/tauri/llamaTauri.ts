@@ -177,8 +177,9 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       list: () => cmd('downloads', 'list', {}),
       onChanged: (cb) => on('downloads', 'onChanged', cb)
     },
-    menu: {
-      onAction: (cb) => on('menu', 'onAction', cb)
+    frame: {
+      state: () => cmd('frame', 'state', {}),
+      act: (action) => cmd('frame', 'act', { action })
     },
     machine: {
       profile: () => cmd('machine', 'profile', {})
