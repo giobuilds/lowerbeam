@@ -143,7 +143,7 @@ export function Message({
   return (
     <div className={`group px-6 pt-2 ${isUser ? '' : 'pb-2'}`}>
       <div className={`mx-auto flex max-w-3xl flex-col ${isUser ? 'items-end' : ''}`}>
-        <div className={isUser ? 'max-w-[75%] rounded-2xl bg-raised px-4 py-2.5' : 'min-w-0'}>
+        <div className={isUser ? 'max-w-[75%] rounded-2xl bg-bubble px-4 py-2.5' : 'min-w-0'}>
           {message.reasoning && (
             <div className="mb-2">
               <button

@@ -34,6 +34,7 @@ export type Act = WindowAct | PageAct
 /** The window, for the title bar the page draws where the system draws none. */
 export interface Frame {
   own: boolean
+  mica: boolean
   maximized: boolean
   fullscreen: boolean
 }

@@ -439,6 +439,9 @@ async function firstRun(session, check) {
     const frame = await page.call('frame.state')
     must(frame.own === session.ownTitleBar, frame)
     must((await page.run(() => Boolean(document.querySelector('[role=banner]')))) === session.ownTitleBar, 'not the bar that was expected')
+    // Mica is there from Windows 11 on, and the page lets it through only there.
+    const shown = await page.run(() => ({ mica: document.documentElement.hasAttribute('data-mica'), paint: getComputedStyle(document.body).backgroundColor }))
+    must(shown.mica === frame.mica && (frame.mica || !shown.paint.includes('/')), { frame, shown })
     if (!session.ownTitleBar) return
     for (const [label, maximized] of [['Maximise', true], ['Restore', false]]) {
       await waitFor(`the ${label} button`, () => page.run((name) => {

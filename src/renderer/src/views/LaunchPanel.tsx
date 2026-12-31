@@ -40,7 +40,7 @@ export function LaunchPanel({ onFlags }: { onFlags: () => void }): React.JSX.Ele
   const moeBlocks = plan?.moeBlocks ?? 0
 
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-edge bg-panel p-4">
+    <aside className="flex w-[380px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-edge bg-column p-4">
       <header className="flex items-center justify-between">
         <h1 className="text-sm font-semibold tracking-wide">Server</h1>
         <StatusBadge phase={phase} />

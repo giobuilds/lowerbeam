@@ -46,7 +46,7 @@ export function Tuning(): React.JSX.Element {
 
   return (
     <div className="flex h-full min-h-0">
-      <aside className="flex w-[340px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-edge bg-panel p-4">
+      <aside className="flex w-[340px] shrink-0 flex-col gap-4 overflow-y-auto border-r border-edge bg-column p-4">
         <header>
           <h1 className="text-sm font-semibold">Tuning</h1>
           <p className="mt-1 text-[11px] leading-snug text-muted">

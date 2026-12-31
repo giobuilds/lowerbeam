@@ -3,6 +3,8 @@
 @theme {
   --color-ink: #0b0d12;
   --color-panel: #12161f;
+  /* The column on the left. */
+  --color-column: var(--color-panel);
   --color-edge: #222836;
   /* The border of anything you type into or pick from: 3:1 against the page, which edge is not. */
   --color-field: #5f6a80;
@@ -10,6 +12,8 @@
   --color-accent: #6ea8fe;
   --color-on-accent: #0b0d12;
   --color-raised: #1c2230;
+  /* Around your own messages. */
+  --color-bubble: #1c2230;
   --color-hover: #171c27;
   --color-text: #e6ebf5;
 }
@@ -108,6 +112,16 @@ h1[tabindex='-1']:focus-visible {
 }
 
 /*
+ * On Windows 11 the page lets through what Windows paints behind it. Someone
+ * who has switched transparency off in Windows, or uses a contrast theme, gets
+ * the plain colours, as on every other system.
+ */
+@media (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
+  :root[data-mica] { --color-column: color-mix(in srgb, var(--color-panel) 60%, transparent); }
+  :root[data-mica] body { background: color-mix(in srgb, var(--color-ink) 65%, transparent); }
+}
+
+/*
  * Dark is the default. Light applies when <html data-theme="light"> is set,
  * which src/theme.ts does from Settings → Appearance (or the desktop, for
  * "Follow the system"). Keying off the attribute rather than the
@@ -136,6 +150,7 @@ h1[tabindex='-1']:focus-visible {
   --color-accent: #1d4f91;
   --color-on-accent: #ffffff;
   --color-raised: #eef1f5;
+  --color-bubble: #e6ebf2;
   --color-hover: #e9edf2;
   --color-text: #1c2430;
 }

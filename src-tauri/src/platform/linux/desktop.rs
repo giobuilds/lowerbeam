@@ -6,6 +6,11 @@ pub const WEBVIEW: &str = "WebKitGTK";
 /// The desktop draws the title bar, each in its own way.
 pub const OWN_TITLE_BAR: bool = false;
 
+/// Nothing is painted behind the page.
+pub fn mica() -> bool {
+    false
+}
+
 /// Open a web address or a folder with whatever the desktop has for it.
 pub fn open_in_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
     use std::process::Stdio;

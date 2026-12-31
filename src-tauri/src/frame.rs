@@ -6,12 +6,15 @@
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
+use crate::platform::desktop::mica;
 use crate::AppState;
 
 #[derive(Debug, Serialize)]
 pub struct Frame {
     /// The page draws the title bar, because the system draws none.
     pub own: bool,
+    /// Windows paints Mica behind the page, where the page lets it through.
+    pub mica: bool,
     pub maximized: bool,
     pub fullscreen: bool,
 }
@@ -47,7 +50,7 @@ fn named(action: &str) -> Option<Act> {
 }
 
 pub fn state<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Frame> {
-    Ok(Frame { own: !window.is_decorated()?, maximized: window.is_maximized()?, fullscreen: window.is_fullscreen()? })
+    Ok(Frame { own: !window.is_decorated()?, mica: mica(), maximized: window.is_maximized()?, fullscreen: window.is_fullscreen()? })
 }
 
 pub fn act<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, action: &str) -> Result<(), String> {

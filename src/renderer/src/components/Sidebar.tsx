@@ -40,7 +40,7 @@ export function Sidebar({ tab, back, foot, onOpen }: { tab: Tab; back: 'chat' | 
   )
 
   return (
-    <nav aria-label="Main" className="flex w-66 shrink-0 flex-col gap-1 border-r border-edge bg-panel p-2.5">
+    <nav aria-label="Main" className="flex w-66 shrink-0 flex-col gap-1 border-r border-edge bg-column p-2.5">
       <div className="flex gap-0.5 rounded-lg bg-hover p-0.75">
         {half('chat', 'Chat', 'chat')}
         {half('coding', 'Work', 'work')}
