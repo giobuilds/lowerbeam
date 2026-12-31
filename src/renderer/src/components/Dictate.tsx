@@ -83,11 +83,7 @@ export function DictateNote({ box }: { box: string }): React.JSX.Element | null 
       className="mx-auto mb-2 max-w-3xl rounded-md border border-edge bg-panel p-3 text-xs outline-none"
     >
       <p className="text-sm font-medium">{view?.ready ? 'Dictation is ready' : 'Talk instead of typing'}</p>
-      <p className="mt-1 leading-relaxed text-muted">
-        {view?.ready
-          ? 'Lowerbeam uses your microphone only while the button is lit. What you say is written into the message box, where you can change it before you send it.'
-          : `Lowerbeam writes down what you say, in 30 languages. For that it needs a speech model, ${view?.model ?? ''}: a download of ${gb(view?.size ?? 0)} from Hugging Face, once. Your voice stays on this computer, and no recording is kept.`}
-      </p>
+      {!view?.ready && !view?.downloading && <p className="mt-1 text-muted">Your voice stays on this computer.</p>}
       {view?.downloading && (
         <div className="mt-3">
           <div role="progressbar" aria-label="Downloading the speech model" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className="h-1.5 overflow-hidden rounded-full bg-edge">
@@ -103,7 +99,7 @@ export function DictateNote({ box }: { box: string }): React.JSX.Element | null 
         ) : view?.downloading ? (
           <button type="button" onClick={cancelDownload} className={`${button} border border-edge hover:border-accent`}>Cancel</button>
         ) : (
-          <button type="button" onClick={() => void download()} className={`${button} bg-accent font-medium text-ink hover:brightness-110`}>
+          <button type="button" title={`${view?.model ?? 'The speech model'}, from Hugging Face`} onClick={() => void download()} className={`${button} bg-accent font-medium text-ink hover:brightness-110`}>
             {view && view.received > 0 ? 'Continue the download' : `Download ${gb(view?.size ?? 0)}`}
           </button>
         )}
