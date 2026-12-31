@@ -1,12 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { useDictationStore } from '../state/dictationStore.js'
+import { Icon } from './Icon.js'
 
 const clock = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 export const gb = (bytes: number): string => (bytes < 1e9 ? `${Math.floor(bytes / 1e6)} MB` : `${(bytes / 1e9).toFixed(1)} GB`)
 
-const MIC = 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3'
-
-/** The microphone beside a message box. It is lit for as long as the microphone is on. */
+/** The microphone in a message box. It is lit for as long as the microphone is on. */
 export function DictateButton({ box, disabled }: { box: string; disabled: boolean }): React.JSX.Element {
   const view = useDictationStore((s) => s.view)
   const mine = useDictationStore((s) => s.box === box)
@@ -27,14 +26,12 @@ export function DictateButton({ box, disabled }: { box: string; disabled: boolea
       title={mine ? `${label}. Esc stops without writing the rest.` : 'Dictate: talk instead of typing'}
       disabled={(disabled && !mine) || elsewhere || writing || opening}
       onClick={() => void toggle(box)}
-      className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-2 text-sm disabled:opacity-40 ${
-        on ? 'border-rose-500 text-rose-200' : 'border-edge text-muted hover:border-accent hover:text-accent'
+      className={`flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-1.5 disabled:opacity-40 ${
+        on ? 'bg-rose-950/40 text-rose-200' : 'text-muted hover:bg-hover hover:text-text'
       }`}
       style={on ? { boxShadow: `0 0 0 ${(1 + (view?.level ?? 0) * 5).toFixed(1)}px rgb(244 63 94 / 0.25)` } : undefined}
     >
-      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
-        <path d={MIC} />
-      </svg>
+      <Icon name="mic" className="size-4.5" />
       {on && <span className="text-xs tabular-nums">{clock(view?.seconds ?? 0)}</span>}
       {writing && <span className="text-xs">Writing…</span>}
     </button>

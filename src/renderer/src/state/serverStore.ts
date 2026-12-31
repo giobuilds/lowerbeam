@@ -114,6 +114,8 @@ interface ServerState {
   pullLogs: () => Promise<void>
   setDraft: (patch: Partial<LaunchConfig>) => void
   start: () => Promise<void>
+  /** Starts this model in place of the one that is running, with the settings known for it. */
+  runModel: (path: string) => Promise<void>
   setLaunchMode: (mode: 'single' | 'router') => void
   toggleRouterModel: (path: string) => void
   toggleEmbed: (path: string) => void
@@ -477,6 +479,25 @@ export const useServerStore = create<ServerState>((set, get) => ({
     }
   },
 
+  async runModel(path) {
+    // One at a time: a second pick would stop what the first is starting.
+    if (get().busy) return
+    set({ error: null })
+    if (get().status?.pid) {
+      await get().stop()
+      if (get().error) return
+    }
+    // Working out its settings can take a moment. Until then it is already on its way.
+    set({ busy: true, launchMode: 'single' })
+    try {
+      await get().selectModel(path)
+    } catch (err) {
+      set({ busy: false, error: (err as Error).message })
+      return
+    }
+    await get().start()
+  },
+
   setLaunchMode(launchMode) {
     set({ launchMode })
     if (launchMode === 'router') void get().refreshRouterPlan()
@@ -563,6 +584,13 @@ export const useServerStore = create<ServerState>((set, get) => ({
     set({ nextQuant: null })
   }
 }))
+
+/** The models to choose from for Chat and Work, the last used first. */
+export function chatModels(models: ModelEntryView[]): ModelEntryView[] {
+  return models
+    .filter((model) => !model.isProjector && !model.error && model.hasChatTemplate)
+    .sort((a, b) => (b.lastUsedAt ?? 0) - (a.lastUsedAt ?? 0) || b.mtimeMs - a.mtimeMs)
+}
 
 /** Offers turned down this session, as `running\noffered`. */
 const dismissedSteps = new Set<string>()

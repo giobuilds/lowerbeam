@@ -465,7 +465,7 @@ await check('opens its window and answers', async () => {
   app.stderr.on('data', (chunk) => (stderr += chunk))
   page = await Page.open(port, app)
   await shared.skipSetup(page)
-  await waitFor('the tabs', () => page.evaluate("['Chat', 'Server', 'Work'].every((tab) => document.body.innerText.includes(tab))"))
+  await waitFor('the window', () => page.evaluate("['Chat', 'Work', 'New chat'].every((tab) => document.body.innerText.includes(tab))"))
   const about = await page.call('app.about')
   must(about.version === version, about)
   await page.call('network.setOffline', true)

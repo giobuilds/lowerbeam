@@ -1,6 +1,6 @@
 import type { ServerPhase } from '@shared/types.js'
 
-export const PHASES: Record<ServerPhase, { label: string; dot: string; text: string }> = {
+const PHASES: Record<ServerPhase, { label: string; dot: string; text: string }> = {
   stopped: { label: 'Stopped', dot: 'bg-slate-500', text: 'text-slate-300' },
   starting: { label: 'Starting', dot: 'bg-amber-400 animate-pulse', text: 'text-amber-200' },
   loading: { label: 'Loading', dot: 'bg-amber-400 animate-pulse', text: 'text-amber-200' },
