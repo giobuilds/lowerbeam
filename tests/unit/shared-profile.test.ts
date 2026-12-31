@@ -144,7 +144,7 @@ assert.deepEqual([fit.modelPath, fit.mmprojPath, fit.autoFit, fit.contextSize, f
 const set = launchFromShared({ ...row, gpuLayers: 20, context: 16384, images: 'processor', speculative: 'draft' }, '/m.gguf', null)
 assert.deepEqual([set.autoFit, set.gpuLayers, set.contextSize, set.mmprojOffload, set.speculative], [false, 20, 16384, false, 'auto'])
 ok('the settings go into the launch, and extra flags do not')
-assert.equal(comparisonLine(41.2, 9.04), 'The shared profile says 41 tokens a second. This computer got 9.')
+assert.equal(comparisonLine(41.2, 9.04), '9 tokens a second. The shared profile got 41.')
 ok('the two speeds are compared in a sentence')
 
 console.log(`\n${n} assertions passed`)

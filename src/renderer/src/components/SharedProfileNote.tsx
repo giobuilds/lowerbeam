@@ -15,7 +15,7 @@ export function SharedProfileNote({ disabled }: { disabled: boolean }): React.JS
       <MatchingProfiles key={model.path} model={model} picked={applied ? shared : null} onPick={take} disabled={disabled} />
       {shared && (
         <p role="status" className="text-[11px] leading-snug text-muted">
-          {applied ? 'These settings are from a shared profile. After the start, Lowerbeam compares the speed.' : 'Changed since you took them from a shared profile.'}
+          {applied ? 'From a shared profile.' : 'From a shared profile, then changed.'}
         </p>
       )}
     </div>

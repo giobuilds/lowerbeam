@@ -12,7 +12,7 @@ export function ShareProfile({ launch }: { launch: LaunchProfileView }): React.J
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title="Share these settings and their speed. You see what is sent first." className="text-[11px] text-muted hover:text-slate-200">
+      <button type="button" onClick={() => setOpen(true)} title="Share these settings and their speed" className="text-[11px] text-muted hover:text-slate-200">
         Share
       </button>
       {open && createPortal(<ShareDialog launch={launch} onClose={() => setOpen(false)} />, document.body)}
@@ -27,8 +27,8 @@ async function toShare(launch: LaunchProfileView): Promise<SharedProfile> {
   const speed = running ? await measureSpeed() : null
   // Settings are remembered by the name and size of a file.
   const bytes = Number(/:(\d+)$/.exec(launch.key)?.[1])
-  if (!running || !binary || !bytes) throw new Error('Start this model first, so that its speed can be measured.')
-  if (!speed) throw new Error('The speed could not be measured. Try again when the model has nothing else to do.')
+  if (!running || !binary || !bytes) throw new Error('Start this model first.')
+  if (!speed) throw new Error('The speed could not be measured. Try again when the model is idle.')
   const [computer, jobs] = await Promise.all([readComputer(), window.llama.downloads.list().catch(() => [])])
   const made = profileToShare(launch, { computer, bytes, repo: repoOf(launch.modelPath, jobs), binary, device: devices[0] ?? null, speed })
   if ('problem' in made) throw new Error(made.problem)
@@ -61,9 +61,6 @@ function ShareDialog({ launch, onClose }: { launch: LaunchProfileView; onClose: 
         className="flex max-h-full w-full max-w-md flex-col rounded-lg border border-edge bg-panel p-4 text-xs text-slate-300"
       >
         <h2 id="share-title" className="text-sm font-semibold text-slate-100">Share this profile</h2>
-        <p className="mt-2 leading-relaxed">
-          It helps people with a computer like yours pick a model.{!error && ' This is everything that is shared:'}
-        </p>
         {profile ? (
           <dl className="mt-3 grid min-h-0 grid-cols-[auto_1fr] gap-x-4 gap-y-1 overflow-y-auto rounded border border-edge bg-ink/60 p-3">
             {profileLines(profile).map(([name, value]) => (
@@ -78,8 +75,7 @@ function ShareDialog({ launch, onClose }: { launch: LaunchProfileView; onClose: 
         )}
         {error && <p role="alert" className="mt-3 text-rose-200">{error}</p>}
         <p className="mt-3 leading-relaxed text-muted">
-          It is posted on GitHub, so you need an account there, and your GitHub name shows on the post. You can still
-          change or cancel it there. The list that Lowerbeam reads has no names in it.
+          This is all that is shared. It is posted on GitHub under your name there.
         </p>
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="rounded border border-edge px-3 py-1 text-muted hover:text-slate-200">

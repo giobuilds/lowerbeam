@@ -26,10 +26,10 @@ export function MatchingProfiles({ model, picked, onPick, disabled }: {
         {open ? 'Hide matching profiles' : 'Use a matching profile'}
       </button>
       {open && error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
-      {open && loading && <p role="status" className="text-xs text-muted">Looking for computers like this one…</p>}
+      {open && loading && <p role="status" className="text-xs text-muted">Looking…</p>}
       {open && !loading && !error && rows.length === 0 && (
         <p role="status" className="text-xs text-muted">
-          {model ? 'Nobody with a computer like this one has shared this model yet.' : 'Nobody with a computer like this one has shared a profile yet.'}
+          None for a computer like this one yet.
         </p>
       )}
       {rows.length > 0 && computer && (
@@ -51,7 +51,7 @@ export function MatchingProfiles({ model, picked, onPick, disabled }: {
       )}
       {open && list && (
         <button type="button" onClick={() => void window.llama.reader.openExternal(PROFILES_PAGE)} className="self-start text-xs text-muted hover:text-accent hover:underline">
-          See all of them on GitHub
+          See all on GitHub
         </button>
       )}
     </div>

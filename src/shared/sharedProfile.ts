@@ -243,5 +243,5 @@ export function launchFromShared(one: SharedProfile, modelPath: string, projecto
 }
 
 export function comparisonLine(said: number, got: number): string {
-  return `The shared profile says ${tokensASecond(said)}. This computer got ${tokensASecond(got).replace(/ tokens.*/, '')}.`
+  return `${tokensASecond(got)}. The shared profile got ${tokensASecond(said).replace(/ tokens.*/, '')}.`
 }

@@ -282,7 +282,7 @@ function DownloadAndTest(): React.JSX.Element | null {
         )}
       </div>
       {pick.kind === 'offer' && pick.shared && stage !== 'passed' && (
-        <p className="text-xs text-muted">With the settings of a computer with {computerTitle(pick.shared)}. It got {tokensASecond(pick.shared.speed)}.</p>
+        <p className="text-xs text-muted">Shared profile: {computerTitle(pick.shared)} · {tokensASecond(pick.shared.speed)}</p>
       )}
       {stage === 'idle' && serving && <p className="text-xs text-muted">The model that is running now is stopped first.</p>}
       {failed && (
