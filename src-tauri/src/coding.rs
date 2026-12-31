@@ -1743,7 +1743,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 if projected > context as f64 * shares.trigger {
                     emit(json!({"type":"snapshot.started","trigger":"occupancy"}));
                     let result = compact(input.base_url, input.api_key, input.model, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
-                    emit(json!({"type":"snapshot","trigger":"occupancy","accepted": result.is_ok(),"reason": result.err()}));
+                    emit(snapshot_event("occupancy", &result));
                     budget = budget.max((budget + 2).min(MAX_ROUNDS + 4));
                     occupancy = None;
                     appended_chars = 0;
@@ -1757,7 +1757,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     emit(json!({"type":"snapshot.started","trigger":"overflow"}));
                     let result = compact(input.base_url, input.api_key, input.model, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
                     let accepted = result.is_ok();
-                    emit(json!({"type":"snapshot","trigger":"overflow","accepted": accepted,"reason": result.err()}));
+                    emit(snapshot_event("overflow", &result));
                     if accepted && !input.abort.load(Ordering::SeqCst) {
                         budget = budget.max((budget + 2).min(MAX_ROUNDS + 4));
                         appended_chars = 0;
@@ -2078,6 +2078,20 @@ fn is_overflow(error: &str) -> bool {
     })
 }
 
+/// What took the place of older turns: the text as the model reads it, and how
+/// many messages it stands for.
+struct Compacted {
+    summary: String,
+    replaced: usize,
+}
+
+fn snapshot_event(trigger: &str, result: &Result<Compacted, String>) -> Value {
+    match result {
+        Ok(done) => json!({"type":"snapshot","trigger":trigger,"accepted":true,"reason":null,"summary":done.summary,"replaced":done.replaced}),
+        Err(reason) => json!({"type":"snapshot","trigger":trigger,"accepted":false,"reason":reason}),
+    }
+}
+
 /// Replace the middle turns with a checked snapshot. On refusal the turns
 /// are left as they were and the reason is returned.
 fn compact(
@@ -2089,7 +2103,7 @@ fn compact(
     previous: &mut Option<crate::snapshot::RunSnapshot>,
     events: &[Value],
     keep_share: f64,
-) -> Result<(), String> {
+) -> Result<Compacted, String> {
     let kept = crate::snapshot::kept_turn_indexes(messages, keep_share);
     if kept.len() == messages.len() {
         return Err("There were no turns to replace.".into());
@@ -2107,12 +2121,13 @@ fn compact(
     let content = response.pointer("/choices/0/message/content").and_then(Value::as_str).unwrap_or("");
     let proposed = serde_json::from_str::<Value>(content).ok().and_then(|value| crate::snapshot::parse(&value));
     let snapshot = crate::snapshot::accept(proposed, previous.as_ref(), events, &replaced)?;
+    let done = Compacted { summary: crate::snapshot::render(&snapshot), replaced: messages.len() - kept.len() };
     let mut next = vec![messages[0].clone(), messages[1].clone()];
-    next.push(json!({ "role": "user", "content": crate::snapshot::render(&snapshot) }));
+    next.push(json!({ "role": "user", "content": done.summary }));
     next.extend(kept[2..].iter().map(|&index| messages[index].clone()));
     *messages = next;
     *previous = Some(snapshot);
-    Ok(())
+    Ok(done)
 }
 
 struct CommandPlace<'a> {
@@ -2865,6 +2880,31 @@ mod tests {
         let note = retried[2]["content"].as_str().unwrap();
         assert!(note.starts_with("Snapshot of this run") && note.contains("Constraints: read only."), "{note}");
         assert_eq!(retried.last(), before.last(), "the newest turn stays verbatim");
+        assert_eq!(snapshots[0]["summary"], retried[2]["content"], "the journal has the text the model was given");
+        assert_eq!(snapshots[0]["replaced"], before.len() - (retried.len() - 1));
+    }
+
+    #[test]
+    fn a_refused_snapshot_is_recorded_with_its_reason_and_no_summary() {
+        let model = scripted_model(Arc::new(move |path, body| {
+            if path == "/props" {
+                return (200, json!({ "default_generation_settings": { "n_ctx": 4096 } }));
+            }
+            if body.get("response_format").is_some() {
+                return (200, json!({ "choices": [{ "message": { "role": "assistant", "content": "not a record" }, "finish_reason": "stop" }] }));
+            }
+            let turns = body["messages"].as_array().map(Vec::len).unwrap_or(0);
+            if turns >= 10 {
+                return (200, answer_reply());
+            }
+            (200, tool_reply(read_call(turns), if turns >= 8 { 3000 } else { 500 }))
+        }));
+        let (run, events) = drive_with("snapshot-refused", "inspect", model, true, |_, _, _| {});
+        assert_eq!(run.answer, "done", "{events:?}");
+        let snapshot = events.iter().find(|e| e["type"] == "snapshot").unwrap();
+        assert_eq!(snapshot["accepted"], false);
+        assert!(snapshot["reason"].as_str().unwrap().contains("shape"), "{snapshot}");
+        assert!(snapshot.get("summary").is_none(), "{snapshot}");
     }
 
     #[test]

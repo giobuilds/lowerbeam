@@ -26,6 +26,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - Each tool of an MCP server has a switch under *Tools*. One that is off is not offered to any model, and the server keeps running.
 - Coding can use MCP servers. Under *Tools* you choose where each one is offered: Chat, *Inspect*, *Edit in a copy*, *Edit and run*. It is only Chat until you choose more. The run pauses before each call, shows what it will send, and goes on when you press *Allow* or *Don’t allow*. A server in the sandbox is started anew for each run and sees the copy of your project, never the project itself, or the project read only in *Inspect*. Calls to it are not asked about when it has no internet and no folder it can change. `lowerbeam run` offers none, as it has no window to ask in.
 - The Linux packages have llama.cpp inside, so nothing has to be downloaded before the first model, and OpenSSL 3 is no longer needed. It is used when you have no llama.cpp of your own. One you chose, downloaded or installed yourself stays in use, and you can switch under *Server*.
+- When a coding run is compacted, the run shows the summary the model was given in place of its earlier messages, also after a restart. If compacting failed, it says why. Runs from before this version say that the summary was not saved.
 
 ### Changed
 
