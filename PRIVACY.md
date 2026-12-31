@@ -35,6 +35,10 @@ answer as the names of the documents. From then on, a web search or a page the
 model wants to read in that chat waits until you allow it, and shows what it
 would send. A tool of an MCP server always asks first.
 
+In Work, *Library docs* reads the packages installed in your project, and those
+of its Rust and Go packages that Cargo and Go keep in your user folder. It
+downloads nothing.
+
 ## The microphone
 
 Lowerbeam uses the microphone only for dictation, and only while its button is

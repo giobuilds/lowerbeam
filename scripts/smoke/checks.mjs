@@ -388,7 +388,7 @@ async function firstRun(session, check) {
   }
   await check('paints the Tools page', async () => {
     await page.click('Tools')
-    await page.shows('Tools and MCP servers', 'Search documents', 'Choose folder', 'Library docs', 'Coming soon', 'Memory notes')
+    await page.shows('Tools and MCP servers', 'Search documents', 'Choose folder', 'Library docs', 'Memory notes')
   })
   await check('paints the Settings page', async () => {
     await page.click('App settings')
@@ -999,6 +999,17 @@ async function commands(session, check, web, { run, git, original, note }) {
       const end = await finish(task)
       must(end.denials > 0 && !end.answer.includes('kept-from-the-model'), end)
     }
+    await page.call('server.stop')
+  })
+  await check('looks up a library in the version that is installed', async () => {
+    const store = await session.folder('project/node_modules/store')
+    await writeFile(join(store, 'package.json'), JSON.stringify({ name: 'store', version: '5.0.8' }))
+    await writeFile(join(store, 'index.d.ts'), '/** Keeps it after a restart. */\nexport declare function persist(name: string): void;\n')
+    await page.call('server.start', LAUNCH)
+    await session.serverReady()
+    const { id } = await page.call('coding.start', { projectRoot: session.project, task: 'Look up store', mode: 'inspect' })
+    const end = await waitFor('it to finish', async () => (await page.call('coding.get', id)).find((event) => event.type === 'run.finished'))
+    must(end.answer.includes('store 5.0.8') && end.answer.includes('// Keeps it after a restart.\nexport declare function persist'), end)
     await page.call('server.stop')
   })
   await check('asks before a coding run calls an MCP server, and does what the person says', async () => {

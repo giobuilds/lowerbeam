@@ -1768,6 +1768,10 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         if input.map.map_tool {
             tools.push(crate::repo_map::tool_definition());
         }
+        let mut libraries = crate::library_docs::LibraryDocs::of(input.project_root);
+        if libraries.is_some() {
+            tools.push(crate::library_docs::definition());
+        }
         // As they are now: a change later would make the server read the whole run again.
         let opened = input.outside.as_ref().map(|outside| {
             let work = crate::sandbox::ServerWork {
@@ -2042,6 +2046,9 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     result
                 } else if name == "repo_map" && input.map.map_tool {
                     let (ok, content) = crate::repo_map::tool(input.grant, &args, &touched);
+                    ToolOut { ok, denied: false, content }
+                } else if let (crate::library_docs::TOOL, Some(libraries)) = (name.as_str(), &mut libraries) {
+                    let (ok, content) = libraries.ask(&args, read_budget(context), input.abort);
                     ToolOut { ok, denied: false, content }
                 } else if let (Some(ways), Some(opened), Some(called)) = (&input.outside, &opened, outside.iter().find(|one| one.tool.name == name)) {
                     let allowed = if called.asks() {

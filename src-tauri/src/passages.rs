@@ -265,6 +265,11 @@ impl Library {
         text.into_iter().flat_map(|text| text.entries.iter().take(most).map(|entry| Found { name: &text.name, piece: &entry.piece })).collect()
     }
 
+    /// The first passages of all, in the order the texts were added.
+    pub fn start(&self, most: usize) -> Vec<Found<'_>> {
+        self.texts.iter().flat_map(|text| text.entries.iter().map(|entry| Found { name: &text.name, piece: &entry.piece })).take(most).collect()
+    }
+
     /// The passages that fit best, best first. `only` keeps it to the texts it is true for.
     pub fn search(&self, question: &str, most: usize, only: impl Fn(&str) -> bool) -> Vec<Found<'_>> {
         let mut asked = words(question);
