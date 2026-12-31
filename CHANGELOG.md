@@ -30,6 +30,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - The network badge shows when Lowerbeam talks to an MCP server on the web, and when an MCP server in the sandbox uses the internet. *Offline* now takes the internet from a sandboxed server that is already running, in Chat and in a coding run. It runs on, and has it back when you turn *Offline* off.
 
+### Fixed
+
+- A model is told everything it needs to call an MCP tool: which values are allowed, what a list holds, and the fields inside an object. Before, it only saw the name, type and description of each top-level argument, and had to guess the rest.
+
 ### Security
 
 - A page the model reads, and a link that opens without asking, can no longer lead to a device on your own network that has a public address, as devices at home often have with IPv6.

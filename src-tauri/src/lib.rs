@@ -63,6 +63,7 @@ mod grant;
 mod mcp;
 mod mcp_http;
 mod mcp_package;
+mod mcp_schema;
 mod work_check;
 mod workspace;
 mod updater;
