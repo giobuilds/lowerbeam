@@ -41,12 +41,16 @@ async function get(url) {
 }
 
 /** The build the latest llama.cpp release points at, as the app itself chooses one. */
-async function pin() {
+export async function recommended() {
   const { assets } = JSON.parse(await get(`${API}/latest`))
   const pointer = must(assets.find((asset) => asset.name === 'nightly-tag.txt'), 'The latest release names no build.')
   const tag = (await get(pointer.browser_download_url)).toString().trim()
   must(/^b\d+$/.test(tag), `${tag} is not a build tag.`)
-  const release = JSON.parse(await get(`${API}/tags/${tag}`))
+  return { tag, release: JSON.parse(await get(`${API}/tags/${tag}`)) }
+}
+
+async function pin() {
+  const { tag, release } = await recommended()
   const name = `llama-${tag}-bin-win-vulkan-x64.zip`
   const asset = must(release.assets.find((item) => item.name === name), `${tag} has no ${name}.`)
   const digest = must(/^sha256:([0-9a-f]{64})$/.exec(asset.digest ?? ''), `${name} has no sha256.`)[1]

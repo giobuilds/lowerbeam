@@ -2,6 +2,7 @@
 # surfaces without waiting for a change.
 #
 #   check            the window's code: types, unit tests, a build, what ships
+#   llama.cpp        the build that goes into the Linux packages
 #   linux            the Rust tests, the packages, and the built app used
 #   distributions    those packages started on each system the README names
 #   windows tests    the Rust tests
@@ -88,6 +89,36 @@ jobs:
       - name: Release notes, as they would be
         if: matrix.node == '24'
         run: node scripts/release.mjs notes "$(node -p "require('./package.json').version")"
+
+  # Built when its pin or its script changes, and kept: main's is there for all.
+  llama:
+    name: llama.cpp
+    needs: paths
+    if: needs.paths.outputs.linux == 'true'
+    # As the packages: it needs a glibc as new as this system's.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+
+      - uses: actions/cache@v5
+        id: kept
+        with:
+          path: out/llama.cpp
+          key: llama-linux-${{ hashFiles('src-tauri/linux/llama.json', 'scripts/llama-linux.mjs') }}
+
+      - name: Install what it is built with
+        if: steps.kept.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential cmake ninja-build libvulkan-dev
+
+      - name: Build it, unless it was kept
+        run: npm run llama:build
 
   linux:
     name: linux
