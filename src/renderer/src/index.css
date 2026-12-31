@@ -8,6 +8,10 @@
   --color-field: #5f6a80;
   --color-muted: #8b97ad;
   --color-accent: #6ea8fe;
+  --color-on-accent: #0b0d12;
+  --color-raised: #1c2230;
+  --color-hover: #171c27;
+  --color-text: #e6ebf5;
 }
 
 html,
@@ -128,6 +132,10 @@ body {
   --color-field: #7d8796;
   --color-muted: #526070;
   --color-accent: #1d4f91;
+  --color-on-accent: #ffffff;
+  --color-raised: #eef1f5;
+  --color-hover: #e9edf2;
+  --color-text: #1c2430;
 }
 
 :root[data-theme='light'] body {
