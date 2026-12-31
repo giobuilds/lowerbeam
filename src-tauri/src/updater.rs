@@ -34,7 +34,12 @@ fn can_check(packaged: bool) -> bool {
 }
 
 pub fn test_feed() -> Option<String> {
-    let raw = std::env::var("LOWERBEAM_UPDATE_URL").ok()?;
+    test_address("LOWERBEAM_UPDATE_URL")
+}
+
+/// An address on this computer that the app's own tests put in place of GitHub's.
+pub fn test_address(variable: &str) -> Option<String> {
+    let raw = std::env::var(variable).ok()?;
     let url = url::Url::parse(&raw).ok()?;
     if url.scheme() != "http" && url.scheme() != "https" {
         return None;

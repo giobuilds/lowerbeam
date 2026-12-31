@@ -384,6 +384,7 @@ export interface SetupView {
   /** Null where the system does not say what its processor is called. */
   processor: string | null
   ramBytes: number
+  system: 'Windows' | 'Linux'
 }
 
 /** Which graphics llama.cpp finds, and whether it uses them or the processor. */

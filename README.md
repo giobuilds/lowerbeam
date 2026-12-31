@@ -13,7 +13,7 @@
 
 Lowerbeam helps you get the most out of local models on an 8 GB card. It sets up the official [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, or uses the one you already have, and gives you one desktop app to pick a model that fits, launch it well, and actually use it.
 
-- **Fits your card.** VRAM and speed estimates before you download, tuned launch settings, and clear reasons when something won't fit.
+- **Fits your card.** VRAM and speed estimates before you download, tuned launch settings, and clear reasons when something won't fit. See how models run on computers like yours, and share how they run on yours.
 - **Ready in five minutes.** llama.cpp is included, or it uses the one you have. No terminal needed.
 - **Chat, tools and coding.** Chat with compaction for long conversations, web tools, MCP servers, and a coding mode that only ever edits a copy of your project.
 - **Yours.** Everything runs locally, with no telemetry.

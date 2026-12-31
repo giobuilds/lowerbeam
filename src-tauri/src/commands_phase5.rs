@@ -2,7 +2,9 @@
 
 use crate::commands::{blocking, err, off_runtime, ok};
 use crate::mcp::{parse_configs, McpPlace, ToolResult};
+use crate::network::NetReason;
 use crate::phase5;
+use crate::shared_profiles;
 use crate::AppState;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, State};
@@ -784,14 +786,11 @@ pub async fn models_measure_speculation(app: AppHandle, config: Value) -> Value 
 }
 
 #[tauri::command(async)]
-pub fn profiles_shared(state: State<AppState>, model_path: String) -> Value {
-    if state.profiles.get(&model_path).is_some() {
-        return ok(Value::Null);
-    }
-    if state.network.is_offline() {
-        return ok(Value::Null);
-    }
-    ok(Value::Null)
+pub async fn profiles_shared(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(state.network.hold(NetReason::Profiles).and_then(|_shown| shared_profiles::fetch(&shared_profiles::address())))
+    })
+    .await
 }
 
 #[tauri::command(async)]

@@ -218,6 +218,7 @@ class Session extends shared.Session {
       DBUS_SESSION_BUS_ADDRESS: await firstLine(dbus, dbus.stdout, 'dbus-daemon'),
       LOWERBEAM_DATA_DIR: session.data,
       LOWERBEAM_UPDATE_URL: `${web.url}/feed`,
+      LOWERBEAM_PROFILES_URL: `${web.url}/profiles`,
       XDG_CONFIG_HOME: join(home, '.config'),
       XDG_DATA_HOME: join(home, '.local/share'),
       XDG_CACHE_HOME: join(home, '.cache'),

@@ -1,13 +1,15 @@
 import { useEffect, useRef } from 'react'
 import { RUNS_ON } from '@shared/runsOn.js'
+import { computerTitle, tokensASecond } from '@shared/sharedProfile.js'
 import { alreadyHere, gigabytes, installedGb, starters, type Offer } from '@shared/starterModels.js'
+import { MatchingProfiles } from '../components/MatchingProfiles.js'
 import { NetworkBadge } from '../components/NetworkBadge.js'
 import { IncludedBuild, OfficialBuild } from '../components/OfficialBuild.js'
 import { SetupIcon, type SetupIconName } from '../components/SetupIcon.js'
 import { useDownloadStore } from '../state/downloadStore.js'
 import { subscribeToGraphics, useGraphicsStore } from '../state/graphicsStore.js'
 import { useServerStore } from '../state/serverStore.js'
-import { computerOf, jobsOf, modelsHere, pickId, pickName, STEPS, useSetupStore, type Choice, type Step } from '../state/setupStore.js'
+import { choiceOf, computerOf, jobsOf, modelsHere, pickId, pickName, STEPS, useSetupStore, type Choice, type Step } from '../state/setupStore.js'
 
 const ART: Record<Step, SetupIconName> = { welcome: 'logo', computer: 'processor', model: 'model', test: 'download', ready: 'logo' }
 
@@ -179,9 +181,11 @@ function PickModel({ onMore }: { onMore: () => void }): React.JSX.Element {
   const offers = starters(computer)
   const here = modelsHere(models, computer)
   const first = offers[0]!
+  // What the graphics are can become known after this page was opened, and the offers change with it.
+  const gone = pick?.kind === 'offer' && !pick.shared && !offers.some((offer) => offer.file === pick.offer.file)
   useEffect(() => {
-    if (!useSetupStore.getState().pick) choose({ kind: 'offer', offer: first })
-  }, [choose, first])
+    if (!pick || gone) choose({ kind: 'offer', offer: first })
+  }, [choose, first, pick, gone])
 
   const row = (choice: Choice, about: string): React.JSX.Element => {
     const id = pickId(choice)
@@ -206,6 +210,7 @@ function PickModel({ onMore }: { onMore: () => void }): React.JSX.Element {
         {here.length > 0 && <p className="mt-2 text-xs text-muted">Already on this computer</p>}
         {here.map((model) => row({ kind: 'mine', model }, [model.quant, gigabytes(model.fileSize)].filter(Boolean).join(' · ')))}
       </fieldset>
+      <MatchingProfiles picked={pick?.kind === 'offer' ? (pick.shared ?? null) : null} onPick={(profile) => choose(choiceOf(profile))} />
       <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-accent">
         <button type="button" onClick={() => void addModelDir()} className="hover:underline">Use a folder of models…</button>
         <button type="button" onClick={onMore} className="hover:underline">Look for another one</button>
@@ -272,10 +277,13 @@ function DownloadAndTest(): React.JSX.Element | null {
             {stage === 'download' && 'Waiting for the download'}
             {stage === 'compare' && `Testing which is faster: ${RUNS_ON[testing ?? 'graphics'].toLowerCase()}. This can take a few minutes.`}
             {stage === 'start' && (loading ? `Starting the model: ${loading}` : 'Starting the model')}
-            {stage === 'passed' && ['Test passed', perSecond(speed), runsOn && RUNS_ON[runsOn].toLowerCase()].filter(Boolean).join(' · ')}
+            {stage === 'passed' && ['Test passed', speed && tokensASecond(speed), runsOn && RUNS_ON[runsOn].toLowerCase()].filter(Boolean).join(' · ')}
           </span>
         )}
       </div>
+      {pick.kind === 'offer' && pick.shared && stage !== 'passed' && (
+        <p className="text-xs text-muted">With the settings of a computer with {computerTitle(pick.shared)}. It got {tokensASecond(pick.shared.speed)}.</p>
+      )}
       {stage === 'idle' && serving && <p className="text-xs text-muted">The model that is running now is stopped first.</p>}
       {failed && (
         <p role="alert" className="rounded-md border border-rose-900 bg-rose-950/40 px-3 py-2 text-[13px] text-rose-200">
@@ -285,8 +293,6 @@ function DownloadAndTest(): React.JSX.Element | null {
     </>
   )
 }
-
-const perSecond = (speed: number | null): string | null => (speed ? `${speed < 10 ? speed.toFixed(1) : Math.round(speed)} tokens a second` : null)
 
 function Ready({ onLeave }: { onLeave: (to: 'chat' | 'coding') => void }): React.JSX.Element {
   const pick = useSetupStore((s) => s.pick)

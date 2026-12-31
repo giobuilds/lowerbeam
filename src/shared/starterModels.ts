@@ -29,6 +29,9 @@ const CODER = starter('Qwen3-Coder 30B-A3B', CODER_REPO, 'Qwen3-Coder-30B-A3B-In
 /** For the cards moeFit.ts gives this quant. */
 const CODER_SMALL = starter('Qwen3-Coder 30B-A3B', CODER_REPO, 'Qwen3-Coder-30B-A3B-Instruct-UD-IQ2_M.gguf', 10_837_007_520)
 
+/** All of them, whichever computer they are for. */
+export const STARTERS: readonly Starter[] = [QWEN_9B, QWEN_4B, QWEN_2B, GEMMA_E4B, GEMMA_E2B, CODER, CODER_SMALL]
+
 export interface Computer {
   /** Memory of a graphics card of its own. Null without one: integrated graphics use the computer's. */
   cardMiB: number | null

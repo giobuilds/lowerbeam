@@ -65,6 +65,7 @@ mod quit;
 mod runtime;
 mod settings;
 mod setup;
+mod shared_profiles;
 mod supervisor;
 mod types;
 mod vram_planner;
@@ -462,7 +463,7 @@ mod threading_tests {
         "downloads_clear_finished", "downloads_forget", "downloads_list", "graphics_cancel", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_bundled", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
-        "profiles_list", "profiles_put", "profiles_shared",
+        "profiles_list", "profiles_put",
         "reader_open_external", "search_get_backend",
         "search_set_backend", "server_status", "settings_get", "settings_memory", "settings_patch", "settings_set_memory",
         "settings_set_theme", "settings_theme", "setup_done", "shell_info", "tools_list", "update_state",
@@ -533,6 +534,9 @@ mod threading_tests {
 
         let feed = json_server(r#"{"tag_name":"v9.9.9"}"#);
         assert_eq!(as_a_command_does(move || crate::updater::fetch_latest(&feed)).unwrap()["tag_name"], "v9.9.9");
+
+        let list = json_server(r#"{"profiles":[1]}"#);
+        assert_eq!(as_a_command_does(move || crate::shared_profiles::fetch(&list)).unwrap()["profiles"][0], 1);
 
         let github = json_server(r#"{"assets":[]}"#);
         let resolved = as_a_command_does(move || {

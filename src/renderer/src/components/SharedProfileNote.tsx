@@ -1,27 +1,23 @@
 import { useServerStore } from '../state/serverStore.js'
+import { MatchingProfiles } from './MatchingProfiles.js'
 
-/**
- * A shared profile is a starting point, or only a suggestion.
- * It is hidden once this machine has its own measurement. That measurement
- * is the emerald badge beside this note.
- */
-export function SharedProfileNote(): React.JSX.Element | null {
+/** What others run a model with, until it has started here: what worked on this computer counts more. */
+export function SharedProfileNote({ disabled }: { disabled: boolean }): React.JSX.Element | null {
   const shared = useServerStore((s) => s.shared)
   const applied = useServerStore((s) => s.sharedApplied)
   const profile = useServerStore((s) => s.profile)
-  if (!shared || profile) return null
-  const edited = shared.kind !== 'loose' && !applied
+  const take = useServerStore((s) => s.takeShared)
+  const model = useServerStore((s) => s.models.find((one) => one.path === s.draft.modelPath))
+  if (!model || profile) return null
 
   return (
-    <div className="rounded-md border border-edge bg-ink/60 p-2.5">
-      <p className="text-[11px] font-medium leading-snug text-slate-200">
-        {shared.summary}
-        {edited ? ' Edited since.' : ''}
-      </p>
-      {shared.buildWarning && (
-        <p className="mt-0.5 text-[11px] leading-snug text-amber-300">{shared.buildWarning}</p>
+    <div className="flex flex-col gap-1.5">
+      <MatchingProfiles key={model.path} model={model} picked={applied ? shared : null} onPick={take} disabled={disabled} />
+      {shared && (
+        <p role="status" className="text-[11px] leading-snug text-muted">
+          {applied ? 'These settings are from a shared profile. After the start, Lowerbeam compares the speed.' : 'Changed since you took them from a shared profile.'}
+        </p>
       )}
-      {shared.driverNote && <p className="mt-0.5 text-[11px] leading-snug text-muted">{shared.driverNote}</p>}
     </div>
   )
 }
