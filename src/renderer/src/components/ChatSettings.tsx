@@ -59,7 +59,8 @@ function ToolToggles({ onConfigure }: { onConfigure: () => void }): React.JSX.El
   const toggle = useChatStore((s) => s.toggleTool)
   const toggleServer = useChatStore((s) => s.toggleServer)
   const streaming = useChatStore((s) => (s.activeId ? isStreaming(s, s.activeId) : false))
-  const canCall = useServerStore((s) => servedModel(s.status, s.activeModel)?.supportsTools ?? false)
+  // Said of a model that runs. With none, there is nothing to say yet.
+  const cannotCall = useServerStore((s) => servedModel(s.status, s.activeModel)?.supportsTools === false)
   const serverNames = useMcpServerNames()
   const [openServers, setOpenServers] = useState<Record<string, boolean>>({})
   if (tools.length === 0) return null
@@ -85,7 +86,7 @@ function ToolToggles({ onConfigure }: { onConfigure: () => void }): React.JSX.El
         </button>
       </div>
 
-      {!canCall && (
+      {cannotCall && (
         <p className="mt-1 text-[11px] text-amber-300">
           The running model does not support tool calls, so these will be ignored.
         </p>
@@ -308,7 +309,7 @@ export function ChatSettings({
   const s = active.settings
 
   return (
-    <div className="border-b border-edge bg-panel/60 p-3">
+    <div className="max-h-[70%] min-h-0 overflow-y-auto border-b border-edge bg-panel/60 p-3">
       <div className="mx-auto max-w-3xl space-y-3">
         <ToolToggles onConfigure={onConfigureTools} />
         <CompactionToggle />

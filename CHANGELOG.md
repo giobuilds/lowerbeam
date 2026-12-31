@@ -48,7 +48,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 - App settings is a page of its own, not a window over the app. Appearance, memory notes and Offline are on that page.
 - Models is one page: the models on this machine and the downloads side by side, then the search for more.
-- Chat greets an empty conversation, and a question you asked sits in a bubble. The message box says *Ask anything*. A model's reasoning is under *Thought*.
+- A new chat greets you with the message box in the middle and a few ways to begin. A question you asked sits in a bubble. *Copy*, *Retry* and *Report* are icons under each reply, and *Save as file*, *Save as PDF*, *Search the web* and *Delete* are behind the three dots. A model's reasoning says how long it thought.
 - Coding is now Work. Its modes are *Ask*, *Edit* and *Build*, in place of *Inspect*, *Edit in a copy* and *Edit and run*. What each mode can do is the same. `lowerbeam run --mode` still takes `inspect`, `edit` and `run`.
 - Tools is a page of its own, not a window over the app. It lists the tools that come with Lowerbeam, the ones still to come, the search engine, and the MCP servers.
 - The message box in Chat and Work has everything in one place. The model is in it: pick another one there and it starts in place of the one that runs. A ring shows how full the conversation is, with the numbers and *Compact now* behind it. *Search* is an icon you switch on for the next message, and you can write while a model loads.

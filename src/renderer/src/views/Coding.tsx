@@ -13,6 +13,7 @@ import { DictateButton, DictateNote } from '../components/Dictate.js'
 import { Icon, type IconName } from '../components/Icon.js'
 import { BOX_TEXT, MessageBox, SendButton } from '../components/MessageBox.js'
 import { ModelChip, ModelTrouble } from '../components/ModelChip.js'
+import { SettingsAction } from '../components/MessageActions.js'
 import { useAutoSize } from '../components/useAutoSize.js'
 import { useDictation } from '../components/useDictation.js'
 import { ReportAnswer } from '../components/ReportAnswer.js'
@@ -70,16 +71,13 @@ export function Coding({ onHelp, onOpenServer, onOpenModels }: { onHelp?: () => 
             {error} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
           </p>
         )}
-        <header className="flex flex-wrap items-center gap-3 border-b border-edge px-4 py-2">
+        <header className="flex min-h-11 flex-wrap items-center gap-3 border-b border-edge px-4 py-1">
           <h2 className="min-w-0 flex-1 truncate text-sm font-medium" title={active?.title}>
             {project ? shortPath(project) : 'Work'}
             {active ? <span className="font-normal text-muted"> / {active.title}</span> : null}
           </h2>
           <CopyNote />
-          <button type="button" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}
-            className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-accent">
-            {showSettings ? 'Hide settings' : 'Settings'}
-          </button>
+          <SettingsAction open={showSettings} onToggle={() => setShowSettings(!showSettings)} />
         </header>
         {showSettings && <CodingSettings onHelp={onHelp} modelName={modelName} />}
 
@@ -616,9 +614,9 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
             // Sanitised in renderMarkdown; model output is never trusted raw.
             dangerouslySetInnerHTML={{ __html: answerHtml }}
           />
-          <p className="mt-1 text-[11px] text-muted">
+          <div className="-ml-1.5 mt-1">
             <ReportAnswer answer={run.answer} model={run.model} />
-          </p>
+          </div>
         </div>
       )}
 

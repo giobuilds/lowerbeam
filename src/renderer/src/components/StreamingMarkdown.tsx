@@ -25,5 +25,5 @@ export function StreamingMarkdown({ source, onClick }: { source: string; onClick
     }
   }, [source])
 
-  return <div ref={ref} className="markdown text-sm text-slate-100" onClick={onClick} />
+  return <div ref={ref} className="markdown text-[15px] text-text" onClick={onClick} />
 }

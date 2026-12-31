@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import { Icon } from './Icon.js'
 
-/** The text field in the box. The box draws the frame. */
-export const BOX_TEXT = 'w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-text outline-none placeholder:text-muted disabled:opacity-50'
+/** The text field in the box. The box draws the frame, also when the cursor is in it. */
+export const BOX_TEXT = 'w-full resize-none bg-transparent px-1 text-[15px] leading-6 text-text outline-none! placeholder:text-muted disabled:opacity-50'
 export const BOX_ICON = 'grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover disabled:opacity-40'
 
 /** Where a message or a task is written: the text, and under it one row of small controls. */

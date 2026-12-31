@@ -935,6 +935,8 @@ export interface ChatMessageView {
   model?: string
   tokensPerSecond?: number
   reasoning?: string
+  /** How long it wrote its reasoning, in every round together. */
+  thoughtMs?: number
   stopped?: boolean
   error?: string
 }

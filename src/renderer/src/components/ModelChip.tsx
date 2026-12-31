@@ -7,7 +7,7 @@ import { chatModels, useServerStore } from '../state/serverStore.js'
 import { Icon } from './Icon.js'
 import { Popover } from './Popover.js'
 
-const ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-text hover:bg-hover focus-visible:bg-hover disabled:opacity-40 disabled:hover:bg-transparent'
+export const ITEM = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] text-text hover:bg-hover focus-visible:bg-hover disabled:opacity-40 disabled:hover:bg-transparent'
 const size = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`)
 
 /** Two files can hold one model. Then its quant tells them apart. */
@@ -62,7 +62,7 @@ export function ModelChip({ onModels }: { onModels: () => void }): React.JSX.Ele
       label={`Model: ${says}`}
       title={up && running?.modalities?.vision ? `${says}\nReads images` : says}
       buttonClass={`flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-[13px] hover:bg-hover ${shown || phase === 'stopping' ? 'text-text' : 'font-semibold text-accent'}`}
-      className="max-h-80 w-72 overflow-y-auto p-1"
+      className="max-h-[min(20rem,45vh)] w-72 overflow-y-auto p-1"
       button={
         <>
           {starting || phase === 'stopping'

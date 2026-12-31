@@ -865,6 +865,13 @@ async function runCompletion(
 
   let content = ''
   let reasoning = ''
+  // Since when it thinks, and how long it did before.
+  let thinks: number | null = null
+  let thoughtMs = 0
+  const thought = (): void => {
+    if (thinks !== null) thoughtMs += Math.max(1, Date.now() - thinks)
+    thinks = null
+  }
   // The prompt was already too long to send at all — a different failure from
   // a reply that runs out of room part way through, and a recoverable one.
   let promptTooLong = false
@@ -879,7 +886,7 @@ async function runCompletion(
   }
 
   // What has arrived in this round. The last round's words stay until this one has its own.
-  const show = paced(() => apply({ ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}) }))
+  const show = paced(() => apply({ ...(content ? { content } : {}), ...(reasoning ? { reasoning } : {}), ...(thoughtMs ? { thoughtMs } : {}) }))
 
   const toolSpec = enabled.map((t) => ({
     type: 'function',
@@ -907,20 +914,24 @@ async function runCompletion(
       signal,
       {
         onDelta: (text) => {
+          thought()
           content += text
           show.soon()
         },
         onReasoning: (text) => {
+          thinks ??= Date.now()
           reasoning += text
           show.soon()
         },
         // Shown from its first word: a long file is a while in the writing.
         onToolStart: (name) => {
+          thought()
           show.now()
           starting.push({ id: `starting-${round}-${starting.length}`, name, argumentsJson: '' })
           apply({ toolCalls: [...toolCalls, ...starting] })
         },
         onDone: ({ tokensPerSecond, model, toolCalls: calls, usage, finishReason }) => {
+          thought()
           show.now()
           requested = calls.filter((c) => c.name)
           if (starting.length) apply({ toolCalls: [...toolCalls] })
@@ -934,6 +945,7 @@ async function runCompletion(
           apply({
             content,
             reasoning: reasoning || undefined,
+            thoughtMs: thoughtMs || undefined,
             tokensPerSecond: tokensPerSecond ?? undefined,
             model: model ?? undefined,
             usage: usage ?? undefined,
@@ -942,6 +954,7 @@ async function runCompletion(
           })
         },
         onError: (message) => {
+          thought()
           show.now()
           failed = true
           if (starting.length) apply({ toolCalls: [...toolCalls] })

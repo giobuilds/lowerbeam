@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { answerReportUrl } from '@shared/answerReport.js'
+import { Action } from './MessageActions.js'
 import { useDialog } from './useDialog.js'
 
 /** The button that reports an answer to Lowerbeam's developer, and the window it opens. */
@@ -8,10 +9,7 @@ export function ReportAnswer({ answer, model }: { answer: string; model?: string
   const [open, setOpen] = useState(false)
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} title="Report this answer to Lowerbeam's developer" className="hover:text-accent">
-        Report
-      </button>
-      {/* On the page itself: the row of buttons this sits in fades out. */}
+      <Action icon="flag" label="Report" onClick={() => setOpen(true)} />
       {open && createPortal(<ReportDialog answer={answer} model={model} onClose={() => setOpen(false)} />, document.body)}
     </>
   )

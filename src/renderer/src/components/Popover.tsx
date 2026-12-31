@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 
 /**
- * Something small that opens above the message box, in line with its button, so
- * it never covers what is being written. Escape, a click elsewhere and leaving
- * it with the keyboard close it. In a menu the arrow keys go up and down.
+ * Something small that opens for its button: above the message box, so that it
+ * never covers what is being written, or below the button. What it is placed in
+ * is the nearest positioned parent. Escape, a click elsewhere and leaving it
+ * with the keyboard close it. In a menu the arrow keys go up and down.
  */
-export function Popover({ kind, label, title, button, buttonClass, className, disabled, children }: {
+export function Popover({ kind, label, title, button, buttonClass, className, disabled, below, children }: {
   kind: 'menu' | 'dialog'
   label: string
   title?: string
@@ -13,10 +14,11 @@ export function Popover({ kind, label, title, button, buttonClass, className, di
   buttonClass: string
   className: string
   disabled?: boolean
+  below?: boolean
   children: (close: () => void) => ReactNode
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const [right, setRight] = useState(0)
+  const [place, setPlace] = useState<{ left?: number; right?: number }>({})
   const root = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -34,9 +36,8 @@ export function Popover({ kind, label, title, button, buttonClass, className, di
 
   const toggle = (): void => {
     const button = trigger.current
-    // The message box is what it is placed in.
     const box = button?.offsetParent
-    if (button && box) setRight(box.clientWidth - button.offsetLeft - button.offsetWidth)
+    if (button && box) setPlace(below ? { left: button.offsetLeft } : { right: box.clientWidth - button.offsetLeft - button.offsetWidth })
     setOpen(!open)
   }
   const close = (): void => {
@@ -69,7 +70,7 @@ export function Popover({ kind, label, title, button, buttonClass, className, di
         {button}
       </button>
       {open && (
-        <div ref={panel} role={kind} aria-label={label} tabIndex={-1} style={{ right }} className={`absolute bottom-full z-20 mb-1.5 rounded-lg border border-edge bg-raised shadow-xl outline-none ${className}`}>
+        <div ref={panel} role={kind} aria-label={label} tabIndex={-1} style={place} className={`absolute z-20 ${below ? 'top-full mt-1' : 'bottom-full mb-1.5'} rounded-lg border border-edge bg-raised shadow-xl outline-none ${className}`}>
           {children(close)}
         </div>
       )}
