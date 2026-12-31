@@ -969,6 +969,16 @@ fn work_folder(data_dir: &Path) -> PathBuf {
     data_dir.join("mcp").join(".runs")
 }
 
+/// The most of one result that Chat gives the model, in characters. As much as
+/// of a web page: it stays in the context for the rest of the reply.
+const CHAT_RESULT: usize = 6000;
+
+fn shortened(text: String) -> String {
+    let Some((end, _)) = text.char_indices().nth(CHAT_RESULT) else { return text };
+    let left = text[end..].chars().count();
+    format!("{}\n\n[cut here: {left} more characters were left out. If you need them, ask the tool for less at a time, or for the next part.]", &text[..end])
+}
+
 fn tools_from(config: &McpServerConfig, listed: Vec<Value>) -> Vec<ToolDefinition> {
     listed
         .into_iter()
@@ -1205,7 +1215,12 @@ impl McpRegistry {
                     content: format!("{tool_name} is switched off, so it was not run. Answer without it."),
                 };
             }
-            return server.call(tool_name, args);
+            let mut result = server.call(tool_name, args);
+            // Coding has a limit of its own, which follows the model's context.
+            if place == McpPlace::Chat {
+                result.content = shortened(result.content);
+            }
+            return result;
         }
         ToolResult {
             ok: false,
@@ -1708,5 +1723,19 @@ mod tests {
         let err = server.start(true).unwrap_err();
         assert!(err.contains("Offline"), "{err}");
         assert_eq!(server.state().status, "failed");
+    }
+
+    #[test]
+    fn a_long_result_is_cut_for_chat_and_says_so() {
+        let fits = "é".repeat(CHAT_RESULT);
+        assert_eq!(shortened(fits.clone()), fits);
+        let registry = McpRegistry::new(|_| {});
+        let everywhere = Some(vec![McpPlace::Chat, McpPlace::Build]);
+        registry.apply_wait(vec![McpServerConfig { offered_in: everywhere, ..local(mock_mcp().to_str().unwrap(), &[]).saved() }], false);
+        let said = |place| registry.call(place, "mock__echo", &json!({ "text": format!("{fits}123") })).content;
+        assert_eq!(said(McpPlace::Build), format!("{fits}123"));
+        let cut = said(McpPlace::Chat);
+        assert!(cut.starts_with(&format!("{fits}\n\n[cut here: 3 more characters")), "{}", &cut[cut.len().min(fits.len())..]);
+        registry.shutdown();
     }
 }
