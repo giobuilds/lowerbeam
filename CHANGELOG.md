@@ -32,6 +32,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A model working on your code can ask where a name is defined and where it is used, with its *search* tool. It gets up to ten places with their lines, and the start of each definition, without the same word in comments, text or longer names. That works for TypeScript, JavaScript, Python, C, Rust and Go. In other files, usages are found as whole words.
 - While a coding run is going, its context readout includes what files and commands have added since the model’s last reply. It is an estimate, shown as *about*, until the next reply gives the measured number.
 - The network badge shows when Lowerbeam talks to an MCP server on the web, and when an MCP server in the sandbox uses the internet. *Offline* now takes the internet from a sandboxed server that is already running, in Chat and in a coding run. It runs on, and has it back when you turn *Offline* off.
 - When a coding run runs your tests, the model gets how many passed and failed, and the first five failures with their file, line and message, in place of the last 6,000 characters of the output. That leaves more of its context for the work. It is for `cargo test`, Node’s test runner and Python’s `unittest`; other commands are as before. The run still keeps the whole output.

@@ -134,6 +134,108 @@ impl Lang {
     }
 }
 
+/// Definitions that `search` finds and the map leaves out, to stay short.
+fn more_patterns(lang: Lang) -> &'static [&'static str] {
+    match lang {
+        Lang::TypeScript | Lang::Tsx => &[
+            "(abstract_class_declaration name: (type_identifier) @def)",
+            "(enum_declaration name: (identifier) @def)",
+            "(function_signature name: (identifier) @def)",
+            "(generator_function_declaration name: (identifier) @def)",
+            "(public_field_definition name: (property_identifier) @def)",
+        ],
+        Lang::JavaScript => &["(generator_function_declaration name: (identifier) @def)", "(field_definition property: (property_identifier) @def)"],
+        Lang::Python => &[
+            "(module (expression_statement (assignment left: (identifier) @def)))",
+            "(class_definition body: (block (expression_statement (assignment left: (identifier) @def))))",
+        ],
+        Lang::C => &[
+            "(function_definition declarator: (pointer_declarator declarator: (function_declarator declarator: (identifier) @def)))",
+            "(struct_specifier name: (type_identifier) @def body: (_))",
+            "(union_specifier name: (type_identifier) @def body: (_))",
+            "(enum_specifier name: (type_identifier) @def body: (_))",
+            "(type_definition declarator: (type_identifier) @def)",
+            "(preproc_def name: (identifier) @def)",
+            "(preproc_function_def name: (identifier) @def)",
+        ],
+        Lang::Rust => &[
+            "(function_signature_item name: (identifier) @def)",
+            "(trait_item name: (type_identifier) @def)",
+            "(type_item name: (type_identifier) @def)",
+            "(union_item name: (type_identifier) @def)",
+            "(enum_variant name: (identifier) @def)",
+            "(const_item name: (identifier) @def)",
+            "(static_item name: (identifier) @def)",
+            "(mod_item name: (identifier) @def)",
+            "(macro_definition name: (identifier) @def)",
+        ],
+        Lang::Go => &["(const_spec name: (identifier) @def)", "(var_spec name: (identifier) @def)", "(type_alias name: (type_identifier) @def)"],
+    }
+}
+
+/// Where one name is in one file. Lines are counted from 0.
+#[derive(Debug, Default)]
+pub struct Places {
+    /// The first and the last line of each definition.
+    pub defined: Vec<(usize, usize)>,
+    /// Lines that use the name, without those that define it.
+    pub used: Vec<usize>,
+}
+
+/// Finds a name in source files. Comments and strings do not count.
+#[derive(Default)]
+pub struct Finder {
+    known: HashMap<Lang, (Parser, Vec<Query>)>,
+}
+
+impl Finder {
+    /// None when this kind of file cannot be parsed.
+    pub fn find(&mut self, file_name: &str, text: &str, name: &str) -> Option<Places> {
+        let lang = Lang::of(file_name)?;
+        let (parser, queries) = self.known.entry(lang).or_insert_with(|| {
+            let language = lang.language();
+            let mut parser = Parser::new();
+            let _ = parser.set_language(&language);
+            let definitions = lang.patterns().iter().chain(more_patterns(lang)).filter(|pattern| pattern.contains("@def"));
+            (parser, definitions.filter_map(|pattern| Query::new(&language, pattern).ok()).collect())
+        });
+        let tree = parser.parse(text, None)?;
+        let bytes = text.as_bytes();
+        let mut places = Places::default();
+        for query in queries.iter() {
+            let mut cursor = QueryCursor::new();
+            let mut captures = cursor.captures(query, tree.root_node(), bytes);
+            while let Some((found, index)) = captures.next() {
+                let node = found.captures[*index].node;
+                if node.utf8_text(bytes) != Ok(name) {
+                    continue;
+                }
+                let mut whole = node.parent().unwrap_or(node);
+                // In C the name is inside a declarator, and that inside the function.
+                while whole.kind().ends_with("_declarator") && whole.kind() != "variable_declarator" {
+                    let Some(outer) = whole.parent() else { break };
+                    whole = outer;
+                }
+                places.defined.push((node.start_position().row, whole.end_position().row));
+            }
+        }
+        places.defined.sort_unstable();
+        places.defined.dedup_by_key(|(line, _)| *line);
+        let mut stack = vec![tree.root_node()];
+        while let Some(node) = stack.pop() {
+            if node.child_count() > 0 {
+                stack.extend((0..node.child_count()).filter_map(|i| node.child(i as _)));
+            } else if node.kind().ends_with("identifier") && node.utf8_text(bytes) == Ok(name) {
+                places.used.push(node.start_position().row);
+            }
+        }
+        places.used.sort_unstable();
+        places.used.dedup();
+        places.used.retain(|line| !places.defined.iter().any(|(defined, _)| defined == line));
+        Some(places)
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Def {
     name: String,
@@ -408,6 +510,28 @@ mod tests {
             assert!(map.contains(name), "{name} missing from:\n{map}");
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn every_kind_of_definition_is_found_with_its_lines() {
+        let mut finder = Finder::default();
+        for (file, text, names) in [
+            ("a.ts", "export abstract class A {\n  size = 1\n  run() {}\n}\nenum B { x }\ndeclare function c(): void\nfunction* d() {}\nexport const e = () => 1\ntype F = 1\ninterface G {}\n", "A size run B c d e F G"),
+            ("a.js", "class A {\n  size = 1\n}\nfunction* d() {}\nlet e = 1\n", "A size d e"),
+            ("a.py", "LIMIT = 3\nclass A:\n    size = 1\n    def run(self):\n        pass\n", "LIMIT A size run"),
+            ("a.c", "#define LIMIT 3\n#define TWICE(x) (x)\nstruct a { int x; };\nenum b { ONE };\nunion c { int x; };\ntypedef struct a d;\nchar *name(void) { return 0; }\nint main(void) { return 0; }\n", "LIMIT TWICE a b c d name main"),
+            ("a.rs", "const LIMIT: u8 = 3;\nstatic S: u8 = 1;\ntrait T { fn need(&self); }\ntype U = u8;\nunion V { a: u8 }\nenum E { One }\nmod m {}\nmacro_rules! mac { () => {} }\nfn f() {}\nstruct W;\n", "LIMIT S T need U V E One m mac f W"),
+            ("a.go", "package main\nconst Limit = 3\nvar count = 1\ntype T struct{}\ntype U = T\nfunc (t T) Run() {}\nfunc f() {}\n", "Limit count T U Run f"),
+        ] {
+            for name in names.split(' ') {
+                let found = finder.find(file, text, name).unwrap();
+                assert_eq!(found.defined.len(), 1, "{name} in {file}: {found:?}");
+            }
+        }
+        let places = finder.find("b.rs", "fn total(\n    a: u8,\n) -> u8 {\n    a\n}\nfn b() {\n    // total\n    assert_eq!(total(1), \"total\".len());\n    totals();\n    self::total(2); total(3);\n}\n", "total").unwrap();
+        assert_eq!((places.defined, places.used), (vec![(0, 4)], vec![7, 9]), "not in a comment, a string or a longer name");
+        assert_eq!(finder.find("b.c", "static int\ntotal(void)\n{\n  return 0;\n}\n", "total").unwrap().defined, [(1, 4)]);
+        assert!(finder.find("notes.md", "total", "total").is_none());
     }
 
     #[test]

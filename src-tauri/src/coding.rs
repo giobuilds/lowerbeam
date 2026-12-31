@@ -1097,6 +1097,11 @@ fn usage_of(response: &Value) -> Option<(u64, u64)> {
 const LIST_MAX: usize = 200;
 const SEARCH_MAX_HITS: usize = 30;
 const SEARCH_MAX_FILES: usize = 5000;
+/// For a definition or usages. The note that there are more comes on top.
+const NAMES_MAX_HITS: usize = 10;
+const NAMES_MAX_CHARS: usize = 1900;
+const NAMES_LINE_CHARS: usize = 120;
+const NAMES_PREVIEW_LINES: usize = 6;
 const SEARCH_MAX_FILE_BYTES: u64 = 512 * 1024;
 const READ_MAX_LINES: usize = 200;
 const READ_MAX_BYTES: usize = 16 * 1024;
@@ -1191,6 +1196,7 @@ fn run_agent_tool(grant: &Grant, name: &str, args: &Value, mode: &str, state: &m
             grant,
             args.get("query").and_then(Value::as_str).unwrap_or(""),
             args.get("path").and_then(Value::as_str).unwrap_or("."),
+            args.get("match").and_then(Value::as_str).unwrap_or(""),
         ),
         "read" => read_file(
             grant,
@@ -1263,7 +1269,13 @@ fn list_files(grant: &Grant, dir: &str) -> ToolOut {
     }
 }
 
-fn search(grant: &Grant, query: &str, dir: &str) -> ToolOut {
+fn search(grant: &Grant, query: &str, dir: &str, kind: &str) -> ToolOut {
+    let usages = match kind.trim() {
+        "" | "text" => None,
+        "definition" => Some(false),
+        "usages" => Some(true),
+        _ => return ToolOut { ok: false, denied: false, content: "match is text, definition or usages.".into() },
+    };
     if query.trim().is_empty() {
         return ToolOut {
             ok: false,
@@ -1278,7 +1290,15 @@ fn search(grant: &Grant, query: &str, dir: &str) -> ToolOut {
             content: reason,
         },
         Resolved::Ok { path, relative } => {
-            let mut found = Search { grant, needle: query.to_lowercase(), hits: Vec::new(), scanned: 0 };
+            let mut found = Search { grant, needle: query.to_lowercase(), hits: Vec::new(), scanned: 0, names: None };
+            if let Some(usages) = usages {
+                let Some(name) = bare_name(query) else {
+                    return ToolOut { ok: false, denied: false, content: format!("For {kind}, give one name as query, such as parse_config.") };
+                };
+                found.names = Some(Names { name: name.to_string(), usages, finder: Default::default(), more: false, elsewhere: false });
+                found.walk(&path);
+                return ToolOut { ok: true, denied: false, content: found.names_found(if path.is_file() { &relative } else { "" }) };
+            }
             found.walk(&path);
             let place = if path.is_file() { format!(" in {relative}") } else { String::new() };
             let mut content = if found.hits.is_empty() { format!("No lines contain \"{query}\"{place}.") } else { found.hits.join("\n") };
@@ -1292,16 +1312,97 @@ fn search(grant: &Grant, query: &str, dir: &str) -> ToolOut {
     }
 }
 
+/// The name in `Shop.total()`, `shop::total` or `total`. None when it is not one.
+fn bare_name(query: &str) -> Option<&str> {
+    let name = query.trim().trim_end_matches("()").rsplit(['.', ':']).next()?;
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(part)).then_some(name)
+}
+
+fn has_word(line: &str, word: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    line.match_indices(word).any(|(at, _)| !line[..at].chars().next_back().is_some_and(part) && !line[at + word.len()..].chars().next().is_some_and(part))
+}
+
 struct Search<'a> {
     grant: &'a Grant,
     needle: String,
     hits: Vec<String>,
     scanned: usize,
+    /// Set to find where a name is defined or used, not lines with a text.
+    names: Option<Names>,
+}
+
+struct Names {
+    name: String,
+    usages: bool,
+    finder: crate::repo_map::Finder,
+    /// There are places that did not fit.
+    more: bool,
+    /// The name is in a file where a definition cannot be told from a use.
+    elsewhere: bool,
 }
 
 impl Search<'_> {
     fn full(&self) -> bool {
-        self.hits.len() >= SEARCH_MAX_HITS || self.scanned >= SEARCH_MAX_FILES
+        let enough = match &self.names {
+            Some(names) => names.more,
+            None => self.hits.len() >= SEARCH_MAX_HITS,
+        };
+        enough || self.scanned >= SEARCH_MAX_FILES
+    }
+
+    fn scan_names(&mut self, abs: &Path, text: &str) {
+        let Some(names) = &mut self.names else { return };
+        // Parsing is slow, and most files do not have the name.
+        if !has_word(text, &names.name) {
+            return;
+        }
+        let path = self.grant.name_for(abs);
+        let lines: Vec<&str> = text.lines().collect();
+        let shown = |at: usize| lines.get(at).map_or(String::new(), |line| line.trim_end().chars().take(NAMES_LINE_CHARS).collect());
+        let blocks: Vec<String> = match (names.finder.find(&path, text, &names.name), names.usages) {
+            (Some(places), true) => places.used.iter().map(|&at| format!("{path}:{}: {}", at + 1, shown(at).trim_start())).collect(),
+            (Some(places), false) => places
+                .defined
+                .iter()
+                .map(|&(first, last)| {
+                    let preview = (first..=last).take(NAMES_PREVIEW_LINES).map(|at| format!("\n  {}", shown(at))).collect::<String>();
+                    format!("{path}:{}:{preview}{}", first + 1, if last - first >= NAMES_PREVIEW_LINES { "\n  …" } else { "" })
+                })
+                .collect(),
+            (None, true) => (0..lines.len()).filter(|&at| has_word(lines[at], &names.name)).map(|at| format!("{path}:{}: {}", at + 1, shown(at).trim_start())).collect(),
+            (None, false) => {
+                names.elsewhere = true;
+                return;
+            }
+        };
+        for block in blocks {
+            let used: usize = self.hits.iter().map(|hit| hit.chars().count() + 1).sum();
+            if self.hits.len() >= NAMES_MAX_HITS || used + block.chars().count() > NAMES_MAX_CHARS {
+                names.more = true;
+                return;
+            }
+            self.hits.push(block);
+        }
+    }
+
+    /// What a search for a name says. `file` is the file it was limited to, if any.
+    fn names_found(&self, file: &str) -> String {
+        let Some(names) = &self.names else { return String::new() };
+        let place = if file.is_empty() { String::new() } else { format!(" in {file}") };
+        let mut content = match (self.hits.is_empty(), names.usages) {
+            (false, _) => self.hits.join("\n"),
+            (true, true) => format!("No usages of {}{place}.", names.name),
+            (true, false) if names.elsewhere => format!("No definition of {} found{place}, but the name is in files of a kind that cannot be told. Use match usages.", names.name),
+            (true, false) => format!("No definition of {} found{place}.", names.name),
+        };
+        if names.more {
+            content.push_str("\n(there are more; give a path to narrow it)");
+        } else if self.scanned >= SEARCH_MAX_FILES {
+            content.push_str(&format!("\n(stopped after {SEARCH_MAX_FILES} files; give a folder to search the rest)"));
+        }
+        content
     }
 
     fn walk(&mut self, abs: &Path) {
@@ -1330,6 +1431,9 @@ impl Search<'_> {
 
     fn scan(&mut self, abs: &Path) {
         let Ok(text) = fs::read_to_string(abs) else { return };
+        if self.names.is_some() {
+            return self.scan_names(abs, &text);
+        }
         for (i, line) in text.lines().enumerate() {
             if self.hits.len() >= SEARCH_MAX_HITS {
                 return;
@@ -2230,7 +2334,12 @@ fn run_command(place: &CommandPlace, command: &str, abort: &AtomicBool, artifact
 fn agent_tools(mode: &str) -> Vec<Value> {
     let mut tools = vec![
         tool("list_files", "List files", json!({"path":{"type":"string"}}), &[]),
-        tool("search", "Search", json!({"query":{"type":"string"},"path":{"type":"string"}}), &["query"]),
+        tool(
+            "search",
+            "Find text, a definition or usages of a name.",
+            json!({"query":{"type":"string"},"path":{"type":"string"},"match":{"type":"string","enum":["text","definition","usages"],"description":"Defaults to text."}}),
+            &["query"],
+        ),
         tool(
             "read",
             "Read part of a file, with line numbers: at most 200 lines or 16 KB per call, less in a small context. Give a start line to read further into a long file.",
@@ -3229,6 +3338,83 @@ mod tests {
         let listed = run_agent_tool(&grant, "list_files", &json!({"path":"config"}), "inspect", &mut ToolState::default());
         assert_eq!(listed.content, "config:\n");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_name_is_found_where_it_is_defined_and_where_it_is_used() {
+        use crate::perms::symlink;
+        let base = scratch("names");
+        let project = base.join("project");
+        for (rel, text) in [
+            ("project/src/shop.ts", "export function total(prices: number[]) {\n  return 1\n}\nexport function totals() { return total([]) }\n"),
+            ("project/src/use.py", "# total is elsewhere\ndef run():\n    print('total')\n    return shop.total(1)\n"),
+            ("project/notes.md", "Call total first.\nsubtotal and total_2 are others.\n"),
+            ("project/.env", "total\n"),
+            ("project/node_modules/dep/index.js", "function total() {}\n"),
+            ("outside/x.ts", "function total() {}\n"),
+        ] {
+            fs::create_dir_all(base.join(rel).parent().unwrap()).unwrap();
+            fs::write(base.join(rel), text).unwrap();
+        }
+        symlink(base.join("outside"), project.join("src/escape")).unwrap();
+        symlink(base.join("outside/x.ts"), project.join("src/escape.ts")).unwrap();
+        let grant = Grant::open(&project, "inspect", &[]).unwrap();
+        let mut state = ToolState::default();
+        let mut call = |args: Value| run_agent_tool(&grant, "search", &args, "inspect", &mut state);
+
+        let defined = "src/shop.ts:1:\n  export function total(prices: number[]) {\n    return 1\n  }";
+        for query in ["total", "total()", "shop.total", "Shop::total"] {
+            assert_eq!(call(json!({"query": query, "match": "definition"})).content, defined, "{query}");
+        }
+        assert_eq!(
+            call(json!({"query":"total","match":"usages"})).content,
+            "notes.md:1: Call total first.\nsrc/shop.ts:4: export function totals() { return total([]) }\nsrc/use.py:4: return shop.total(1)"
+        );
+        assert_eq!(call(json!({"query":"total","match":"usages","path":"src/use.py"})).content, "src/use.py:4: return shop.total(1)");
+        assert_eq!(call(json!({"query":"Total","match":"usages"})).content, "No usages of Total.", "a name is exact");
+        assert_eq!(call(json!({"query":"run","match":"definition","path":"src/shop.ts"})).content, "No definition of run found in src/shop.ts.");
+        assert!(call(json!({"query":"total_2","match":"definition"})).content.ends_with("Use match usages."));
+        assert!(!call(json!({"query":"two words","match":"usages"})).ok);
+        assert!(!call(json!({"query":"total","match":"fuzzy"})).ok);
+        assert!(call(json!({"query":"total","match":"usages","path":"../outside"})).denied);
+        // The old call, and the same said in full.
+        assert_eq!(call(json!({"query":"TOTAL_2"})).content, "notes.md:2: subtotal and total_2 are others.");
+        assert_eq!(call(json!({"query":"TOTAL_2","match":"text"})).content, "notes.md:2: subtotal and total_2 are others.");
+
+        // A file that changed is read again.
+        fs::write(project.join("src/shop.ts"), "\n\nexport const total = 1\n").unwrap();
+        assert_eq!(call(json!({"query":"total","match":"definition"})).content, "src/shop.ts:3:\n  export const total = 1");
+        // Its preview is not the whole file, so it does not allow replacing it.
+        let edit = Grant::open(&project, "edit", &[]).unwrap();
+        assert!(!run_agent_tool(&edit, "write_file", &json!({"path":"src/shop.ts","content":"x"}), "edit", &mut state).ok);
+
+        fs::write(project.join("src/many.py"), "many()\n".repeat(40)).unwrap();
+        fs::write(project.join("src/long.rs"), format!("fn long() {{\n{}}}\n", "    // é\n".repeat(50))).unwrap();
+        let mut call = |args: Value| run_agent_tool(&grant, "search", &args, "inspect", &mut state).content;
+        let many = call(json!({"query":"many","match":"usages"}));
+        assert_eq!(many.lines().count(), 11);
+        assert!(many.ends_with("(there are more; give a path to narrow it)"), "{many}");
+        let long = call(json!({"query":"long","match":"definition"}));
+        assert_eq!(long.lines().count(), 8, "{long}");
+        fs::write(project.join("src/wide.py"), format!("wide({})\n", "'é', ".repeat(300)).repeat(12)).unwrap();
+        for n in 0..12 {
+            fs::write(project.join(format!("src/w{n:02}.rs")), format!("fn wide() {{\n{}}}\n", format!("    // {}\n", "é".repeat(200)).repeat(9))).unwrap();
+        }
+        for kind in ["definition", "usages"] {
+            let wide = call(json!({"query":"wide","match":kind}));
+            assert!(wide.chars().count() <= 2000 && wide.ends_with("narrow it)"), "{}: {wide}", wide.chars().count());
+        }
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_model_without_tool_calls_can_look_for_a_name_too() {
+        let tools = agent_tools("inspect");
+        let prompt = crate::text_tools::render_prompt(&tools);
+        assert!(prompt.contains(r#"- search(query: string, path: string?, match: "text"|"definition"|"usages"?) — Find text, a definition or usages of a name."#), "{prompt}");
+        let reply = |kind: &str| format!("```tool\n{{\"name\": \"search\", \"arguments\": {{\"query\": \"total\", \"match\": \"{kind}\"}}}}\n```");
+        let is_call = |kind: &str| matches!(crate::text_tools::parse(&reply(kind), &tools), crate::text_tools::Parsed::Call { .. });
+        assert!(is_call("usages") && !is_call("fuzzy"));
     }
 
     #[test]
