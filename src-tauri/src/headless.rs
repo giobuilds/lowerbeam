@@ -356,7 +356,7 @@ pub fn run(command: &RunCommand, env: &RunEnv) -> Result<i32, String> {
         .project
         .clone()
         .or_else(|| settings.current().get("lastProject").and_then(Value::as_str).map(str::to_string))
-        .ok_or("Pass --project, or open a project in the Coding tab once so this command can reuse it.")?;
+        .ok_or("Pass --project, or open a project in Work once so this command can reuse it.")?;
     let project = std::fs::canonicalize(&project).map_err(|_| format!("Not a folder: {project}"))?;
     let project = crate::paths::shown(&project)
         .to_string_lossy()

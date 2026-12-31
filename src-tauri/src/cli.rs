@@ -44,7 +44,7 @@ impl Mode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunCommand {
-    /// None means the project the Coding tab last had open.
+    /// None means the project Work last had open.
     pub project: Option<String>,
     pub task: String,
     pub mode: Mode,
@@ -82,9 +82,9 @@ pub fn run_help() -> String {
         "first if it is open. The model is the one last launched there, or a server",
         "that session left running, and it is stopped when the run ends.",
         "The default mode is inspect: list, search and read. edit works on a copy",
-        "and does not change the project; apply the copy from the Coding tab.",
+        "and does not change the project; apply the copy from Work.",
         "",
-        "--project DIR   Project folder. Defaults to the Coding tab's last project.",
+        "--project DIR   Project folder. Defaults to the last project opened in Work.",
         "--task TEXT     What to ask. Required.",
         "--mode MODE     inspect (default), edit, or run.",
         "--model NAME    Which saved model to launch, or which router model to use.",

@@ -50,7 +50,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::System::IO::DeviceIoControl;
 
-const NEEDS: &str = "Running commands needs Windows 11, version 24H2 or later, with the updates of August 2026 or newer. Windows Update has them. Inspect and Edit work without.";
+const NEEDS: &str = "Running commands needs Windows 11, version 24H2 or later, with the updates of August 2026 or newer. Windows Update has them. Ask and Edit work without.";
 
 /// The first `node` on PATH, or fnm's.
 pub fn node_on(path: &str) -> Option<PathBuf> {

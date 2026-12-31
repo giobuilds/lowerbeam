@@ -110,7 +110,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         true,
         &[
             &item("tab:chat", "Chat", Some("CmdOrCtrl+1"))?,
-            &item("tab:coding", "Coding", Some("CmdOrCtrl+2"))?,
+            &item("tab:coding", "Work", Some("CmdOrCtrl+2"))?,
             &item("tab:server", "Server", Some("CmdOrCtrl+3"))?,
             &item("tab:models", "Models", Some("CmdOrCtrl+4"))?,
             &item("tab:tuning", "Tuning", Some("CmdOrCtrl+5"))?,
@@ -140,7 +140,7 @@ pub fn install_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         "&Help",
         true,
         &[
-            &item("help:coding", "Coding Guide…", None)?,
+            &item("help:coding", "Work Guide…", None)?,
             &item("help:flags", "llama.cpp Flag Reference…", Some("F1"))?,
             &item("help:docs", "llama.cpp Documentation", None)?,
             &item("help:readme", "llama-server README", None)?,

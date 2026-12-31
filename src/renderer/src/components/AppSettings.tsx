@@ -150,7 +150,7 @@ function Memory(): React.JSX.Element {
     <section className="rounded border border-edge bg-ink/40 p-3">
       <h3 className="text-xs font-semibold text-slate-200">Memory</h3>
       <p className="mt-1 text-[11px] leading-snug text-muted">
-        Short notes sent at the start of every chat and coding run. Kept on this machine. Leave a box empty to send nothing. Caps keep a small model’s context from filling up.
+        Short notes sent at the start of every chat and Work run. Kept on this machine. Leave a box empty to send nothing. Caps keep a small model’s context from filling up.
       </p>
       <NoteField
         label="About you"
@@ -252,7 +252,7 @@ function Network(): React.JSX.Element {
         <span>
           <span className="block text-sm text-slate-100">Offline</span>
           <span className="block text-[11px] text-muted">
-            Stop every request Lowerbeam makes: update checks, the official llama.cpp build, Hugging Face, web search, pages a model fetches, and MCP servers on the web. An MCP server in the sandbox has no internet either. A link you open, commands in Coding that you allowed the network, and an MCP server that runs outside the sandbox, can still reach the internet. The model on this machine is unchanged.
+            Stop every request Lowerbeam makes: update checks, the official llama.cpp build, Hugging Face, web search, pages a model fetches, and MCP servers on the web. An MCP server in the sandbox has no internet either. A link you open, commands in Work that you allowed the network, and an MCP server that runs outside the sandbox, can still reach the internet. The model on this machine is unchanged.
           </span>
         </span>
       </label>

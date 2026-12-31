@@ -74,7 +74,7 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
             title={project ?? 'Choose a project folder'}
             className="mt-1 w-full truncate rounded border border-edge px-2 py-1 text-left text-xs text-slate-200 hover:border-accent"
           >
-            {project ? shortPath(project) : 'Choose a folder…'}
+            {project ? shortPath(project) : 'Open folder'}
           </button>
           <button type="button" disabled={!project || starting} onClick={() => void newConversation()}
             className="mt-3 w-full rounded-md border border-edge px-3 py-1.5 text-xs hover:border-accent hover:text-accent disabled:opacity-40">
@@ -162,8 +162,10 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
         )}
         <header className="flex flex-wrap items-center gap-3 border-b border-edge px-4 py-2">
           <h2 className="min-w-0 flex-1 truncate text-sm font-medium" title={active?.title}>
-            {active?.title ?? 'New coding conversation'}
+            {project ? shortPath(project) : 'Work'}
+            {active ? <span className="font-normal text-muted"> / {active.title}</span> : null}
           </h2>
+          <CopyNote />
           <CodingContextMeter key={latest?.id ?? 'new'} run={latest} currentLimit={window_} />
           <button type="button" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}
             className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-accent">
@@ -211,7 +213,7 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
           disabled={disabled || running}
           placeholder={
             modelName
-              ? 'Ask or follow up about this project…'
+              ? 'Describe a task'
               : 'Start a model on the Server tab first'
           }
           rows={2}
@@ -255,8 +257,8 @@ function CodingSettings({ onHelp, modelName }: { onHelp?: () => void; modelName:
   return (
     <div className="max-h-[45vh] shrink-0 space-y-3 overflow-y-auto border-b border-edge bg-panel px-4 py-3 text-xs">
       <div className="flex items-center justify-between gap-3">
-        <span className="font-medium text-slate-200">Coding settings</span>
-        {onHelp && <button type="button" onClick={onHelp} className="text-xs text-accent hover:underline">Coding guide</button>}
+        <span className="font-medium text-slate-200">Work settings</span>
+        {onHelp && <button type="button" onClick={onHelp} className="text-xs text-accent hover:underline">Work guide</button>}
       </div>
       <section className="rounded border border-edge bg-ink/50 p-2.5">
         <h3 className="mb-2 font-medium text-muted">Permissions</h3>
@@ -286,7 +288,7 @@ function ActiveGrants(): React.JSX.Element | null {
     ...(mode === 'run' && terms.install ? ['Installs allowed'] : [])
   ]
   if (!labels.length) return null
-  return <span title={['Extra permissions for the next turn. See Coding settings.', ...terms.alsoRead].join('\n')}
+  return <span title={['Extra permissions for the next turn. See Work settings.', ...terms.alsoRead].join('\n')}
     className="rounded border border-amber-400/40 px-2 py-0.5 text-[11px] text-amber-200">{labels.join(' · ')}</span>
 }
 
@@ -317,7 +319,7 @@ function MeasureBar({ runBusy }: { runBusy: boolean }): React.JSX.Element | null
     return (
       <div className="mt-2 rounded border border-edge px-3 py-2 text-[11px] text-muted">
         <span className="text-slate-200">Measuring this model</span> on the project the app ships with: {mine.done} of {mine.total} tasks done
-        {mine.current ? <>, now {mine.current.family} ({mine.current.id})</> : null}. Coding runs wait until it finishes.{' '}
+        {mine.current ? <>, now {mine.current.family} ({mine.current.id})</> : null}. Work waits until it finishes.{' '}
         <button type="button" onClick={() => void cancelMeasure()} className="text-amber-200 hover:underline">
           Stop
         </button>
@@ -455,7 +457,7 @@ function HarnessRow({ disabled: busy }: { disabled: boolean }): React.JSX.Elemen
   )
 }
 
-/** Why "Edit and run" cannot be chosen, or null when it can. */
+/** Why Build cannot be chosen, or null when it can. */
 function useRunOff(): string | null {
   const sandbox = useCodingStore((s) => s.sandbox)
   const v = verdictFor(useCodingStore((s) => s.capability), 'run')
@@ -469,7 +471,7 @@ function RunOff(): React.JSX.Element | null {
   if (why === null) return null
   return (
     <details className="mt-1.5 text-[11px] text-muted">
-      <summary className="cursor-pointer hover:text-slate-200">Edit and run is off. Why?</summary>
+      <summary className="cursor-pointer hover:text-slate-200">Build is off. Why?</summary>
       <p className="mt-1 select-text break-words">
         {why.split(/(https:\/\/\S+)/).map((part, i) => (i % 2 ? <a key={i} href={part} data-external="true" className="text-accent hover:underline">{part}</a> : part))}
       </p>
@@ -477,30 +479,53 @@ function RunOff(): React.JSX.Element | null {
   )
 }
 
+const MODES = [
+  ['inspect', 'Ask', 'Reads and answers'],
+  ['edit', 'Edit', 'Changes a copy'],
+  ['run', 'Build', 'Edits, runs commands and tests in the sandbox']
+] as const
+
 function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
   const mode = useCodingStore((s) => s.mode)
   const setMode = useCodingStore((s) => s.setMode)
   const runOff = useRunOff()
   const capability = useCodingStore((s) => s.capability)
-  const refused = (value: 'inspect' | 'edit'): string | null => {
+  const refused = (value: 'inspect' | 'edit' | 'run'): string | null => {
+    if (value === 'run') return runOff
     const v = verdictFor(capability, value)
     return v.verdict === 'refused' ? v.evidence : null
   }
-  const explanation = mode === 'inspect' ? 'Read only' : mode === 'edit' ? 'Edits in an isolated copy' : 'Edits and commands in a sandboxed copy'
   return (
-    <label className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted">
-      Mode
-      <select aria-label="Coding mode" title={explanation} value={mode} disabled={disabled}
-        onChange={(event) => {
-          const value = event.target.value
-          if (value === 'inspect' || value === 'edit' || value === 'run') setMode(value)
-        }}
-        className="rounded border border-edge bg-panel px-2 py-1 text-xs text-slate-200 disabled:opacity-50">
-        <option value="inspect" disabled={refused('inspect') !== null} title={refused('inspect') ?? 'Read-only project access'}>Inspect (read only)</option>
-        <option value="edit" disabled={refused('edit') !== null} title={refused('edit') ?? 'Edit in a copy; review before applying'}>Edit in a copy</option>
-        <option value="run" disabled={runOff !== null} title={runOff ?? 'Commands in a sandboxed copy'}>Edit and run (sandbox)</option>
-      </select>
-    </label>
+    <div role="group" aria-label="Mode" className="flex shrink-0 rounded-md border border-edge p-0.5">
+      {MODES.map(([value, label, tip]) => {
+        const why = refused(value)
+        return (
+          <button
+            key={value}
+            type="button"
+            data-mode={value}
+            aria-pressed={mode === value}
+            disabled={disabled || why !== null}
+            title={why ?? tip}
+            onClick={() => setMode(value)}
+            className={`rounded px-2 py-0.5 text-xs disabled:opacity-40 ${mode === value ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'}`}
+          >
+            {label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Edit and Build change a copy. The project itself waits for Apply. */
+function CopyNote(): React.JSX.Element | null {
+  const mode = useCodingStore((s) => s.mode)
+  if (mode === 'inspect') return null
+  return (
+    <span title="Changes stay in a copy until you apply them" className="rounded border border-edge px-1.5 py-0.5 text-[11px] text-muted">
+      Copy of project
+    </span>
   )
 }
 
@@ -574,10 +599,10 @@ function Empty({ hasProject, hasModel }: { hasProject: boolean; hasModel: boolea
     <div className="flex h-full items-center justify-center">
       <p className="max-w-md text-center text-xs leading-relaxed text-muted">
         {!hasProject
-          ? 'Choose a project folder on the left. The model will only be able to see inside it.'
+          ? 'Open a folder on the left. The model will only be able to see inside it.'
           : !hasModel
-            ? 'Start a model on the Server tab. A coding run uses whichever model is loaded.'
-            : 'Ask a question about the code. Every file the model reads, and every reply, is recorded below as it happens.'}
+            ? 'Start a model on the Server tab. A Work run uses whichever model is loaded.'
+            : 'Describe a task. Every file the model reads, and every reply, is recorded below as it happens.'}
       </p>
     </div>
   )
@@ -622,7 +647,7 @@ function Refused({ run, events }: { run: CodingRunSummary; events: JournalEvent[
         ))}
         {refused.length > 8 && <li>… {refused.length - 8} more</li>}
       </ul>
-      <p className="mt-1 text-muted">If the task needs one of these, add the folder in Coding settings and run again. A folder is never added while a run is going.</p>
+      <p className="mt-1 text-muted">If the task needs one of these, add the folder in Work settings and run again. A folder is never added while a run is going.</p>
     </div>
   )
 }
