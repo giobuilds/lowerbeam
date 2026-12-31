@@ -454,11 +454,11 @@ function ContextAdvice({ modelPath, current, disabled, onUse }: { modelPath: str
   // Nothing to say when the launch already matches; one short line otherwise,
   // with the measurement behind it in the tooltip.
   if (!advice || current === advice.measuredAt) return null
-  const detail = `Coding runs on this model reached up to ${advice.max.toLocaleString()} tokens in a request, ${advice.needed.toLocaleString()} for nine in ten, over ${advice.runs} measured runs; the record was measured at ${advice.measuredAt.toLocaleString()}.`
+  const detail = `Work runs on this model reached up to ${advice.max.toLocaleString()} tokens in a request, ${advice.needed.toLocaleString()} for nine in ten, over ${advice.runs} measured runs; the record was measured at ${advice.measuredAt.toLocaleString()}.`
   return (
     <p className="mt-1 text-[11px] leading-snug text-muted" title={detail}>
       {current === 0 ? <span className="text-amber-200">0 is the trained length. </span> : null}
-      Coding runs need {advice.measuredAt.toLocaleString()}.{' '}
+      Work runs need {advice.measuredAt.toLocaleString()}.{' '}
       <button type="button" disabled={disabled} onClick={() => onUse(advice.measuredAt)} className="text-accent hover:underline disabled:opacity-50">
         Use it
       </button>

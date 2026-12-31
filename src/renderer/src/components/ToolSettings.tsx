@@ -66,15 +66,15 @@ const CHAT_TOOLS = [
 ] as const
 
 const WORK_TOOLS: Array<[string, string, string]> = [
-  ['List files', 'Lists one folder', 'Inspect, Edit in a copy, Edit and run'],
-  ['Search', 'Finds text, a definition, or where a name is used', 'Inspect, Edit in a copy, Edit and run'],
-  ['Read', 'Reads part of a file, with line numbers', 'Inspect, Edit in a copy, Edit and run'],
-  ['Edit file', 'Replaces one passage', 'Edit in a copy, Edit and run'],
-  ['Write file', 'Creates or replaces a file', 'Edit in a copy, Edit and run'],
-  ['Run command', 'Runs a command in the sandbox, and shortens test and compiler output', 'Edit and run']
+  ['List files', 'Lists one folder', 'Ask, Edit, Build'],
+  ['Search', 'Finds text, a definition, or where a name is used', 'Ask, Edit, Build'],
+  ['Read', 'Reads part of a file, with line numbers', 'Ask, Edit, Build'],
+  ['Edit file', 'Replaces one passage', 'Edit, Build'],
+  ['Write file', 'Creates or replaces a file', 'Edit, Build'],
+  ['Run command', 'Runs a command in the sandbox, and shortens test and compiler output', 'Build']
 ]
 
-/** The tools that ship with the app. A chat chooses its own; Coding's are always on in the modes named. */
+/** The tools that ship with the app. A chat chooses its own; Work's are always on in the modes named. */
 function BuiltinTools({ onMemory }: { onMemory: () => void }): React.JSX.Element {
   return (
     <div className="grid gap-5 lg:grid-cols-2">
@@ -95,7 +95,7 @@ function BuiltinTools({ onMemory }: { onMemory: () => void }): React.JSX.Element
           <li className="flex items-center gap-3 pt-1">
             <div className="min-w-0 flex-1">
               <p className="text-xs text-slate-200">Memory notes</p>
-              <p className="text-[11px] text-muted">Sent at the start of every chat and coding run</p>
+              <p className="text-[11px] text-muted">Sent at the start of every chat and Work run</p>
             </div>
             <button type="button" onClick={onMemory} className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-slate-200">
               Edit
@@ -104,7 +104,7 @@ function BuiltinTools({ onMemory }: { onMemory: () => void }): React.JSX.Element
         </ul>
       </section>
       <section className="rounded border border-edge bg-ink/40 p-3">
-        <h2 className="text-xs font-semibold text-slate-200">Coding</h2>
+        <h2 className="text-xs font-semibold text-slate-200">Work</h2>
         <p className="mt-1 text-[11px] text-muted">These are always on, in the modes named.</p>
         <ul className="mt-2 space-y-2">
           {WORK_TOOLS.map(([name, desc, modes]) => (
@@ -408,21 +408,21 @@ function ServerRow({
 
 const PLACES: Array<{ place: McpPlace; label: string }> = [
   { place: 'chat', label: 'Chat' },
-  { place: 'ask', label: 'Inspect' },
-  { place: 'edit', label: 'Edit in a copy' },
-  { place: 'build', label: 'Edit and run' }
+  { place: 'ask', label: 'Ask' },
+  { place: 'edit', label: 'Edit' },
+  { place: 'build', label: 'Build' }
 ]
 
-/** When the person is asked before a call. Coding's side of it is `reaches_out` in mcp.rs. */
+/** When the person is asked before a call. Work's side of it is `reaches_out` in mcp.rs. */
 function asksWhen(places: McpPlace[], sandbox: McpSandbox | undefined): string {
   if (!sandbox || !places.some((place) => place !== 'chat')) return 'You are asked before each call.'
   const asks = sandbox.internet || sandbox.folders.some((folder) => folder.write)
-  return `In Coding, each run starts its own and lends it the files the run works on. ${
-    asks ? 'You are asked before each call.' : 'Chat asks before each call. Coding does not: without internet and with folders it only reads, nothing can leave the sandbox.'
+  return `In Work, each run starts its own and lends it the files the run works on. ${
+    asks ? 'You are asked before each call.' : 'Chat asks before each call. Work does not: without internet and with folders it only reads, nothing can leave the sandbox.'
   }`
 }
 
-/** Where a model is offered this server: Chat, and the modes of Coding. */
+/** Where a model is offered this server: Chat, and the modes of Work. */
 function OfferedIn({
   places,
   sandbox,

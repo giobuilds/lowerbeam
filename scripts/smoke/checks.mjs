@@ -331,7 +331,7 @@ async function firstRun(session, check) {
   const { page } = session
   const tabs = {
     Chat: 'Ask something below',
-    Coding: 'Choose a folder',
+    Work: 'Open folder',
     Server: 'official llama.cpp build',
     Models: 'Chat-runnable only',
     Tuning: 'Measures how launch settings affect speed'
@@ -348,10 +348,10 @@ async function firstRun(session, check) {
   })
   // Linux is made to refuse it here. On Windows it is off where the version has no sandbox.
   const box = await page.call('coding.sandbox')
-  if (!box.ok || session.refuseTheSandbox) await check('says why Edit and run is off', async () => {
-    await page.click('Coding')
+  if (!box.ok || session.refuseTheSandbox) await check('says why Build is off', async () => {
+    await page.click('Work')
     await waitFor('the reason', () => page.run(() => {
-      const why = [...document.querySelectorAll('summary')].find((s) => s.textContent.trim() === 'Edit and run is off. Why?')
+      const why = [...document.querySelectorAll('summary')].find((s) => s.textContent.trim() === 'Build is off. Why?')
       why?.click()
       return Boolean(why)
     }))
@@ -842,9 +842,9 @@ async function commands(session, check, web, { run, git, original, note }) {
     const undone = await page.call('coding.undo', run)
     must(undone.reverted.length === 1 && undone.conflicts.length === 0 && note() === original, undone)
   })
-  await check('undoes a run from the Coding tab', async () => {
+  await check('undoes a run from Work', async () => {
     await page.call('coding.apply', run, {})
-    await page.click('Coding')
+    await page.click('Work')
     await page.click('Change the note')
     await page.shows('applied to the project', '+changed by the run')
     await page.click('Undo')
@@ -887,7 +887,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('mcp.save', [...configs, server])
     await page.call('server.start', LAUNCH)
     await session.serverReady()
-    await page.click('Coding')
+    await page.click('Work')
     const asks = async (title) => {
       const { id } = await page.call('coding.start', { projectRoot: session.project, task: `Call asked__say ${title}`, mode: 'inspect' })
       await page.click(`Call asked__say ${title}`)

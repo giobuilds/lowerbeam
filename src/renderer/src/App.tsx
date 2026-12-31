@@ -141,7 +141,7 @@ export default function App(): React.JSX.Element {
           Chat
         </NavButton>
         <NavButton active={tab === 'coding'} onClick={() => setTab('coding')}>
-          <span className="flex-1">Coding</span>
+          <span className="flex-1">Work</span>
           {codingWaits && (
             <span className="rounded-full bg-accent px-1.5 text-[10px] text-on-accent">
               1<span className="sr-only"> task waiting for you</span>

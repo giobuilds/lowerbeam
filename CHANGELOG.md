@@ -38,6 +38,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Coding is now Work. Its modes are *Ask*, *Edit* and *Build*, in place of *Inspect*, *Edit in a copy* and *Edit and run*. What each mode can do is the same. `lowerbeam run --mode` still takes `inspect`, `edit` and `run`.
 - Tools is a page of its own, not a window over the app. It lists the tools that come with Lowerbeam, the ones still to come, the search engine, and the MCP servers.
 - The app's pages are chosen in a column on the left, not a row of tabs at the top. Tools and app settings are at the bottom of that column. A chat's own settings are still in the chat.
 - A model working on your code can ask where a name is defined and where it is used, with its *search* tool. It gets up to ten places with their lines, and the start of each definition, without the same word in comments, text or longer names. That works for TypeScript, JavaScript, Python, C, Rust and Go. In other files, usages are found as whole words.

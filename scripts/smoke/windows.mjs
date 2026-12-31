@@ -460,7 +460,7 @@ await check('opens its window and answers', async () => {
   app = startApp(join(root, 'webview'), port, { LOWERBEAM_DATA_DIR: data })
   app.stderr.on('data', (chunk) => (stderr += chunk))
   page = await Page.open(port, app)
-  await waitFor('the tabs', () => page.evaluate("['Chat', 'Server', 'Coding'].every((tab) => document.body.innerText.includes(tab))"))
+  await waitFor('the tabs', () => page.evaluate("['Chat', 'Server', 'Work'].every((tab) => document.body.innerText.includes(tab))"))
   const about = await page.call('app.about')
   must(about.version === version, about)
   await page.call('network.setOffline', true)
@@ -504,7 +504,7 @@ if (store)
     await page.call('server.stop')
   })
 
-// A Windows without the sandbox keeps Edit and run off, and says why.
+// A Windows without the sandbox keeps Build off, and says why.
 const box = failed || bare ? null : await page.call('coding.sandbox')
 if (box && !box.ok && !process.env.LOWERBEAM_REQUIRE_SANDBOX) console.log(`  --   skipped the coding run: ${box.reason}`)
 else
@@ -543,8 +543,8 @@ else
     await page.call('coding.apply', id, {})
     must(existsSync(join(project, 'made.txt')), 'the change was not applied')
 
-    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Coding').click()")
-    await waitFor('Edit and run in the Coding tab', () => page.evaluate("[...document.querySelectorAll('option[value=run]')].some((el) => !el.disabled)"))
+    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Work').click()")
+    await waitFor('Build in Work', () => page.evaluate("[...document.querySelectorAll('button[data-mode=run]')].some((el) => !el.disabled)"))
     await page.call('server.stop')
   })
 

@@ -47,7 +47,7 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 | **Models** | Scan GGUF on disk, VRAM estimate (or `--fit`), remembered launch settings |
 | **Chat** | Streaming markdown, files the model writes for you to download, search/export, images, JSON/GBNF constraints, compaction |
 | **Downloads** | Hugging Face search with fit and rough speed before you pull |
-| **Coding** | Inspect a project, or edit in a copy you review and apply; optional sandboxed *Edit and run*. `lowerbeam run --task "..."` does a run from the terminal |
+| **Work** | Ask about a project, edit a copy you review and apply, or *Build* with sandboxed commands. `lowerbeam run --task "..."` does a run from the terminal |
 | **MCP** | Extra tools from stdin/stdout MCP servers |
 | **Tuning** | `llama-bench` sweep for throughput settings |
 
@@ -63,7 +63,7 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 | GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU) |
 | Memory | Enough for the model you launch; the Server tab says what fits first |
 
-**For *Edit and run*, and MCP servers in the sandbox**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them everything else still works, and the app says which part is missing.
+**For *Build*, and MCP servers in the sandbox**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them everything else still works, and the app says which part is missing.
 
 - The deb and the RPM bring bubblewrap with them. For the AppImage, install it: `sudo dnf install bubblewrap`, `sudo pacman -S bubblewrap` or `sudo apt install bubblewrap`.
 - **Ubuntu 24.04** has AppArmor refuse user namespaces to programs it has no rule for (26.04 has a rule for bubblewrap already). The deb installs a rule for Lowerbeam alone, so there is nothing to do. **On Ubuntu 24.04, prefer the deb**: an AppImage can't install one. To use the AppImage there, turn on Ubuntu's own rule for bubblewrap, then quit Lowerbeam and open it again:

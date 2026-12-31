@@ -232,7 +232,7 @@ function DataRow(): React.JSX.Element {
       <div className="grid grid-cols-[1fr_auto] gap-x-3 text-slate-200">
         <span>{usage.conversations.count} conversation{usage.conversations.count === 1 ? '' : 's'}</span>
         <span className="text-right text-muted">{size(usage.conversations.bytes)}</span>
-        <span>{usage.runs.count} coding run{usage.runs.count === 1 ? '' : 's'}</span>
+        <span>{usage.runs.count} Work run{usage.runs.count === 1 ? '' : 's'}</span>
         <span className="text-right text-muted">{size(usage.runs.bytes)}</span>
         <span>{usage.workspaces.count} workspace cop{usage.workspaces.count === 1 ? 'y' : 'ies'} of projects</span>
         <span className="text-right text-muted">{size(usage.workspaces.bytes)}</span>
@@ -272,7 +272,7 @@ function DataRow(): React.JSX.Element {
         <p className="text-muted">After that, a run keeps its journal; its changes can no longer be applied or undone.</p>
       )}
       <div className="flex flex-col items-start gap-1">
-        {ask('runs', 'Delete all coding runs…', `Delete ${count(usage.runs.count, 'run')} and ${count(usage.workspaces.count, 'workspace copy', 'workspace copies')} (${size(usage.runs.bytes + usage.workspaces.bytes)})? Applied changes stay in your projects; undo goes.`)}
+        {ask('runs', 'Delete all Work runs…', `Delete ${count(usage.runs.count, 'run')} and ${count(usage.workspaces.count, 'workspace copy', 'workspace copies')} (${size(usage.runs.bytes + usage.workspaces.bytes)})? Applied changes stay in your projects; undo goes.`)}
         {ask('conversations', 'Delete all conversations…', `Delete ${count(usage.conversations.count, 'conversation')} (${size(usage.conversations.bytes)})?`)}
         {ask('all', 'Delete all app data…', 'Stop everything and restart, deleting conversations, runs, settings, launch profiles, the official llama.cpp build and browser storage? Models and projects stay. It starts as new, with Offline switched off.')}
       </div>

@@ -159,7 +159,7 @@ pub async fn coding_start(state: State<'_, AppState>, req: Value) -> Result<Valu
         )?;
         let status = runtime.supervisor.status();
         if status.phase != "ready" {
-            return Err("Start a model on the Server tab first: a coding run needs one loaded.".into());
+            return Err("Start a model on the Server tab first: a Work run needs one loaded.".into());
         }
         let port = status.port.ok_or("The server has no port.")?;
         let served = runtime.supervisor.ensure_loaded(req.model.clone())?;

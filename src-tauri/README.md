@@ -86,7 +86,7 @@ Uninstalling keeps it, unless the box to delete the app's data is ticked. The
 first Windows builds kept it in `%LOCALAPPDATA%\Lowerbeam\Data`:
 move that folder yourself to keep your chats.
 
-Coding's *edit and run* mode needs Windows 11, version 24H2 or later, with the
+Work's *Build* mode needs Windows 11, version 24H2 or later, with the
 updates of August 2026 or newer. Commands run in Windows PowerShell, inside a
 sandbox that is part of Windows (`src/platform/windows/sandbox.rs`). Without it the mode
 is off, and the app says why. As on Linux, a command can change its copy of the
@@ -98,7 +98,7 @@ things are different from Linux:
   there, commands can read them.
 - Git Bash does not start in the sandbox, and Rust projects cannot be linked.
 - PowerShell reads every module installed for everyone before it refuses a
-  command that does not exist. The app has it do that once, when Coding looks for
+  command that does not exist. The app has it do that once, when Work looks for
   the sandbox. Where large ones are installed, such as those for Azure, that can
   take a minute, and such a command is slow until then.
 - Vite and Vitest write to `node_modules` to load their config, which is

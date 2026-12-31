@@ -768,7 +768,7 @@ impl CodingSupervisor {
         Ok(())
     }
 
-    /// Whether "Edit and run" can be offered here, and why not when it cannot.
+    /// Whether Build can be offered here, and why not when it cannot.
     pub fn sandbox(&self) -> Value {
         crate::sandbox::probe().to_json()
     }
@@ -895,7 +895,7 @@ impl CodingSupervisor {
     pub fn measure(self: &Arc<Self>, on: MeasureOn) -> Result<Value, String> {
         let corpus = self.corpus.lock().unwrap_or_else(|e| e.into_inner()).clone().ok_or("The measurement corpus is missing from this copy of the app.")?;
         if !self.live.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
-            return Err("Wait for the coding run to finish: a measurement needs the model to itself.".into());
+            return Err("Wait for the Work run to finish: a measurement needs the model to itself.".into());
         }
         let found = self.identifier.status(Some(&on.model_path));
         if found["state"] == "none" {
@@ -1616,7 +1616,7 @@ fn system_prompt(mode: &str) -> String {
         ),
         "edit" => format!("{base} You can change files in a copy with edit_file and write_file. When the task asks for a file, make it with write_file instead of printing it in your answer. A person reviews the changes before they are applied."),
         _ => format!(
-            "{base} This run is read-only: no tool here creates or changes a file. If the task asks for that, say that nothing was written and that the run needs the mode \"Edit in a copy\", and give the content in your answer."
+            "{base} This run is read-only: no tool here creates or changes a file. If the task asks for that, say that nothing was written and that the run needs the mode \"Edit\", and give the content in your answer."
         ),
     }
 }
