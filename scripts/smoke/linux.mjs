@@ -189,9 +189,9 @@ class Session extends shared.Session {
     session.opened = join(session.root, 'opened')
     await writeFile(join(bin, 'xdg-open'), `#!/bin/sh\necho "$1" >> "${session.opened}"\n`)
     await chmod(join(bin, 'xdg-open'), 0o755)
-    // The recorder of the desktop's sound: what was said, and then silence for as long as it runs.
+    // The recorder of the desktop's sound: what was said, as fast as it was spoken, and then silence for as long as it runs.
     await writeFile(join(session.root, 'said.raw'), shared.tone())
-    await writeFile(join(bin, 'parec'), `#!/bin/sh\ncat "${join(session.root, 'said.raw')}"\nwhile sleep 0.1; do head -c 3200 /dev/zero; done\n`)
+    await writeFile(join(bin, 'parec'), `#!/bin/sh\ncat "${join(session.root, 'said.raw')}" /dev/zero | while sleep 0.1; do head -c 3200; done\n`)
     await chmod(join(bin, 'parec'), 0o755)
     const runtime = await session.folder('runtime')
     session.llama = join(session.root, 'llama')
