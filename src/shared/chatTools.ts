@@ -13,6 +13,11 @@ import type { McpPlace, McpServerConfig, ToolDefinition } from './types.js'
 import type { StreamedToolCall } from './chatClient.js'
 import { CREATE_FILE } from './chatFiles.js'
 
+export const CALCULATE = 'calculate'
+
+/** On in a new chat without anyone asking: they reach neither the network nor the disk. */
+const FROM_THE_START: readonly string[] = [CREATE_FILE, CALCULATE]
+
 export type ServerToggleState = 'on' | 'off' | 'mixed'
 
 export interface ChatToolGroup {
@@ -104,9 +109,9 @@ export function withServerTool(config: McpServerConfig, name: string, on: boolea
 
 /**
  * The tools a reply will declare. A constrained reply gets none: llama.cpp
- * does not decode under a grammar and offer tools in one request. Writing files
- * is on without anyone asking, so a model whose template has no tools is not
- * offered it: llama.cpp would force its replies into a format of its own.
+ * does not decode under a grammar and offer tools in one request. Some tools are
+ * on without anyone asking, so a model whose template has no tools is not
+ * offered those: llama.cpp would force its replies into a format of its own.
  */
 export function declaredToolsForReply(
   available: readonly ToolDefinition[],
@@ -115,15 +120,15 @@ export function declaredToolsForReply(
   modelCallsTools = true
 ): ToolDefinition[] {
   if (constrained) return []
-  return available.filter((tool) => chosen.includes(tool.name) && (modelCallsTools || tool.name !== CREATE_FILE))
+  return available.filter((tool) => chosen.includes(tool.name) && (modelCallsTools || !FROM_THE_START.includes(tool.name)))
 }
 
 /**
  * The tools a new chat starts with: those of the chat it was opened from, and
- * writing files, which reaches neither the network nor the disk.
+ * the ones that are on from the start. A chat that is there already keeps its own.
  */
 export function toolsForNewChat(from: readonly string[]): string[] {
-  return from.includes(CREATE_FILE) ? [...from] : [...from, CREATE_FILE]
+  return [...from, ...FROM_THE_START.filter((name) => !from.includes(name))]
 }
 
 /** Whether a call's arguments are the object they should be. A reply cut off mid-call leaves half of one. */

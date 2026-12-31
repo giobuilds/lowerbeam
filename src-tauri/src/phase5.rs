@@ -59,6 +59,17 @@ pub fn builtin_tools() -> Vec<Value> {
                 "content": { "type": "string", "description": "The whole content of the file" }
             }, "required": ["name", "content"] }
         }),
+        json!({
+            "name": "calculate",
+            "label": "Calculate",
+            "source": "builtin",
+            "description": "Calculate arithmetic, percentages or unit conversions.",
+            "parameters": { "type": "object", "properties": {
+                "expression": { "type": "string", "description": "Such as (3 + 4) * 2, 15% of 80 or sqrt(2). For a conversion only the amount, such as 26.2" },
+                "from": { "type": "string", "description": "Only for a conversion: the unit of the amount, such as miles" },
+                "to": { "type": "string", "description": "Only for a conversion: the unit wanted, such as km" }
+            }, "required": ["expression"] }
+        }),
     ]
 }
 
@@ -73,6 +84,10 @@ pub fn run_builtin(name: &str, args: &Value, gate: &NetworkGate, searxng: &str) 
             Ok(_hold) => crate::web::run_fetch(args.get("url").and_then(Value::as_str).unwrap_or("")),
         },
         "create_file" => create_file(args),
+        "calculate" => match crate::calculator::calculate(args) {
+            Ok(line) => json!({ "ok": true, "summary": line, "content": line }),
+            Err(why) => crate::web::tool_fail(name, &why),
+        },
         other => crate::web::tool_fail(other, &format!("There is no tool called {other}.")),
     }
 }

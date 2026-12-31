@@ -50,13 +50,13 @@ console.log('\na reply saved as it is gets a name from its text')
   assert.equal(replyFileName('***'), 'reply.md'); ok('or a plain one')
 }
 
-console.log('\nwriting files is on in a new chat, for a model that can')
+console.log('\nwriting files and calculating are on in a new chat, for a model that can')
 {
-  assert.deepEqual(toolsForNewChat([]), ['create_file'])
-  assert.deepEqual(toolsForNewChat(['web_search', 'create_file']), ['web_search', 'create_file']); ok('added once, beside the tools of the last chat')
-  const tools = ['create_file', 'web_search'].map((name): ToolDefinition => ({ name, label: name, source: 'builtin', description: '', parameters: {} }))
-  const names = (constrained: boolean, can: boolean): string[] => declaredToolsForReply(tools, ['create_file', 'web_search'], constrained, can).map((t) => t.name)
-  assert.deepEqual(names(false, true), ['create_file', 'web_search'])
+  assert.deepEqual(toolsForNewChat([]), ['create_file', 'calculate'])
+  assert.deepEqual(toolsForNewChat(['calculate', 'web_search', 'create_file']), ['calculate', 'web_search', 'create_file']); ok('added once, beside the tools of the last chat')
+  const tools = ['create_file', 'calculate', 'web_search'].map((name): ToolDefinition => ({ name, label: name, source: 'builtin', description: '', parameters: {} }))
+  const names = (constrained: boolean, can: boolean): string[] => declaredToolsForReply(tools, ['create_file', 'calculate', 'web_search'], constrained, can).map((t) => t.name)
+  assert.deepEqual(names(false, true), ['create_file', 'calculate', 'web_search'])
   assert.deepEqual(names(false, false), ['web_search']); ok('not offered to a model without tools, where a tool the person chose still is')
   assert.deepEqual(names(true, true), []); ok('nor beside a reply format')
 }
