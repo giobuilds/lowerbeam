@@ -55,7 +55,7 @@ pub fn summarise(command: &str, exit: Option<i64>, output: &str, workspace: &Pat
 
 /// One program with its arguments. The exit code of a line that has more in it
 /// can be another program's. `2>&1` only joins the two streams.
-fn is_single(command: &str) -> bool {
+pub fn is_single(command: &str) -> bool {
     !command.replace("2>&1", "").contains(['|', ';', '&', '\n', '`', '<', '>', '(', '{'])
 }
 
@@ -110,7 +110,7 @@ fn cut(line: &str) -> String {
 }
 
 /// A path as the model's tools take it: from the project's folder, with `/`.
-fn inside(place: &str, workspace: &Path) -> String {
+pub fn inside(place: &str, workspace: &Path) -> String {
     let place = place.replace('\\', "/");
     let root = format!("{}/", workspace.to_string_lossy().replace('\\', "/").trim_end_matches('/'));
     place.strip_prefix(&root).unwrap_or(&place).to_string()

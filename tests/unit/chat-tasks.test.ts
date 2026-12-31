@@ -6,6 +6,7 @@
  * a save, a model or a tool was still on its way.
  */
 import assert from 'node:assert/strict'
+import { chatDay } from '@shared/chatDay.js'
 import type { ChatMessageView, ConversationView, ServedModel, ServerStatus, ToolDefinition } from '@shared/types.js'
 import { DEFAULT_LAUNCH_CONFIG } from '@shared/types.js'
 import { mcpDecisions } from '@shared/mcpConfirm.js'
@@ -70,6 +71,9 @@ globalThis.fetch = async (_url, init) => {
   const chunk = JSON.stringify({ model: 'mock', choices: [{ delta, finish_reason: 'stop' }] })
   return new Response(`data: ${chunk}\n\ndata: [DONE]\n\n`, { status: 200 })
 }
+
+/** What was asked in the newest message, without the day a chat from before is told with it. */
+const asked = (request: Request): string => String(request.messages.at(-1)!.content).replace(/\n\n\[Today is [^\]]*\]/, '')
 
 const say = (role: 'user' | 'assistant', content: string): ChatMessageView => ({ id: `${role}:${content}`, role, content, createdAt: 1 })
 
@@ -144,7 +148,8 @@ await check('editing a message mid-reply replaces the reply, and Stop still work
   const edit = store().editUserMessage(chat(id).messages[0]!.id, 'new wording')
   await settle()
   assert.equal(requests.length, 2)
-  assert.equal(requests[1]!.messages.at(-1)!.content, 'new wording')
+  assert.equal(asked(requests[1]!), 'new wording')
+  assert.ok(String(requests[1]!.messages[0]!.content).endsWith(`This chat began on ${chatDay()}.`))
   assert.ok(store().streams[id], 'the new reply can be stopped')
   store().stop(id)
   await Promise.all([first, edit])
@@ -264,7 +269,7 @@ await check('Search stops the reply, searches, and leaves the chat as it was set
   await first
   assert.deepEqual(said(id), ['Arduino UNO Q ideas', 'Found.'])
   assert.deepEqual(ran, ['web_search'])
-  assert.match(requests[1]!.messages.at(-1)!.content, /^Arduino UNO Q ideas\n\n\[The user asked for a web search/)
+  assert.match(asked(requests[1]!), /^Arduino UNO Q ideas\n\n\[The user asked for a web search/)
   assert.deepEqual([requests[0]!.tools, requests[1]!.tools?.length, chat(id).tools], [undefined, 1, []])
 })
 await check('a model that answers without searching has the search made for it, once', async () => {
@@ -302,7 +307,7 @@ await check('a message that does not is left alone, and a search the model tries
   const id = start({ tools: ['web_search:auto'] })
   model = searchesOnce
   await store().send('Who was Napoleon?')
-  assert.equal(requests[0]!.messages.at(-1)!.content, 'Who was Napoleon?')
+  assert.equal(asked(requests[0]!), 'Who was Napoleon?')
   assert.equal(requests[0]!.tools?.length, 2)
   assert.deepEqual([ran, calls(id).map((c) => c.ok)], [[], [false]])
 })
@@ -402,7 +407,7 @@ await check('editing a summarised message drops the summary and asks the new que
   const id = start(summarised())
   await store().editUserMessage(chat(id).messages[2]!.id, 'a different question')
   assert.ok(!JSON.stringify(requests).includes('plover'))
-  assert.equal(requests[0]!.messages.at(-1)!.content, 'a different question')
+  assert.equal(asked(requests[0]!), 'a different question')
   assert.equal(chat(id).compaction, null)
 })
 await check('a chat saved with a deleted message still in its summary is repaired when opened', async () => {

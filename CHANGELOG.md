@@ -27,23 +27,28 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Chat can calculate. A model gets a tool for arithmetic, percentages and units of length, mass, volume, time, digital storage and temperature, so it does not have to work them out itself. It runs on this computer and needs no internet. It is on in new chats and can be switched off with the other tools. Chats you already have stay as they are.
+- A model in Chat knows today’s date and your time zone, also when a chat goes on another day. A chat from before this version learns it with your next message.
 - On Linux, an MCP server on this computer can run in a sandbox. New ones do, unless you switch it off for that server under *Tools*. There it has a folder of its own, and the folders you choose, each *Read only* or *Can change*. It has no network unless you turn on *Allow internet*, and then it reaches the internet but not your local network or other programs on this computer. Files that look like credentials are hidden from it. One started with `npx` or `uvx` is downloaded once, at one exact version and without running install scripts, and that version is used until you press *Check for update* and then *Update*. The version it has stays if the new one cannot be downloaded. If the sandbox does not work, the server is not started. Servers you already have stay outside the sandbox and are marked so.
 - Each tool of an MCP server has a switch under *Tools*. One that is off is not offered to any model, and the server keeps running.
 - Coding can use MCP servers. Under *Tools* you choose where each one is offered: Chat, *Inspect*, *Edit in a copy*, *Edit and run*. It is only Chat until you choose more. The run pauses before each call, shows what it will send, and goes on when you press *Allow* or *Don’t allow*. A server in the sandbox is started anew for each run and sees the copy of your project, never the project itself, or the project read only in *Inspect*. Calls to it are not asked about when it has no internet and no folder it can change. `lowerbeam run` offers none, as it has no window to ask in.
 - The Linux packages have llama.cpp inside, so nothing has to be downloaded before the first model, and OpenSSL 3 is no longer needed. It is used when you have no llama.cpp of your own. One you chose, downloaded or installed yourself stays in use, and you can switch under *Server*.
 - When a coding run is compacted, the run shows the summary the model was given in place of its earlier messages, also after a restart. If compacting failed, it says why. Runs from before this version say that the summary was not saved.
 - *Compact now* in the context readout of a coding run. It replaces the older messages with a summary before the model’s next step, also when automatic compaction is off.
+- Chat can work with dates and times. A model gets a tool that converts a time between time zones, with summer time, counts the days between two dates, and knows what time it is now. It runs on this computer and needs no internet. It is on in new chats and can be switched off with the other tools. Chats you already have stay as they are.
 
 ### Changed
 
+- A model working on your code can ask where a name is defined and where it is used, with its *search* tool. It gets up to ten places with their lines, and the start of each definition, without the same word in comments, text or longer names. That works for TypeScript, JavaScript, Python, C, Rust and Go. In other files, usages are found as whole words.
 - While a coding run is going, its context readout includes what files and commands have added since the model’s last reply. It is an estimate, shown as *about*, until the next reply gives the measured number.
 - The network badge shows when Lowerbeam talks to an MCP server on the web, and when an MCP server in the sandbox uses the internet. *Offline* now takes the internet from a sandboxed server that is already running, in Chat and in a coding run. It runs on, and has it back when you turn *Offline* off.
 - When a coding run runs your tests, the model gets how many passed and failed, and the first five failures with their file, line and message, in place of the last 6,000 characters of the output. That leaves more of its context for the work. It is for `cargo test`, Node’s test runner and Python’s `unittest`; other commands are as before. The run still keeps the whole output.
+- When code does not compile in a coding run, the model gets the first eight errors, one line each with file, line and message, and the number of warnings. Errors in files it changed come first. It is for `cargo` and TypeScript’s `tsc`; the run still keeps the whole output.
 
 ### Fixed
 
 - A model is told everything it needs to call an MCP tool: which values are allowed, what a list holds, and the fields inside an object. Before, it only saw the name, type and description of each top-level argument, and had to guess the rest.
 - A long answer from an MCP tool no longer fills the model's context in Chat. The model gets the first 6,000 characters, as with a web page, and is told how much was left out.
+- *Delete all app data* on Windows no longer leaves the window’s own storage behind when Windows is slow to let go of it. Lowerbeam waits up to 10 seconds for that instead of 3, and still tells you if something could not be deleted.
 
 ### Security
 

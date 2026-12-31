@@ -1,0 +1,52 @@
+    Checking chk v0.1.0 (/work)
+error[E0425]: cannot find value `missing` in this scope
+ --> src/lib.rs:9:23
+  |
+9 |     println!("{s}{}", missing);
+  |                       ^^^^^^^ not found in this scope
+
+warning: unused import: `std::fs`
+ --> src/lib.rs:1:5
+  |
+1 | use std::fs;
+  |     ^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+error[E0308]: mismatched types
+ --> src/lib.rs:4:5
+  |
+2 | pub fn total(prices: &[i32]) -> String {
+  |                                 ------ expected `String` because of return type
+3 |     let unused = 1;
+4 |     prices.len()
+  |     ^^^^^^^^^^^^ expected `String`, found `usize`
+  |
+help: try using a conversion method
+  |
+4 |     prices.len().to_string()
+  |                 ++++++++++++
+
+error[E0061]: this function takes 1 argument but 2 arguments were supplied
+  --> src/lib.rs:10:5
+   |
+10 |     total(1, 2);
+   |     ^^^^^ -  - unexpected argument #2 of type `{integer}`
+   |           |
+   |           expected `&[i32]`, found integer
+   |
+note: function defined here
+  --> src/lib.rs:2:8
+   |
+ 2 | pub fn total(prices: &[i32]) -> String {
+   |        ^^^^^ --------------
+help: remove the extra argument
+   |
+10 -     total(1, 2);
+10 +     total(/* &[i32] */);
+   |
+
+Some errors have detailed explanations: E0061, E0308, E0425.
+For more information about an error, try `rustc --explain E0061`.
+warning: `chk` (lib) generated 1 warning
+error: could not compile `chk` (lib) due to 3 previous errors; 1 warning emitted

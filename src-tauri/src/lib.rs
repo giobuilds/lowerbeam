@@ -3,6 +3,7 @@ mod atomic;
 mod bench;
 mod bridge;
 mod calculator;
+mod date_time;
 mod capability;
 mod cli;
 mod chat_stream;
@@ -71,6 +72,7 @@ mod updater;
 mod coding;
 mod phase5;
 mod commands_phase5;
+mod diagnostics;
 
 #[cfg(test)]
 mod lifecycle_it;
