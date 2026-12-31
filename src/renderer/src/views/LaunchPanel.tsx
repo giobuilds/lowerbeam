@@ -594,8 +594,9 @@ function LocalApi({ status }: { status: ServerStatus | null }): React.JSX.Elemen
 
   const running = status?.phase === 'ready' && status.port ? status : null
   const urls = running ? [`http://127.0.0.1:${running.port}/v1`, ...(running.lan ? lanIps.map((ip) => `http://${ip}:${running.port}/v1`) : [])] : []
-  const pending =
-    running && ((api.port !== null && api.port !== running.port) || (api.apiKey || null) !== running.apiKey || api.lan !== running.lan)
+  // With no port and no key set, the running server's key was made at launch.
+  const keyChanged = api.apiKey ? api.apiKey !== running?.apiKey : api.port !== null && !!running?.apiKey
+  const pending = running && ((api.port !== null && api.port !== running.port) || keyChanged || api.lan !== running.lan)
 
   return (
     <section className="mt-2 space-y-2 border-t border-edge pt-3">
@@ -618,13 +619,13 @@ function LocalApi({ status }: { status: ServerStatus | null }): React.JSX.Elemen
             onKeyDown={(e) => e.key === 'Enter' && commitPort()}
           />
         </Field>
-        <Field label="API key" hint={api.apiKey ? 'Required by every client, this app included' : 'None: anyone on this computer can use it'}>
+        <Field label="API key" hint={api.apiKey ? 'Required by every client, this app included' : api.port === null ? 'Empty: a new key each launch' : 'None: anyone on this computer can use it'}>
           <div className="flex gap-1">
             <input
               type={showKey ? 'text' : 'password'}
               className={`${inputClass} min-w-0 font-mono text-xs`}
               value={api.apiKey}
-              placeholder="none"
+              placeholder={api.port === null ? 'automatic' : 'none'}
               spellCheck={false}
               onChange={(e) => setApi({ ...api, apiKey: e.target.value })}
               onBlur={() => void save({ apiKey: api.apiKey.trim(), lan: api.apiKey.trim() ? api.lan : false })}

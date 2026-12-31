@@ -20,6 +20,10 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Breaking
+
+- The local API asks for a key when its port is automatic. Lowerbeam makes a new one at each launch and uses it itself, so other programs on this computer can no longer use the model by finding the port. *Copy key* under *Local API* gives it to a program of yours, `lowerbeam serve` prints it, and the built-in web page of llama.cpp asks for it. A fixed port works as before, with the key you set or none, and so does a key of your own.
+
 ### Added
 
 - Chat can calculate. A model gets a tool for arithmetic, percentages and units of length, mass, volume, time, digital storage and temperature, so it does not have to work them out itself. It runs on this computer and needs no internet. It is on in new chats and can be switched off with the other tools. Chats you already have stay as they are.

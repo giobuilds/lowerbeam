@@ -489,13 +489,17 @@ if (store)
     const model = join(root, 'tiny.gguf')
     writeFileSync(model, tinyModel())
     await page.call('server.start', { modelPath: model, autoFit: false, gpuLayers: 0, contextSize: 512, flashAttn: false, noWarmup: false, cacheTypeK: 'f16', cacheTypeV: 'f16', parallel: 1, threads: -1, mmprojPath: null })
-    const { port } = await waitFor('the model', async () => {
+    const { port, apiKey } = await waitFor('the model', async () => {
       const status = await page.call('server.status')
       must(status.phase !== 'crashed', status.error)
       return status.phase === 'ready' && status
     }, 60000)
     const body = JSON.stringify({ messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8, ignore_eos: true })
-    const { usage } = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', body }).then((res) => res.json())
+    const ask = (headers) => fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', headers, body })
+    // The port is automatic and no key is set, so this launch has its own.
+    const { status } = await ask({})
+    must(status === 401, `a program without the key was answered with ${status}`)
+    const { usage } = await ask({ authorization: `Bearer ${apiKey}` }).then((res) => res.json())
     must(usage?.completion_tokens === 8, usage ?? 'no answer')
     await page.call('server.stop')
   })

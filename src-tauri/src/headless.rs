@@ -157,7 +157,7 @@ pub fn serve(command: &ServeCommand, env: &ServeEnv) -> Result<(), String> {
         }
         let port = supervisor.status().port.unwrap_or(0);
         (env.say)(&format!("serving at http://127.0.0.1:{port}/v1"));
-        for line in serve_status_lines(&api) {
+        for line in serve_status_lines(&api, supervisor.status().api_key.as_deref()) {
             (env.say)(&line);
         }
         stay_up(&supervisor, env)
@@ -637,7 +637,10 @@ mod tests {
         let (result, said) = served.finish();
         assert_eq!(result, Ok(()));
         assert_eq!(said[0], "loading newer.gguf");
-        assert!(said.iter().any(|line| line.contains("Only this machine can reach it")), "{said:?}");
+        // Nothing is set, so the port is free and the key made: serve is the
+        // only place that can show it.
+        let key = said.iter().find_map(|line| line.split_once("made for this launch: ")).map(|(_, key)| key.len());
+        assert_eq!(key, Some(48), "{said:?}");
         assert_eq!(said.last().unwrap(), "stopping");
         // Nothing is left behind to be adopted.
         assert!(!dir.join("server.json").exists());
