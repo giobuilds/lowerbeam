@@ -33,9 +33,7 @@ export function GraphicsChoice({ disabled }: { disabled: boolean }): React.JSX.E
           </label>
         ))}
       </div>
-      <p className="mt-2 leading-snug text-muted">
-        {view.test ? testSentence(view.test) : 'These graphics are part of the processor, so either can be the faster one. The test runs the chosen model on both.'}
-      </p>
+      {view.test && <p className="mt-2 leading-snug text-muted">{testSentence(view.test)}</p>}
       {error && <p role="alert" className="mt-2 text-rose-300">{error}</p>}
       <div className="mt-2 flex items-center gap-3">
         {testing ? (

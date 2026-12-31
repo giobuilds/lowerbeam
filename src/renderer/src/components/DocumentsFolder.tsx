@@ -14,7 +14,7 @@ export function DocumentsFolder(): React.JSX.Element {
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <p className="text-xs text-slate-200">Search documents</p>
-          <p className="text-[11px] text-muted">Finds passages in a folder you choose, and says where they stand. PDF, Word, LibreOffice, text, Markdown and web pages.</p>
+          <p className="text-[11px] text-muted">Searches a folder of PDFs, Word files, notes and web pages</p>
         </div>
         <button type="button" onClick={() => void choose()} className={button}>{view?.folder ? 'Change folder' : 'Choose folder'}</button>
         {view?.folder && <button type="button" onClick={() => void forget()} className={button}>Stop using it</button>}
@@ -24,9 +24,9 @@ export function DocumentsFolder(): React.JSX.Element {
           <p className="truncate text-slate-300" title={view.folder}>{view.folder}</p>
           <p role="status" className="text-muted">
             {view.missing
-              ? 'The folder is not there. What was read of it can still be searched.'
+              ? 'Folder not found. What was read can still be searched.'
               : `${count(view.documents, 'document')}${view.reading ? ', reading…' : view.waiting ? `, ${count(view.waiting, 'PDF')} left to read` : ''}.`}
-            {view.full && ' There is more in the folder than can be searched, so choose a smaller one.'}
+            {view.full && ' Too much to search all of it.'}
           </p>
           <p className="mt-0.5 text-muted">Switch it on in a chat’s settings.</p>
           {problems.length > 0 && (

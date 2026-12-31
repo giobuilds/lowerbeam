@@ -71,8 +71,8 @@ export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Eleme
               <div className="mt-1.5">
                 <p className="text-[11px] leading-snug text-slate-300">
                   {(WEB_TOOLS as readonly string[]).includes(call.name)
-                    ? 'This chat has passages from your documents, and this sends what is below to the internet. It does not run until you allow it.'
-                    : 'This runs a tool from an MCP server. It does not run until you allow it.'}
+                    ? 'This chat has passages from your documents. Send this to the internet?'
+                    : 'Run this tool from an MCP server?'}
                 </p>
                 {call.argumentsJson && call.argumentsJson !== '{}' && (
                   <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-ink p-2 text-[11px] text-muted">

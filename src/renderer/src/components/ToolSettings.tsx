@@ -70,7 +70,7 @@ const WORK_TOOLS: Array<[string, string, string]> = [
   ['List files', 'Lists one folder', 'Ask, Edit, Build'],
   ['Search', 'Finds text, a definition, or where a name is used', 'Ask, Edit, Build'],
   ['Read', 'Reads part of a file, with line numbers', 'Ask, Edit, Build'],
-  ['Library docs', 'Looks up the documentation of the library versions a project has installed. npm, Python, Rust and Go', 'Ask, Edit, Build'],
+  ['Library docs', 'Looks up the installed version of a library. npm, Python, Rust and Go', 'Ask, Edit, Build'],
   ['Edit file', 'Replaces one passage', 'Edit, Build'],
   ['Write file', 'Creates or replaces a file', 'Edit, Build'],
   ['Run command', 'Runs a command in the sandbox, and shortens test and compiler output', 'Build']

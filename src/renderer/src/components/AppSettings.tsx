@@ -115,10 +115,10 @@ function Dictation(): React.JSX.Element | null {
         <h2 className="text-xs font-semibold text-slate-200">Dictation</h2>
         <p className="mt-1 text-[11px] text-muted">
           {view.ready
-            ? `${view.model} writes down what you say, on this computer. It takes ${gb(view.size)} on the disk.`
+            ? `${view.model} · ${gb(view.size)}`
             : view.downloading
-              ? `Downloading ${view.model}: ${gb(view.received)} of ${gb(view.size)}.`
-              : `Talk instead of typing. It needs a speech model, ${view.model}: a download of ${gb(view.size)}.`}
+              ? `${gb(view.received)} of ${gb(view.size)}`
+              : `Talk instead of typing · ${gb(view.size)}`}
         </p>
         {error && <p role="alert" className="mt-1 text-[11px] text-rose-200">{error}</p>}
       </div>
