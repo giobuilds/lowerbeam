@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { activeConversation, isStreaming, useChatStore } from '../state/chatStore.js'
 import { useServerStore } from '../state/serverStore.js'
 import { Message } from '../components/Message.js'
-import { ChatSidebar } from '../components/ChatSidebar.js'
 import { ChatSettings } from '../components/ChatSettings.js'
 import { ContextMeter } from '../components/ContextMeter.js'
 import { CompactionMark } from '../components/CompactionMark.js'
@@ -17,7 +16,7 @@ import { servedModel } from '@shared/served.js'
 import { WEB_SEARCH } from '@shared/searchBudget.js'
 import { transcriptThrough } from '@context/verify.js'
 
-export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): React.JSX.Element {
+export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () => void; onOpenServer: () => void }): React.JSX.Element {
   const active = useChatStore(activeConversation)
   const streaming = useChatStore((s) => (s.activeId ? isStreaming(s, s.activeId) : false))
   const streamingMessageId = useChatStore((s) =>
@@ -149,7 +148,6 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
 
   return (
     <div className="flex h-full min-h-0">
-      <ChatSidebar />
 
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center gap-3 border-b border-edge px-4 py-2">
@@ -178,7 +176,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
 
         {!ready && (
           <p className="border-b border-amber-900/60 bg-amber-950/30 px-4 py-2 text-xs text-amber-200">
-            No model is running — start one on <strong>Server</strong> to chat.
+            No model is running. <button type="button" onClick={onOpenServer} className="font-medium underline-offset-2 hover:underline">Start one</button>
           </p>
         )}
 

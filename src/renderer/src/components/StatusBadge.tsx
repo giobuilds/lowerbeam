@@ -1,6 +1,6 @@
 import type { ServerPhase } from '@shared/types.js'
 
-const STYLES: Record<ServerPhase, { label: string; dot: string; text: string }> = {
+export const PHASES: Record<ServerPhase, { label: string; dot: string; text: string }> = {
   stopped: { label: 'Stopped', dot: 'bg-slate-500', text: 'text-slate-300' },
   starting: { label: 'Starting', dot: 'bg-amber-400 animate-pulse', text: 'text-amber-200' },
   loading: { label: 'Loading', dot: 'bg-amber-400 animate-pulse', text: 'text-amber-200' },
@@ -10,12 +10,10 @@ const STYLES: Record<ServerPhase, { label: string; dot: string; text: string }> 
   crashed: { label: 'Crashed', dot: 'bg-rose-500', text: 'text-rose-200' }
 }
 
-/** `live` announces phase changes; only one badge on screen should, or each change is read twice. */
-export function StatusBadge({ phase, live = false }: { phase: ServerPhase; live?: boolean }): React.JSX.Element {
-  const s = STYLES[phase]
+export function StatusBadge({ phase }: { phase: ServerPhase }): React.JSX.Element {
+  const s = PHASES[phase]
   return (
     <span
-      role={live ? 'status' : undefined}
       aria-label={`Server: ${s.label}`}
       className="inline-flex items-center gap-2 rounded-full border border-edge bg-panel px-3 py-1">
       <span aria-hidden="true" className={`h-2 w-2 rounded-full ${s.dot}`} />

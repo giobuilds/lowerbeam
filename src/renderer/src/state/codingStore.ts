@@ -69,7 +69,8 @@ interface CodingState {
   /** Remove one run from the list. A run that is still going is refused. */
   remove: (runId: string) => Promise<void>
   removeConversation: (id: string) => Promise<void>
-  newConversation: () => void
+  /** In the current project, or in another one, which becomes the current. */
+  newConversation: (root?: string) => void
   pickProject: () => Promise<void>
   toggleProjectCollapsed: (root: string) => void
   expandProject: (root: string) => void
@@ -161,11 +162,11 @@ export const useCodingStore = create<CodingState>((set, get) => ({
     }
   },
 
-  newConversation() {
+  newConversation(root) {
     if (get().starting) return
-    const project = get().project
+    const project = root ?? get().project
     if (project) get().expandProject(project)
-    set({ activeConversationId: null, task: '', terms: DEFAULT_TERMS, error: null })
+    set({ project, activeConversationId: null, task: '', terms: DEFAULT_TERMS, error: null })
   },
 
   toggleProjectCollapsed(root) {
