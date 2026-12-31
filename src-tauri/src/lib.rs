@@ -17,6 +17,7 @@ mod evidence;
 mod fit;
 mod gguf;
 mod gpu;
+mod graphics;
 mod headless;
 mod health;
 mod hybrid;
@@ -213,6 +214,10 @@ pub fn run() {
             commands::binary_health_check,
             commands::binary_devices,
             commands::gpu_sensors,
+            commands::graphics_state,
+            commands::graphics_test,
+            commands::graphics_use,
+            commands::graphics_cancel,
             commands::official_managed,
             commands::official_bundled,
             commands::official_install,
@@ -431,7 +436,7 @@ mod threading_tests {
         "app_about", "bench_cancel", "bench_state", "binary_info", "binary_list", "chat_create", "chat_get", "chat_list",
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
         "coding_cancel_measure", "coding_compact", "coding_decide", "coding_get", "coding_list", "coding_measure_state", "data_erased", "downloads_cancel",
-        "downloads_clear_finished", "downloads_forget", "downloads_list", "local_api_get", "local_api_set", "logs_since",
+        "downloads_clear_finished", "downloads_forget", "downloads_list", "graphics_cancel", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_bundled", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
         "profiles_list", "profiles_put", "profiles_shared",

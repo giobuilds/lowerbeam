@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, State, Theme, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, Theme, WebviewWindow};
 
 use crate::AppState;
 
@@ -291,6 +291,38 @@ pub async fn binary_devices(app: AppHandle) -> Value {
         from_result(runtime(&state).map(|runtime| crate::runtime::binary_devices(&runtime)))
     })
     .await
+}
+
+#[tauri::command(async)]
+pub async fn graphics_state(app: AppHandle) -> Value {
+    blocking(app, move |_, state| from_result(runtime(&state).map(|runtime| runtime.graphics(&state.settings)))).await
+}
+
+/// Runs the model on the integrated graphics and on the processor, and answers
+/// when it is known which is faster.
+#[tauri::command(async)]
+pub async fn graphics_test(app: AppHandle, model_path: String) -> Value {
+    blocking(app, move |app, state| {
+        from_result(runtime(&state).and_then(|runtime| {
+            runtime.test_graphics(&state.settings, &model_path, &|step| {
+                let _ = app.emit("graphics:step", step);
+            })
+        }))
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub async fn graphics_use(app: AppHandle, choice: crate::graphics::Use) -> Value {
+    blocking(app, move |_, state| from_result(runtime(&state).and_then(|runtime| runtime.use_graphics(&state.settings, choice)))).await
+}
+
+#[tauri::command(async)]
+pub fn graphics_cancel(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| {
+        runtime.graphics.cancel();
+        Value::Null
+    }))
 }
 
 #[tauri::command(async)]

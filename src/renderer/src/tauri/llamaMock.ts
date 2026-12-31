@@ -9,6 +9,8 @@ import type {
   FitSuggestion,
   GpuDevice,
   GpuSensor,
+  GraphicsView,
+  RunsOn,
   HealthCheckResult,
   HfFile,
   HfModel,
@@ -83,6 +85,8 @@ const MISSING_BINARY: BinaryInfo = {
   devices: [],
   label: 'no llama.cpp found'
 }
+
+const GRAPHICS: GraphicsView = { devices: [], shared: false, uses: 'graphics', test: null, testing: false }
 
 const STOPPED: ServerStatus = {
   phase: 'stopped',
@@ -277,6 +281,13 @@ export function createLlamaMock(): LlamaGuiApi {
     },
     gpu: {
       sensors: async (): Promise<GpuSensor[]> => canned([])
+    },
+    graphics: {
+      state: async () => canned(GRAPHICS),
+      test: async (_modelPath: string) => canned(GRAPHICS),
+      cancel: async () => canned(null),
+      use: async (choice: RunsOn) => canned({ ...GRAPHICS, uses: choice }),
+      onStep: (_cb) => unsubscribe()
     },
     official: {
       managed: async (): Promise<ManagedBuild | null> => canned(null),

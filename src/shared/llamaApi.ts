@@ -26,6 +26,8 @@ import type {
   DownloadJob,
   FitSuggestion,
   GpuDevice,
+  GraphicsView,
+  RunsOn,
   GpuSensor,
   HeldLink,
   HealthCheckResult,
@@ -127,6 +129,14 @@ export interface LlamaGuiApi {
   }
   gpu: {
     sensors: () => Promise<GpuSensor[]>
+  }
+  graphics: {
+    state: () => Promise<GraphicsView>
+    /** Run the model on the integrated graphics and on the processor, and use the faster. Takes up to a few minutes. */
+    test: (modelPath: string) => Promise<GraphicsView>
+    cancel: () => Promise<null>
+    use: (choice: RunsOn) => Promise<GraphicsView>
+    onStep: (cb: (step: RunsOn) => void) => Unsubscribe
   }
   official: {
     managed: () => Promise<ManagedBuild | null>

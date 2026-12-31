@@ -1,14 +1,14 @@
 //! `llama fit-params`, matching Electron's `fit.ts`.
 
-use crate::probe::capture;
+use crate::probe::capture_from;
 use crate::types::{BinaryInfo, FitSuggestion};
 
 pub fn fit_params(binary: &BinaryInfo, model_path: &str) -> Option<FitSuggestion> {
     if binary.kind != "unified" || binary.path.is_empty() {
         return None;
     }
-    let out = capture(
-        &binary.path,
+    let out = capture_from(
+        crate::graphics::command(binary, &binary.path),
         &["fit-params".into(), "--model".into(), model_path.into()],
     )
     .ok()?;

@@ -794,6 +794,17 @@ async function commands(session, check, web, { run, git, original, note }) {
       await page.call(method, ...params).catch((err) => { throw new Error(`${method}: ${err.message}`) })
     }
   })
+  await check('tests integrated graphics against the processor, and uses the faster', async () => {
+    const before = await page.call('graphics.state')
+    must(before.shared && before.uses === 'graphics' && !before.test, before)
+    const tested = await page.call('graphics.test', LAUNCH.modelPath)
+    must(tested.uses === 'processor' && tested.test.graphics.generation === 4 && tested.test.processor.generation === 12, tested)
+    const used = await page.call('binary.info')
+    must(used.processorOnly && used.devices.length === 0 && (await page.call('binary.devices')).length === 0, 'it still plans with the graphics')
+    must(JSON.parse(readFileSync(join(session.data, 'settings.json'), 'utf8')).graphics?.use === 'processor', 'the choice was not saved')
+    must((await page.call('graphics.use', 'graphics')).uses === 'graphics', 'it cannot be changed back')
+    must((await page.call('binary.info')).devices.length > 0, 'the graphics did not come back')
+  })
   await check('says why it refuses', async () => {
     const refused = [
       [/not in the model library/, 'models.remove', '/nope'],

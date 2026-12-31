@@ -54,6 +54,7 @@ pub fn choose_binary(settings: &Value) -> (Vec<crate::types::BinaryInfo>, crate:
         .and_then(|path| discovered.iter().find(|b| b.path == path).cloned())
         .or_else(|| discovered.first().cloned())
         .unwrap_or_else(crate::probe::missing_binary);
+    let chosen = crate::graphics::as_chosen(chosen, settings);
     (discovered, chosen)
 }
 

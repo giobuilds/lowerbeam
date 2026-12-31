@@ -233,6 +233,9 @@ pub struct BinaryInfo {
     pub flag_docs: Vec<FlagDoc>,
     pub flash_attn_style: String,
     pub devices: Vec<GpuDevice>,
+    /// The graphics are kept from it, as the processor is faster (`graphics.rs`).
+    #[serde(default)]
+    pub processor_only: bool,
     pub label: String,
 }
 
@@ -247,6 +250,7 @@ impl BinaryInfo {
             flag_docs: Vec::new(),
             flash_attn_style: "bare".into(),
             devices: Vec::new(),
+            processor_only: false,
             label: "no llama.cpp found".into(),
         }
     }

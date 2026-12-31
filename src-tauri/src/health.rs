@@ -86,7 +86,7 @@ pub fn run_health_check(binary: &BinaryInfo, model_path: &str, gpu_layers: i64) 
         args.push("--fit".into());
         args.push("off".into());
     }
-    let mut cmd = crate::process::command(&binary.path);
+    let mut cmd = crate::graphics::command(binary, &binary.path);
     cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = match spawn_group(&mut cmd) {
         Ok(child) => child,
@@ -208,6 +208,7 @@ mod tests {
             flag_docs: vec![],
             flash_attn_style: "bare".into(),
             devices: vec![],
+            processor_only: false,
             label: "test".into(),
         };
         let result = run_health_check(&binary, "/fake/model.gguf", 0);

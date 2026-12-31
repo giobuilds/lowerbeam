@@ -108,6 +108,7 @@ pub fn defaults() -> Value {
         "llamaCheckedAt": null,
         "llamaUpdateOffer": null,
         "llamaRollback": null,
+        "graphics": null,
         "mcpServers": [],
         "searxngUrl": "",
         "promptPresets": [],
@@ -156,6 +157,7 @@ pub fn normalize_settings(value: &Value) -> Result<Value, String> {
         "llamaRollback".into(),
         nullable_managed(input.get("llamaRollback"), "llamaRollback")?,
     );
+    out.insert("graphics".into(), crate::graphics::normalize(input.get("graphics")));
     if let Some(project) = optional_string(input.get("lastProject"), "lastProject")? {
         out.insert("lastProject".into(), Value::String(project));
     }
@@ -888,6 +890,7 @@ mod tests {
             "llamaCheckedAt": null,
             "llamaUpdateOffer": null,
             "llamaRollback": null,
+            "graphics": null,
             "mcpServers": [],
             "searxngUrl": "",
             "promptPresets": [],

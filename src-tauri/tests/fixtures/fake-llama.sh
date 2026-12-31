@@ -23,12 +23,17 @@ if [ "${1:-}" = "serve" ] && [ "${2:-}" = "--help" ]; then
   echo "  --n-cpu-moe N"
   exit 0
 fi
-if [ "${1:-}" = "serve" ] && [ "${2:-}" = "--list-devices" ]; then
-  echo "Vulkan0: Test GPU (8192 MiB, 7000 MiB free)"
+# Its graphics are part of the processor, and the slower of the two.
+if [ "${GGML_VK_VISIBLE_DEVICES-shown}" ]; then hidden=""; speed=4; else hidden=1; speed=12; fi
+if [ "${1:-}" = "bench" ] && [ "${2:-}" = "--list-devices" ] && [ -z "$hidden" ]; then
+  echo "ggml_vulkan: 0 = Test GPU (Test) | uma: 1 | fp16: 1" >&2
+fi
+if [ "${1:-}" = "--list-devices" ] || [ "${2:-}" = "--list-devices" ]; then
+  if [ "$hidden" ]; then echo "(none)"; else echo "Vulkan0: Test GPU (8192 MiB, 7000 MiB free)"; fi
   exit 0
 fi
-if [ "${1:-}" = "--list-devices" ]; then
-  echo "Vulkan0: Test GPU (8192 MiB, 7000 MiB free)"
+if [ "${1:-}" = "bench" ]; then
+  echo "[{\"n_prompt\":128,\"n_gen\":0,\"avg_ts\":40},{\"n_prompt\":0,\"n_gen\":32,\"avg_ts\":$speed}]"
   exit 0
 fi
 
