@@ -19,6 +19,11 @@ use crate::perms::{mode_of, refused_by_mode, remove_link, set_mode};
 
 const NOTE: &str = ".delete-all-data";
 
+/// How long to go on trying. Helpers of the window that just closed may still
+/// have its storage open, on Windows sometimes for more than five seconds.
+/// Nobody waits this long unless something is in the way.
+const HELPERS_END: Duration = Duration::from_secs(10);
+
 /// What the app writes in its data folder. The note and the instance lock are
 /// left out, and so is the marker that says an older app's data has been
 /// carried across: without it that data would come back on this very start.
@@ -59,8 +64,7 @@ pub fn if_asked(data_dir: &Path, outside: &[PathBuf]) -> Option<Vec<String>> {
     fs::symlink_metadata(&note).ok()?;
     crate::migrate::do_not_carry_across(data_dir);
     let mut left = Vec::new();
-    // Helpers of the window that just closed may still be writing.
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + HELPERS_END;
     let named = fs::read_dir(data_dir).into_iter().flatten().flatten().filter(|entry| entry.file_name().to_str().is_some_and(is_ours));
     for path in named.map(|entry| entry.path()).chain(outside.iter().cloned()) {
         if path == data_dir.join("server.json") && server_is_running(&path) {
