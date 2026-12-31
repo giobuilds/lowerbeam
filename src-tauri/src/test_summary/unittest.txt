@@ -1,0 +1,35 @@
+F.sFE
+======================================================================
+ERROR: test_type (test_shop.Shop.test_type)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/test_shop.py", line 14, in test_type
+    total(None)
+    ~~~~~^^^^^^
+  File "/work/test_shop.py", line 4, in total
+    return sum(prices) + 1
+           ~~~^^^^^^^^
+TypeError: 'NoneType' object is not iterable
+
+======================================================================
+FAIL: test_empty (test_shop.Shop.test_empty)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/test_shop.py", line 11, in test_empty
+    self.assertEqual(total([]), 0, "an empty basket costs nothing")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : an empty basket costs nothing
+
+======================================================================
+FAIL: test_total (test_shop.Shop.test_total)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/work/test_shop.py", line 8, in test_total
+    self.assertEqual(total([1, 2]), 3)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+AssertionError: 4 != 3
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.003s
+
+FAILED (failures=2, errors=1, skipped=1)

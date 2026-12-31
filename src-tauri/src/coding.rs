@@ -106,7 +106,8 @@ pub struct CommitOptions {
 /// A command's time limit, and how much of each stream is kept.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const COMMAND_OUTPUT_BYTES: usize = 512 * 1024;
-/// The tail of the output is what the model gets; the whole of it is an artifact.
+/// The tail of the output is what the model gets, or a summary of a test run
+/// (`test_summary`); the whole of it is an artifact.
 const COMMAND_OUTPUT_CHARS: usize = 6000;
 
 /// What this build cannot do yet, said out loud. The Coding view sends these
@@ -1896,10 +1897,8 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                         input.abort,
                         &(input.artifact)(commands),
                     );
-                    if let Some(event) = finished {
-                        let output = result.content.strip_prefix(&format!("$ {command}\n")).and_then(|rest| rest.split_once('\n')).map_or("", |(_, output)| output);
-                        let output = if output == "(no output)" { "" } else { output };
-                        check.ran(&command, event["exitCode"].as_i64(), event["timedOut"] == true, output);
+                    if let Some((event, output)) = finished {
+                        check.ran(&command, event["exitCode"].as_i64(), event["timedOut"] == true, &output);
                         emit(event);
                     }
                     if input.abort.load(Ordering::SeqCst) {
@@ -2137,8 +2136,9 @@ struct CommandPlace<'a> {
 }
 
 /// One `run_command`: the tool result for the model, and the `command.finished`
-/// event when the command ran. The whole output is kept beside the journal.
-fn run_command(place: &CommandPlace, command: &str, abort: &AtomicBool, artifact: &Path) -> (ToolOut, Option<Value>) {
+/// event when the command ran, with the end of its output. The whole output is
+/// kept beside the journal.
+fn run_command(place: &CommandPlace, command: &str, abort: &AtomicBool, artifact: &Path) -> (ToolOut, Option<(Value, String)>) {
     let fail = |content: String| ToolOut { ok: false, denied: false, content };
     if command.is_empty() {
         return (fail("Give a command to run.".into()), None);
@@ -2187,13 +2187,15 @@ fn run_command(place: &CommandPlace, command: &str, abort: &AtomicBool, artifact
             None => "exit unknown".to_string(),
         }
     };
+    let whole = !done.timed_out && !done.truncated();
+    let summary = if whole { crate::test_summary::summarise(command, done.exit_code.map(i64::from), &output, place.workspace) } else { None };
     let content = format!(
         "$ {command}\n({status}, {:.1}s{})\n{}",
         done.ms as f64 / 1000.0,
         if done.truncated() { ", output truncated" } else { "" },
-        if tail.is_empty() { "(no output)" } else { tail.as_str() }
+        summary.as_deref().unwrap_or(if tail.is_empty() { "(no output)" } else { tail.as_str() })
     );
-    (ToolOut { ok: !done.timed_out, denied: false, content }, Some(event))
+    (ToolOut { ok: !done.timed_out, denied: false, content }, Some((event, tail)))
 }
 
 fn agent_tools(mode: &str) -> Vec<Value> {
@@ -3809,6 +3811,45 @@ mod tests {
                 assert_eq!(told, vec![true, false], "told once, as it did nothing after");
             }
         }
+    }
+
+    /// The model gets the counts and the failure. The record keeps the whole
+    /// output, and "all tests passed" is still held against the exit code.
+    #[test]
+    fn a_failed_test_is_summed_up_for_the_model_and_not_for_the_record() {
+        if !crate::sandbox::available_for_tests() {
+            return;
+        }
+        let output = format!(
+            "{}\nfailures:\n\n---- tests::sum stdout ----\n\nthread 'tests::sum' panicked at src/lib.rs:6:20:\nassertion failed: total == 3\n\n\nfailures:\n    tests::sum\n\ntest result: FAILED. 200 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n",
+            "test tests::other ... ok\n".repeat(200)
+        );
+        let (script, body, command) = if cfg!(windows) { ("test.cmd", "@type out.txt\r\n@exit /b 101\r\n", "cmd /c test.cmd") } else { ("test.sh", "cat out.txt\nexit 101\n", "sh test.sh") };
+        let step = std::sync::atomic::AtomicUsize::new(0);
+        let seen = Arc::new(Mutex::new(String::new()));
+        let result = seen.clone();
+        let model = scripted_model(Arc::new(move |_, request| {
+            let call = |name: &str, args: Value| tool_reply(json!({ "id": uuid_v4(), "type": "function", "function": { "name": name, "arguments": args.to_string() } }), 100);
+            let step = step.fetch_add(1, Ordering::SeqCst);
+            if step == 3 {
+                *result.lock().unwrap() = request["messages"].as_array().and_then(|m| m.last()).and_then(|m| m["content"].as_str()).unwrap_or("").to_string();
+            }
+            (200, match step {
+                0 => call("write_file", json!({ "path": "out.txt", "content": output })),
+                1 => call("write_file", json!({ "path": script, "content": body })),
+                2 => call("run_command", json!({ "command": command })),
+                _ => json!({ "choices": [{ "message": { "role": "assistant", "content": "All tests passed." }, "finish_reason": "stop" }] }),
+            })
+        }));
+        let (_, events) = drive_with("held", "run", model, false, |_, coding, id| {
+            let kept = fs::read_to_string(coding.join(format!("{id}.cmd-1.txt"))).unwrap();
+            assert_eq!(kept.matches("test tests::other ... ok").count(), 200);
+        });
+        let seen = seen.lock().unwrap();
+        assert!(seen.starts_with(&format!("$ {command}\n(exit 101, ")), "{seen}");
+        assert!(seen.ends_with("s)\n1 failed, 200 passed\n\ntests::sum\n  at src/lib.rs:6\n  assertion failed: total == 3"), "{seen}");
+        let answer = events.iter().find(|e| e["type"] == "run.finished").unwrap()["answer"].as_str().unwrap();
+        assert!(answer.starts_with(&format!("> **Not confirmed:** `{command}` failed with exit code 101")), "{answer}");
     }
 
     #[test]

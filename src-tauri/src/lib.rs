@@ -74,6 +74,7 @@ mod commands_phase5;
 
 #[cfg(test)]
 mod lifecycle_it;
+mod test_summary;
 
 use std::sync::{Arc, Mutex, OnceLock};
 

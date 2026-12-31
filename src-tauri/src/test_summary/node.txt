@@ -1,0 +1,79 @@
+✔ fine (0.678611ms)
+▶ basket
+  ✖ adds up (0.916561ms)
+  ✖ is empty (1.159409ms)
+✖ basket (2.3835ms)
+✖ throws (0.110488ms)
+﹣ later (0.077847ms) # SKIP
+ℹ tests 5
+ℹ suites 1
+ℹ pass 1
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 81.883526
+
+✖ failing tests:
+
+test at shop.test.mjs:6:3
+✖ adds up (0.916561ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  4 !== 3
+  
+      at TestContext.<anonymous> (file:///work/shop.test.mjs:6:32)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.start (node:internal/test_runner/test:1191:17)
+      at node:internal/test_runner/test:1792:71
+      at node:internal/per_context/primordials:466:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:435:3)
+      at node:internal/per_context/primordials:466:9
+      at Array.map (<anonymous>) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 4,
+    expected: 3,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at shop.test.mjs:7:3
+✖ is empty (1.159409ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   sum: 1
+  -   sum: 0
+    }
+  
+      at TestContext.<anonymous> (file:///work/shop.test.mjs:7:33)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1794:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { sum: 1 },
+    expected: { sum: 0 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at shop.test.mjs:9:1
+✖ throws (0.110488ms)
+  TypeError: no basket
+      at TestContext.<anonymous> (file:///work/shop.test.mjs:9:30)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Suite.postRun (node:internal/test_runner/test:1465:19)
+      at Suite.run (node:internal/test_runner/test:1809:10)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
