@@ -346,6 +346,10 @@ async function firstRun(session, check) {
     await page.click('Tools')
     await page.shows('Tools and MCP servers', 'Search documents', 'Library docs', 'Coming soon', 'Memory notes')
   })
+  await check('paints the Settings page', async () => {
+    await page.click('App settings')
+    await page.shows('Choices for this app, kept on this machine', 'Follow the system', 'About you', 'Offline')
+  })
   // Linux is made to refuse it here. On Windows it is off where the version has no sandbox.
   const box = await page.call('coding.sandbox')
   if (!box.ok || session.refuseTheSandbox) await check('says why Build is off', async () => {

@@ -27,7 +27,7 @@ import { NetworkBadge } from './components/NetworkBadge.js'
 import { InstalledModels } from './components/InstalledModels.js'
 import { fileName } from '@shared/paths.js'
 
-type Tab = 'chat' | 'server' | 'models' | 'tuning' | 'coding' | 'tools'
+type Tab = 'chat' | 'server' | 'models' | 'tuning' | 'coding' | 'tools' | 'settings'
 
 export default function App(): React.JSX.Element {
   const init = useServerStore((s) => s.init)
@@ -35,7 +35,6 @@ export default function App(): React.JSX.Element {
   const vision = useServerStore((s) => servedModel(s.status, s.activeModel)?.modalities?.vision ?? false)
   const [tab, setTab] = useState<Tab>('chat')
   const [showFlags, setShowFlags] = useState(false)
-  const [showSettings, setShowSettings] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
   const [showCodingHelp, setShowCodingHelp] = useState(false)
   const [heldLink, setHeldLink] = useState<HeldLink | null>(null)
@@ -66,7 +65,7 @@ export default function App(): React.JSX.Element {
         case 'help:flags': setShowFlags(true); break
         case 'help:coding': setShowCodingHelp(true); break
         case 'tools:configure': setTab('tools'); break
-        case 'settings:open': setShowSettings(true); break
+        case 'settings:open': setTab('settings'); break
         case 'help:about': setShowAbout(true); break
         case 'chat:new':
           setTab('chat')
@@ -191,7 +190,12 @@ export default function App(): React.JSX.Element {
           >
             Tools
           </button>
-          <button type="button" onClick={() => setShowSettings(true)} className="rounded-md px-2 py-1 text-left text-xs hover:bg-hover hover:text-text">
+          <button
+            type="button"
+            onClick={() => setTab('settings')}
+            aria-current={tab === 'settings' ? 'page' : undefined}
+            className={`rounded-md px-2 py-1 text-left text-xs hover:bg-hover hover:text-text ${tab === 'settings' ? 'bg-raised font-semibold text-text' : ''}`}
+          >
             App settings
           </button>
         </div>
@@ -226,7 +230,9 @@ export default function App(): React.JSX.Element {
         ) : tab === 'coding' ? (
           <Coding onHelp={() => setShowCodingHelp(true)} />
         ) : tab === 'tools' ? (
-          <ToolSettings onMemory={() => setShowSettings(true)} />
+          <ToolSettings onMemory={() => setTab('settings')} />
+        ) : tab === 'settings' ? (
+          <AppSettings />
         ) : (
           <div className="flex h-full">
             <LaunchPanel />
@@ -248,7 +254,6 @@ export default function App(): React.JSX.Element {
       </main>
 
       {showFlags && <FlagReference onClose={() => setShowFlags(false)} />}
-      {showSettings && <AppSettings onClose={() => setShowSettings(false)} />}
       {showAbout && <About onClose={() => setShowAbout(false)} />}
       {showCodingHelp && <CodingHelp onClose={() => setShowCodingHelp(false)} />}
       {heldLink && <HeldLinkDialog link={heldLink} onClose={() => setHeldLink(null)} />}
