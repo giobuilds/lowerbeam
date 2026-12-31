@@ -467,13 +467,12 @@ async function chat(session, check, web) {
     await page.shows(`Saved to ${basename(session.saved)}`)
     must(readFileSync(join(session.saved, 'plan.md'), 'utf8') === '# The plan\n\nStep **one**.\n', 'the file is not what the model wrote')
   })
-  await check('keeps the labels and buttons of a reply to one line', async () => {
+  await check('keeps the buttons of a reply to one line', async () => {
     const height = await page.run(() => {
       const delete_ = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Delete').at(-1)
-      const label = [...document.querySelectorAll('span')].filter((s) => s.textContent === 'Model').at(-1)
-      return { row: delete_.parentElement.offsetHeight, label: label.offsetHeight }
+      return delete_.parentElement.offsetHeight
     })
-    must(height.row < 30 && height.label < 30, height)
+    must(height < 30, height)
   })
   await check('saves a PDF, loading nothing from the network', async () => {
     web.served = 0

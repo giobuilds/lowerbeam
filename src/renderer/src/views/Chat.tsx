@@ -170,7 +170,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
 
         {!ready && (
           <p className="border-b border-amber-900/60 bg-amber-950/30 px-4 py-2 text-xs text-amber-200">
-            No model is running — start one on the <strong>Server</strong> tab to chat.
+            No model is running — start one on <strong>Server</strong> to chat.
           </p>
         )}
 
@@ -187,7 +187,8 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
             {messages.length === 0 ? (
               <div className="flex h-full items-center justify-center p-8 text-center">
                 <div>
-                  <p className="text-sm text-muted">Nothing here yet.</p>
+                  <p className="text-lg font-semibold text-text">Hello</p>
+                  <p className="mt-2 text-sm text-muted">Nothing here yet.</p>
                   <p className="mt-1 text-xs text-muted">
                     Ask something below. Shift+Enter for a new line.
                   </p>
@@ -298,8 +299,8 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
               placeholder={
                 ready
                   ? canSeeImages
-                    ? 'Send a message, or paste an image…'
-                    : 'Send a message…'
+                    ? 'Ask anything, or paste an image'
+                    : 'Ask anything'
                   : 'Start a model to chat'
               }
               disabled={!ready}

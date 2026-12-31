@@ -46,7 +46,7 @@ export function ChatSidebar(): React.JSX.Element {
           onClick={() => void create()}
           className="w-full rounded-md border border-edge px-3 py-1.5 text-xs hover:border-accent hover:text-accent"
         >
-          + New chat
+          New chat
         </button>
         <input
           aria-label="Search chats"
@@ -59,6 +59,7 @@ export function ChatSidebar(): React.JSX.Element {
           className="mt-2 w-full rounded-md border border-field bg-ink px-2.5 py-1 text-xs outline-none focus:border-accent"
         />
       </div>
+      <p className="px-3 pb-1 text-[11px] font-medium text-muted">Recent</p>
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {conversations.length === 0 && !hits && (
           <li className="px-3 py-2 text-[11px] text-muted">No conversations yet.</li>
