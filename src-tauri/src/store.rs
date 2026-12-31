@@ -18,8 +18,9 @@ fn package_of(program: &Path) -> Option<PathBuf> {
 }
 
 /// The llama.cpp that came with this version, if one did: in the Store's
-/// package, or in the Linux ones. Its folder can be another one after every
-/// update, and an AppImage's is at every start, so this path is never saved.
+/// package, in the Windows installer, or in the Linux packages. Its folder can
+/// be another one after every update, and an AppImage's is at every start, so
+/// this path is never saved.
 pub fn llama() -> Option<String> {
     static INCLUDED: OnceLock<Option<String>> = OnceLock::new();
     INCLUDED

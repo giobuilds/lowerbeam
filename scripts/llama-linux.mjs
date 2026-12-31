@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { recommended } from './msix.mjs'
+import { recommended } from './llama-windows.mjs'
 
 const script = fileURLToPath(import.meta.url)
 const repo = resolve(dirname(script), '..')

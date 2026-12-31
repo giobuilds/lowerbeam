@@ -21,7 +21,7 @@ console.log('a change is tested on the systems it can reach')
   ok('what one system has to itself, on that one')
   assert.equal(reached('src-tauri/src/platform/linux/shell.rs', 'src-tauri/src/platform/windows/shell.rs'), 'linux and windows')
   ok('a function added to both, on both')
-  for (const file of ['src-tauri/src/coding.rs', 'src-tauri/src/platform/mod.rs', 'src/renderer/src/App.tsx', 'scripts/smoke/checks.mjs', 'package-lock.json', 'resources/measure/corpus/README.md', '.github/workflows/ci.yml']) {
+  for (const file of ['src-tauri/src/coding.rs', 'src-tauri/src/platform/mod.rs', 'src/renderer/src/App.tsx', 'scripts/smoke/checks.mjs', 'package-lock.json', 'resources/measure/corpus/README.md', 'scripts/llama-windows.mjs', '.github/workflows/ci.yml']) {
     assert.equal(reached(file), 'linux and windows', file)
   }
   ok('what they share, on both')

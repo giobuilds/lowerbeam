@@ -5,73 +5,20 @@
  *
  *   npm run tauri:store          builds the app, then packs it
  *   node scripts/msix.mjs        packs the app that is already built
- *   node scripts/msix.mjs pin    moves windows/store/llama.json to the build
- *                                llama.cpp recommends now
  *
  * The package is src-tauri/target/release/bundle/msix/Lowerbeam_<version>_x64.msix.
  * It is not signed: the Store signs what it publishes. What went into it stays
  * in src-tauri/target/msix/app, which Windows can run in Developer Mode.
  */
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { built, must, prepare, run } from './llama-windows.mjs'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const source = join(repo, 'src-tauri/windows/store')
 const work = join(repo, 'src-tauri/target/msix')
 export const layout = join(work, 'app')
-const pinned = join(source, 'llama.json')
-const RELEASES = 'https://github.com/ggml-org/llama.cpp/releases/download'
-const API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases'
-
-const run = (program, args, options = {}) => execFileSync(program, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 2 ** 26, ...options })
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
-
-function must(value, why) {
-  if (!value) throw new Error(why)
-  return value
-}
-
-async function get(url) {
-  const res = await fetch(url, { headers: { 'user-agent': 'Lowerbeam-build' } })
-  must(res.ok, `${url} answered ${res.status}`)
-  return Buffer.from(await res.arrayBuffer())
-}
-
-/** The build the latest llama.cpp release points at, as the app itself chooses one. */
-export async function recommended() {
-  const { assets } = JSON.parse(await get(`${API}/latest`))
-  const pointer = must(assets.find((asset) => asset.name === 'nightly-tag.txt'), 'The latest release names no build.')
-  const tag = (await get(pointer.browser_download_url)).toString().trim()
-  must(/^b\d+$/.test(tag), `${tag} is not a build tag.`)
-  return { tag, release: JSON.parse(await get(`${API}/tags/${tag}`)) }
-}
-
-async function pin() {
-  const { tag, release } = await recommended()
-  const name = `llama-${tag}-bin-win-vulkan-x64.zip`
-  const asset = must(release.assets.find((item) => item.name === name), `${tag} has no ${name}.`)
-  const digest = must(/^sha256:([0-9a-f]{64})$/.exec(asset.digest ?? ''), `${name} has no sha256.`)[1]
-  writeFileSync(pinned, JSON.stringify({ tag, asset: name, size: asset.size, sha256: digest }, null, 2) + '\n')
-  console.log(`The Store package will have llama.cpp ${tag}.`)
-}
-
-/** The pinned archive, downloaded once and checked every time. */
-async function archive({ tag, asset, size, sha256: digest }) {
-  const file = join(work, 'downloads', asset)
-  if (!existsSync(file)) {
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, await get(`${RELEASES}/${tag}/${asset}`))
-  }
-  const bytes = readFileSync(file)
-  if (bytes.length !== size || sha256(bytes) !== digest) {
-    rmSync(file)
-    throw new Error(`${asset} is not the file llama.json names. It was deleted: try again.`)
-  }
-  return file
-}
 
 /** A tool of the newest Windows SDK here. */
 export function sdk(tool) {
@@ -79,14 +26,6 @@ export function sdk(tool) {
   const versions = existsSync(kits) ? readdirSync(kits).filter((name) => existsSync(join(kits, name, 'x64', tool))) : []
   const newest = versions.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1)
   return join(kits, must(newest, `${tool} is missing: install the Windows SDK.`), 'x64', tool)
-}
-
-/** Visual C++'s runtime, which llama.cpp's archive leaves out and a new Windows does not have. */
-function visualCpp() {
-  const vswhere = join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Microsoft Visual Studio/Installer/vswhere.exe')
-  const found = run(vswhere, ['-latest', '-products', '*', '-find', 'VC\\Redist\\MSVC\\**\\x64\\Microsoft.VC*.CRT\\msvcp140.dll'])
-  const files = found.split(/\r?\n/).filter((path) => path && !/\\(onecore|debug_nonredist)\\/i.test(path))
-  return dirname(must(files.at(-1), 'The Visual C++ runtime is missing: install Visual Studio’s C++ tools.'))
 }
 
 /**
@@ -119,28 +58,14 @@ async function pack() {
   const program = join(repo, 'src-tauri/target/release/lowerbeam.exe')
   must(existsSync(program), 'The app is not built. Run npm run tauri:store.')
   const { version } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
-  const llama = JSON.parse(readFileSync(pinned, 'utf8'))
-  const zip = await archive(llama)
+  const tag = await prepare()
 
   rmSync(layout, { recursive: true, force: true })
-  mkdirSync(join(layout, 'llama.cpp'), { recursive: true })
+  cpSync(built, join(layout, 'llama.cpp'), { recursive: true })
   copyFileSync(program, join(layout, 'lowerbeam.exe'))
   cpSync(join(repo, 'resources/measure/corpus'), join(layout, 'measure/corpus'), { recursive: true })
   copyFileSync(join(repo, 'LICENSE'), join(layout, 'LICENSE.txt'))
   copyFileSync(join(repo, 'resources/NOTICES'), join(layout, 'NOTICES.txt'))
-
-  // Windows' own tar, which reads zip files. Another one may come first in PATH.
-  const llamaDir = join(layout, 'llama.cpp')
-  run(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32/tar.exe'), ['-xf', zip, '-C', llamaDir])
-  // llama.exe has every command the app uses. The others are not needed.
-  for (const name of readdirSync(llamaDir)) {
-    if (name.endsWith('.exe') && name !== 'llama.exe') rmSync(join(llamaDir, name))
-  }
-  const runtime = visualCpp()
-  for (const name of ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']) copyFileSync(join(runtime, name), join(llamaDir, name))
-  const built = run(join(llamaDir, 'llama.exe'), ['version'], { stdio: ['ignore', 'pipe', 'ignore'] })
-  must(built.includes(`build ${llama.tag.slice(1)}`), `llama.exe says it is ${built.trim()}, not ${llama.tag}.`)
-  writeFileSync(join(llamaDir, 'LICENSES.txt'), run(join(llamaDir, 'llama.exe'), ['licenses']))
 
   icons()
   const manifest = readFileSync(join(source, 'AppxManifest.xml'), 'utf8')
@@ -158,13 +83,10 @@ async function pack() {
   const target = join(repo, 'src-tauri/target/release/bundle/msix', `Lowerbeam_${version}_x64.msix`)
   mkdirSync(dirname(target), { recursive: true })
   run(sdk('makeappx.exe'), ['pack', '/o', '/d', layout, '/p', target])
-  console.log(`${target}\n${(statSync(target).size / 1e6).toFixed(1)} MB, with llama.cpp ${llama.tag}`)
+  console.log(`${target}\n${(statSync(target).size / 1e6).toFixed(1)} MB, with llama.cpp ${tag}`)
   if (manifest.includes('CN=00000000-0000-0000-0000-000000000000')) {
     console.log('It cannot go to the Store yet: put the identity from Partner Center in src-tauri/windows/store/AppxManifest.xml.')
   }
 }
 
-if (/scripts[\\/]msix\.mjs$/.test(process.argv[1] ?? '')) {
-  must(process.platform === 'win32' || process.argv[2] === 'pin', 'The Store package can only be made on Windows.')
-  await (process.argv[2] === 'pin' ? pin() : pack())
-}
+if (/scripts[\\/]msix\.mjs$/.test(process.argv[1] ?? '')) await pack()

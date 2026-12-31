@@ -328,8 +328,9 @@ jobs:
 
       - run: npm ci
 
+      # With llama.cpp in it, which is downloaded once and held to a sha256.
       - name: Build the installer
-        run: npm run tauri:build
+        run: npm run tauri:installer
 
       - name: Keep the installer
         uses: actions/upload-artifact@v5

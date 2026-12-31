@@ -35,10 +35,10 @@ work.
 
 ## What Lowerbeam will not do
 
-Lowerbeam drives the llama.cpp you have, or the official release it downloads
-for you. It does not fork or patch llama.cpp, and pull requests that do are not
-accepted. The planned Microsoft Store version is the only one that includes
-llama.cpp, as an official build left as it is. Fine-tuning and training models are
+Lowerbeam drives the llama.cpp you have, or the one that comes with it: on
+Windows an official build left as it is, on Linux one made from the same
+unchanged source. It does not fork or patch llama.cpp, and pull requests that do
+are not accepted. Fine-tuning and training models are
 also out of scope. Bugs in llama.cpp itself belong in
 [its own tracker](https://github.com/ggml-org/llama.cpp/issues).
 
