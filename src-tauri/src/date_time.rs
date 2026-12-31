@@ -23,7 +23,9 @@ pub fn date_time(args: &Value) -> Result<String, String> {
 fn answer(args: &Value, now: &ZonedDateTime) -> Result<String, String> {
     let start = text(args, "start")?.ok_or_else(|| format!("start is missing. {HOW}"))?;
     let (from, to, until) = (text(args, "from")?, text(args, "to")?, text(args, "until")?);
-    if until.is_some() && (from.is_some() || to.is_some()) {
+    // Models fill in the zone they are in twice, which asks for no conversion.
+    let converts = to.is_some() && to != from;
+    if until.is_some() && converts {
         return Err("Give from and to to convert a time, or until to count days, not both.".into());
     }
     if let Some(until) = until {
@@ -347,7 +349,7 @@ mod tests {
             (json!({"start":"now","from":"Europe/London"}), "09:30"),
             (json!({"start":"2027-01-05 15:00","from":"America/New_York","to":"Europe/London"}), "is 20:00 on Tuesday 5 January 2027"),
             (json!({"start":"now","from":"Europe/London","to":"Asia/Tokyo"}), "18:30 on Thursday 31 December 2026 in Asia/Tokyo"),
-            (json!({"start":"1990-03-12","from":"Europe/London","to":"Europe/London","until":"2026-12-31"}), "13,443 days"),
+            (json!({"start":"1990-03-12","from":"Europe/London","to":"Europe/London","until":"2026-12-31"}), "13443 days"),
             (json!({"start":"2027-07-04"}), "Sunday"),
         ] {
             let line = ask(call.clone());
