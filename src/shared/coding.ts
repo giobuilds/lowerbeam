@@ -250,6 +250,10 @@ export type JournalEvent =
       type: 'snapshot'
       accepted: boolean
       reason: string | null
+      /** The text the model was given in their place. Absent when refused, and in runs from before it was kept. */
+      summary?: string
+      /** How many messages it stands for. */
+      replaced?: number
     })
   | (Base & {
       type: 'run.finished'

@@ -11,6 +11,7 @@ import { copyCode } from '../components/copyCode.js'
 import { ReportAnswer } from '../components/ReportAnswer.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
 import { codingContext } from '@shared/codingContext.js'
+import { RunCompactions } from '../components/RunCompactions.js'
 import { fileName, shortPath } from '@shared/paths.js'
 
 /** A project conversation is a sequence of independent, journalled runs. */
@@ -651,6 +652,7 @@ function Run({ run, newest }: { run: CodingRunSummary; newest: boolean }): React
       </div>
       <TermsHeld terms={run.grant} masked={run.masked ?? []} />
       <Refused run={run} events={events} />
+      <RunCompactions events={events} />
       {asked && <ApprovalCard key={asked.approval} runId={run.id} asked={asked} />}
 
       <details className="rounded border border-edge bg-panel p-2 text-[11px] text-muted">
