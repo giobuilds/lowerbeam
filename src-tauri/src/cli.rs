@@ -100,7 +100,8 @@ pub fn serve_help() -> String {
         "",
         "Start the model last launched in the app, or the saved launch named here,",
         "and leave it running as a local OpenAI-compatible API. Quit the app first.",
-        "The port and key are the ones set under Local API. Ctrl+C stops the server.",
+        "The port and key are the ones set under Local API. With neither set, it takes",
+        "a free port and makes a key, and prints both. Ctrl+C stops the server.",
         "A model whose saved settings will not fit on this card is not started.",
         "A mixture-of-experts model that does not fit in VRAM is started with its",
         "experts in system RAM (--cpu-moe), unless that launch already chose otherwise.",
@@ -123,14 +124,19 @@ pub fn serve_refusal(api: &LocalApiSettings) -> Option<String> {
 }
 
 /// What serve prints once the model is up. Never claims the machine is alone
-/// when the network is open.
-pub fn serve_status_lines(api: &LocalApiSettings) -> Vec<String> {
+/// when the network is open. `key` is the one the server runs with: when it is
+/// not the one that was set, it was made for this launch, and is shown nowhere
+/// else.
+pub fn serve_status_lines(api: &LocalApiSettings, key: Option<&str>) -> Vec<String> {
     let mut lines = Vec::new();
     if api.lan {
         lines.push("It is also open to other machines on this network.".to_string());
     }
     if !api.api_key.is_empty() {
         lines.push("Requests need the API key set in the app under Local API.".to_string());
+    } else if let Some(key) = key {
+        lines.push(format!("Requests need this API key, made for this launch: {key}"));
+        lines.push("For a port and key that stay the same, set them in the app under Local API.".to_string());
     } else if !api.lan {
         lines.push("No API key is set. Only this machine can reach it.".to_string());
     }
@@ -470,11 +476,15 @@ mod tests {
         assert!(reason.contains("Set one in the app under Local API"));
         assert_eq!(serve_refusal(&api(false, "")), None);
         assert_eq!(serve_refusal(&api(true, "k")), None);
-        let open = serve_status_lines(&api(true, "")).join("\n");
+        let open = serve_status_lines(&api(true, ""), None).join("\n");
         assert!(open.contains("other machines"));
         assert!(!open.to_lowercase().contains("only this machine"));
-        assert!(serve_status_lines(&api(false, "")).join("\n").contains("Only this machine can reach it"));
-        assert!(serve_status_lines(&api(false, "k")).join("\n").contains("Requests need the API key"));
+        assert!(serve_status_lines(&api(false, ""), None).join("\n").contains("Only this machine can reach it"));
+        // A key that was set is not printed; one made for this launch has to be.
+        let set = serve_status_lines(&api(false, "k3y"), Some("k3y")).join("\n");
+        assert!(set.contains("Requests need the API key") && !set.contains("k3y"));
+        let made = serve_status_lines(&api(false, ""), Some("abc123")).join("\n");
+        assert!(made.contains("made for this launch: abc123") && !made.contains("No API key"));
     }
 
     #[test]

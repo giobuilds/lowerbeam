@@ -162,7 +162,7 @@ impl Supervisor {
     /// which: a start that was stopped is not an error.
     pub fn start_since(&self, config: LaunchConfig, api: LocalApiSettings, since: u64) -> Result<ServerStatus, String> {
         config.validate()?;
-        let (host, port) = self.prepare(&api)?;
+        let (host, port, api) = self.prepare(api)?;
         let slot_dir = self
             .inner
             .lock()
@@ -187,7 +187,7 @@ impl Supervisor {
 
     pub fn start_router(&self, launch: RouterLaunch, api: LocalApiSettings, since: u64) -> Result<ServerStatus, String> {
         launch.validate()?;
-        let (host, port) = self.prepare(&api)?;
+        let (host, port, api) = self.prepare(api)?;
         let data = self
             .inner
             .lock()
@@ -229,7 +229,11 @@ impl Supervisor {
         Ok(self.status())
     }
 
-    fn prepare(&self, api: &LocalApiSettings) -> Result<(String, u16), String> {
+    /// The address to listen on, and the settings with the key this launch
+    /// uses. A free port gets a key of its own when none is set: any program
+    /// on this computer can find the port, and only the app needs to know the
+    /// key. A fixed port is left as it was set, for the programs that use it.
+    fn prepare(&self, mut api: LocalApiSettings) -> Result<(String, u16, LocalApiSettings), String> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if inner.child.is_some() || (inner.pid.is_some() && inner.adopted) {
             return Err("A server is already running. Stop it first.".into());
@@ -249,9 +253,12 @@ impl Supervisor {
             }
             port
         } else {
+            if api.api_key.is_empty() {
+                api.api_key = new_key()?;
+            }
             pick_free_port()?
         };
-        Ok((host, port))
+        Ok((host, port, api))
     }
 
     fn spawn_server(
@@ -1054,6 +1061,15 @@ pub fn redact_key(args: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A key for one launch, in the form the Generate button gives.
+fn new_key() -> Result<String, String> {
+    let mut bytes = [0u8; 24];
+    if !crate::platform::random::fill(&mut bytes) {
+        return Err("The system gave no random numbers for the server's API key.".into());
+    }
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 pub fn pick_free_port() -> Result<u16, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     listener.local_addr().map(|addr| addr.port()).map_err(|e| e.to_string())
@@ -1252,6 +1268,25 @@ mod tests {
         let some = build_args(&moe, 1, &unified(), None, None);
         let i = some.iter().position(|a| a == "--n-cpu-moe").unwrap();
         assert_eq!(some[i + 1], "24");
+    }
+
+    #[test]
+    fn a_free_port_gets_a_key_of_its_own_and_a_fixed_one_is_left_as_set() {
+        let dir = std::env::temp_dir().join(format!("lb-key-{}", crate::conversations::uuid_v4()));
+        let sup = Supervisor::new(server_bin(), dir.join("server.json"), Arc::new(|_| {}), Arc::new(|| {}));
+        let key = |port: Option<u16>, set: &str| {
+            sup.prepare(LocalApiSettings { port, api_key: set.into(), lan: false }).unwrap().2.api_key
+        };
+        let (one, two) = (key(None, ""), key(None, ""));
+        assert_eq!(one.len(), 48);
+        assert!(one.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert_ne!(one, two);
+        assert_eq!(key(None, "mine"), "mine");
+        let fixed = pick_free_port().unwrap();
+        assert_eq!(key(Some(fixed), ""), "");
+        assert_eq!(key(Some(fixed), "mine"), "mine");
+        // The network still needs a key someone chose.
+        assert!(sup.prepare(LocalApiSettings { port: None, api_key: String::new(), lan: true }).is_err());
     }
 
     #[test]
