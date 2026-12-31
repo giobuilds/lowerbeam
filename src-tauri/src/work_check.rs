@@ -48,7 +48,7 @@ const NOT_RUNNERS: &[&str] = &[
 const TEST_WORDS: &[&str] =
     &["test", "tests", "unittest", "pytest", "jest", "vitest", "mocha", "ava", "rspec", "spec", "tox", "nox", "ctest", "phpunit", "nextest"];
 
-fn is_test_command(command: &str) -> bool {
+pub fn is_test_command(command: &str) -> bool {
     command.split(['&', ';', '|', '\n']).any(|part| {
         runs_a_program(part)
             && part.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|word| TEST_WORDS.contains(&word))
