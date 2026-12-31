@@ -30,6 +30,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - The Linux packages have llama.cpp inside, so nothing has to be downloaded before the first model, and OpenSSL 3 is no longer needed. It is used when you have no llama.cpp of your own. One you chose, downloaded or installed yourself stays in use, and you can switch under *Server*.
 - When a coding run is compacted, the run shows the summary the model was given in place of its earlier messages, also after a restart. If compacting failed, it says why. Runs from before this version say that the summary was not saved.
 - *Compact now* in the context readout of a coding run. It replaces the older messages with a summary before the model’s next step, also when automatic compaction is off.
+- Chat can work with dates and times. A model gets a tool that converts a time between time zones, with summer time, counts the days between two dates, and knows what time it is now. It runs on this computer and needs no internet. It is on in new chats and can be switched off with the other tools. Chats you already have stay as they are.
 
 ### Changed
 

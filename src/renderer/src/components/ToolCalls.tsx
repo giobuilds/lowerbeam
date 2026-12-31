@@ -6,7 +6,8 @@ const LABELS: Record<string, string> = {
   web_search: 'Searched the web',
   fetch_page: 'Read a page',
   create_file: 'Writing a file',
-  calculate: 'Calculated'
+  calculate: 'Calculated',
+  date_time: 'Worked out a date or time'
 }
 
 /**
@@ -120,7 +121,7 @@ function formatArgs(argumentsJson: string): string {
 function readQuery(call: ToolCallView): string {
   try {
     const args = JSON.parse(call.argumentsJson) as Record<string, unknown>
-    return String(args['query'] ?? args['url'] ?? args['name'] ?? args['expression'] ?? '')
+    return String(args['query'] ?? args['url'] ?? args['name'] ?? args['expression'] ?? args['start'] ?? '')
   } catch {
     return ''
   }

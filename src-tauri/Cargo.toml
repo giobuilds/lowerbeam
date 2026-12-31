@@ -33,6 +33,7 @@ tree-sitter-python = "0.25"
 tree-sitter-rust = "0.24"
 tree-sitter-typescript = "0.23"
 similar = "3"
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
 
 # The versions wry uses, for printing a page to a PDF and the right-click menu.
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -14,9 +14,10 @@ import type { StreamedToolCall } from './chatClient.js'
 import { CREATE_FILE } from './chatFiles.js'
 
 export const CALCULATE = 'calculate'
+export const DATE_TIME = 'date_time'
 
 /** On in a new chat without anyone asking: they reach neither the network nor the disk. */
-const FROM_THE_START: readonly string[] = [CREATE_FILE, CALCULATE]
+const FROM_THE_START: readonly string[] = [CREATE_FILE, CALCULATE, DATE_TIME]
 
 export type ServerToggleState = 'on' | 'off' | 'mixed'
 
