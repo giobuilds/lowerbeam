@@ -390,7 +390,7 @@ async function included(session, check) {
     must(found.path === inside && found.version.includes(`build ${tag.slice(1)}`), `${found.path} ${found.version}`)
     const told = await page.call('official.bundled')
     must(told?.path === inside && !told.only, told)
-    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Server').click()")
+    await page.goTo('Server')
     await page.shows('Included with Lowerbeam')
     await page.shows('Download official build')
     // An AppImage is in another folder at every start, so it must not be written down.
