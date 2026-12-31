@@ -26,6 +26,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Chat can search your own documents. Choose a folder under *Tools*, switch *Search documents* on in a chat's settings, and ask: the model gets the passages that fit, and the answer lists the documents they came from, with the page of a PDF, for you to open. It reads PDF, Word, LibreOffice, text, Markdown and web pages, on this computer, and changes nothing in the folder. A PDF that is only a scan has no text to find. Once a chat has passages from your documents, a web search or a page it wants to read waits for you to allow it.
 - You can dictate a message in Chat and a task in Work. Press the microphone beside the message box and talk: the text appears in the box as you go, and you can change it before you send it. It needs a speech model, a download of 1 GB that Lowerbeam offers the first time. That model runs on the processor, so your graphics memory stays free for the chat, and your voice never leaves the computer.
 - Chat can calculate. A model gets a tool for arithmetic, percentages and units of length, mass, volume, time, digital storage and temperature, so it does not have to work them out itself. It runs on this computer and needs no internet. It is on in new chats and can be switched off with the other tools. Chats you already have stay as they are.
 - A model in Chat knows today’s date and your time zone, also when a chat goes on another day. A chat from before this version learns it with your next message.

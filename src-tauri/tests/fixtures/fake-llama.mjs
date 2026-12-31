@@ -71,6 +71,9 @@ function reply(said, tools) {
     const parts = [{ name: 'create_file', arguments: '' }, { arguments: text.slice(0, 20) }, { arguments: text.slice(20) }]
     return { chunks: [...parts.map((part) => toolCall({ id: 'call_f', function: part })), ends('tool_calls')] }
   }
+  if (said.includes('[my documents]') && tools.some((tool) => tool.function?.name === 'search_documents')) {
+    return { chunks: [toolCall(call('call_d', 'search_documents', { query: said.replace('[my documents]', '').trim() })), ends('tool_calls')] }
+  }
   // A model may ask for tools it was never offered.
   if (said.includes('[search twice]')) {
     return { chunks: [0, 1].map((i) => toolCall(call(`call_${i}`, 'web_search', { query: 'q' }), i)).concat(ends('tool_calls')) }

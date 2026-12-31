@@ -64,6 +64,7 @@ This page shows what we're working on and roughly in what order. Releases come o
 - **A simpler, more polished look.** A redesign of the whole app: fewer words and explanations on screen, icons where they say it better, and an easier switch between Chat and Coding. This comes before the app goes into any store.
 - **First-run setup (landed on `main`).** The first start opens a few short screens instead of an empty chat. They look at your graphics card, processor and memory and suggest a model that fits, which you can take or skip. Then they try the model and start it, so the last button opens a chat that is ready to answer.
 - **App stores.** Install Lowerbeam and get its updates the way you do for other apps. The Microsoft Store for Windows, then COPR for Fedora and the AUR for Arch. Debian and Ubuntu, AppImageHub and Flathub are looked at after those. The packages on GitHub stay until a store has replaced them.
+- **Ask your documents (landed on `main`).** Point Lowerbeam at a folder and chat about what is in it. Every passage comes with its document and page.
 - **Voice.** Dictation in Chat and Work landed on `main`: press the microphone, speak, and your words appear in the message box to check before you send them. A small speech model writes them down, so it works with every chat model. Then spoken replies. All of it runs fully on your machine.
 - **Compaction research.** Keep long chats useful on small cards by keeping facts rather than a vague summary, and publish the results with their limits.
 - **Memory across chats.** Keep the important facts outside the context window so small models stop losing track. Built in this order, and each step has to beat plain compaction before the next one starts:
@@ -82,7 +83,6 @@ Worth doing, not yet scheduled. Tell us in Discussions if one matters to you.
 
 - **Usage dashboard.** Tokens and speed per model over time, kept on your machine, so you can see which models are actually worth the space.
 - **Answer arena.** Ask two models the same question, one after the other so they share one small card, and compare the answers blind.
-- **Ask your documents.** Point Lowerbeam at a folder and chat about what's in it, reusing the search Coding mode already has. Needs the shared engine first.
 - **Lessons from past runs.** Remember what worked and what failed in earlier tool runs and bring it up when relevant. Parked until the task journal proves itself, because a model recording its own lessons can repeat its own mistakes.
 
 ## Not planned

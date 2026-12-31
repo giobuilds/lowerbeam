@@ -74,6 +74,7 @@ pub async fn mcp_update(app: AppHandle, id: String, version: String) -> Value {
 pub fn tools_list(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| {
         let mut tools = phase5::builtin_tools();
+        tools.extend(runtime.documents.has_folder().then(crate::documents::definition));
         for tool in runtime.mcp.tools(McpPlace::Chat) {
             tools.push(serde_json::to_value(tool).unwrap_or(Value::Null));
         }
@@ -97,6 +98,9 @@ pub async fn tools_run(app: AppHandle, name: String, args: Value, confirmed: Opt
                 let result: ToolResult = runtime.mcp.call(McpPlace::Chat, &name, &args);
                 return Ok(serde_json::to_value(result).unwrap_or(Value::Null));
             }
+            if name == crate::documents::TOOL {
+                return Ok(runtime.documents.search(&args));
+            }
             let searxng = state
                 .settings
                 .current()
@@ -108,6 +112,55 @@ pub async fn tools_run(app: AppHandle, name: String, args: Value, confirmed: Opt
         })())
     })
     .await
+}
+
+#[tauri::command(async)]
+pub fn documents_state(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.documents.view()))
+}
+
+/// Have the person choose the folder. Nothing changes when they close the dialog.
+#[tauri::command(async)]
+pub async fn documents_choose(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| {
+            if let Some(folder) = phase5::pick_directory("Choose the folder with your documents") {
+                state.settings.patch(&json!({ "documentsFolder": folder }))?;
+                runtime.documents.choose(Some(folder.into()));
+            }
+            Ok(runtime.documents.view())
+        }))
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub async fn documents_forget(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        from_result(runtime(&state).and_then(|runtime| {
+            state.settings.patch(&json!({ "documentsFolder": null }))?;
+            runtime.documents.choose(None);
+            Ok(runtime.documents.view())
+        }))
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub async fn documents_open(app: AppHandle, file: String) -> Value {
+    blocking(app, move |_, state| from_result(runtime(&state).and_then(|runtime| runtime.documents.open(&file)))).await
+}
+
+/// A PDF the window has to read, or null.
+#[tauri::command(async)]
+pub async fn documents_next_pdf(app: AppHandle) -> Value {
+    blocking(app, move |_, state| from_result(runtime(&state).map(|runtime| runtime.documents.next_pdf()))).await
+}
+
+#[tauri::command(async)]
+pub async fn documents_pdf_text(app: AppHandle, file: String, stamp: crate::documents::Stamp, pages: Vec<String>, problem: Option<String>) -> Value {
+    let text = problem.map_or(Ok(pages), Err);
+    blocking(app, move |_, state| from_result(runtime(&state).map(|runtime| runtime.documents.pdf_text(&file, stamp, text)))).await
 }
 
 #[tauri::command(async)]

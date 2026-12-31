@@ -12,6 +12,7 @@ mod context_menu;
 mod conversations;
 mod decide;
 mod dictation;
+mod documents;
 mod edit_match;
 mod erase;
 mod evidence;
@@ -37,6 +38,8 @@ mod models;
 mod moe_fit;
 mod nav;
 mod network;
+mod office;
+mod passages;
 mod paths;
 mod pdf_page;
 mod platform;
@@ -225,6 +228,12 @@ pub fn run() {
             commands::dictation_download,
             commands::dictation_cancel_download,
             commands::dictation_remove,
+            commands_phase5::documents_state,
+            commands_phase5::documents_choose,
+            commands_phase5::documents_forget,
+            commands_phase5::documents_open,
+            commands_phase5::documents_next_pdf,
+            commands_phase5::documents_pdf_text,
             commands::graphics_state,
             commands::graphics_test,
             commands::graphics_use,
@@ -447,7 +456,7 @@ mod threading_tests {
         "app_about", "bench_cancel", "bench_state", "binary_info", "binary_list", "chat_create", "chat_get", "chat_list",
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
         "coding_cancel_measure", "coding_compact", "coding_decide", "coding_get", "coding_list", "coding_measure_state", "data_erased",
-        "dictation_cancel", "dictation_cancel_download", "dictation_download", "dictation_state", "dictation_stop", "downloads_cancel",
+        "dictation_cancel", "dictation_cancel_download", "dictation_download", "dictation_state", "dictation_stop", "documents_state", "downloads_cancel",
         "downloads_clear_finished", "downloads_forget", "downloads_list", "graphics_cancel", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_bundled", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",

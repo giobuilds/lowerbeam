@@ -207,6 +207,9 @@ class H(BaseHTTPRequestHandler):
                 text = json.dumps({"name": "../plan.md", "content": "# The plan\n\nStep **one**.\n"})
                 call = lambda f: {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_f", "function": f}]}}]}
                 chunks = [call({"name": "create_file", "arguments": ""}), call({"arguments": text[:20]}), call({"arguments": text[20:]}), {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}]
+            if "[my documents]" in said and any(t.get("function", {}).get("name") == "search_documents" for t in tools):
+                asked = {"name": "search_documents", "arguments": json.dumps({"query": said.replace("[my documents]", "").strip()})}
+                chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_d", "function": asked}]}, "finish_reason": "tool_calls"}]}]
             if "Call web_search before" in said and "[stubborn]" not in said:
                 chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_s", "function": {"name": "web_search", "arguments": '{"query":"from the model"}'}}]}, "finish_reason": "tool_calls"}]}]
             elif "[slowly]" in said:

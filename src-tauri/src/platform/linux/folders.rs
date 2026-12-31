@@ -63,6 +63,11 @@ pub fn shown(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Whether a file is only a name here. Nothing on Linux says so of a file.
+pub fn only_online(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// A path inside a project as the app keeps it, with `/` between folders. A
 /// backslash is part of a name, and stays.
 pub fn slashed(path: &str) -> String {

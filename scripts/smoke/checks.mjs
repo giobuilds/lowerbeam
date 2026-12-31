@@ -291,6 +291,24 @@ export class Session {
   }
 }
 
+/** A PDF with a line on each page. */
+function pdfOf(lines) {
+  const pages = lines.map((_, at) => 4 + at * 2)
+  const objects = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Count ${lines.length}/Kids[${pages.map((page) => `${page} 0 R`).join(' ')}]>>`, '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>']
+  for (const [at, line] of lines.entries()) {
+    const text = `BT /F1 12 Tf 72 720 Td (${line}) Tj ET`
+    objects.push(`<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 3 0 R>>>>/Contents ${pages[at] + 1} 0 R>>`, `<</Length ${text.length}>>stream\n${text}\nendstream`)
+  }
+  let file = '%PDF-1.4\n'
+  const places = objects.map((object, at) => {
+    const place = file.length
+    file += `${at + 1} 0 obj${object}endobj\n`
+    return `${String(place).padStart(10, '0')} 00000 n \n`
+  })
+  const table = file.length
+  return `${file}xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${places.join('')}trailer<</Size ${objects.length + 1}/Root 1 0 R>>\nstartxref\n${table}\n%%EOF`
+}
+
 // ---------------------------------------------------------------- scenarios
 
 let failures = 0
@@ -370,7 +388,7 @@ async function firstRun(session, check) {
   }
   await check('paints the Tools page', async () => {
     await page.click('Tools')
-    await page.shows('Tools and MCP servers', 'Search documents', 'Library docs', 'Coming soon', 'Memory notes')
+    await page.shows('Tools and MCP servers', 'Search documents', 'Choose folder', 'Library docs', 'Coming soon', 'Memory notes')
   })
   await check('paints the Settings page', async () => {
     await page.click('App settings')
@@ -611,6 +629,33 @@ async function chat(session, check, web) {
     web.served = 0
     const not = await reply('hello again')
     must(!not.toolCalls && web.served === 0, not)
+  })
+  await check('finds a passage in a PDF, and says on which page', async () => {
+    await page.click('Tools')
+    await page.shows('2 documents.', '1 document cannot be searched')
+    await page.run(() => [...document.querySelectorAll('summary')].find((one) => one.textContent.includes('cannot be searched')).click())
+    await page.shows('broken.pdf: it is damaged')
+    await page.click('Chat')
+    await page.run(() => [...document.querySelectorAll('header button')].find((b) => b.textContent.trim() === 'Settings').click())
+    await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.startsWith('Search documents')).click())
+    await waitFor('the tool to be on', async () => (await page.call('chat.get', id)).tools.includes('search_documents'))
+    await page.click('Hide settings')
+    const last = await reply('[my documents] total amount')
+    must(last.toolCalls?.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].sources[0].file === 'bill.pdf', last)
+    await page.shows('Searched your documents', '[1] bill.pdf, page 2')
+  })
+  await check('asks before it uses the web in a chat with passages from documents', async () => {
+    web.served = 0
+    const before = (await saved()).length
+    await page.type('what is new')
+    await page.click('Search')
+    await page.shows('Search the web', 'This chat has passages from your documents', 'from the model')
+    await page.click('Don’t run')
+    const last = await waitFor('the reply', async () => {
+      const messages = await saved()
+      return messages.length === before + 2 && messages.at(-1).content && messages.at(-1)
+    })
+    must(last.toolCalls?.length === 1 && last.toolCalls[0].ok === false && web.served === 0, { last, served: web.served })
   })
   await check('stops the server when it closes', async () => {
     const { pid } = await page.call('server.status')
@@ -1097,7 +1142,7 @@ async function setUpAgain({ page }, check) {
 
 /** Everything, in a data folder each. `moreChat` is what one system alone checks with a chat open. */
 export async function runAll(create, web, moreChat = () => {}) {
-  const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast`, setupDone: true })
+  const settings = (session) => ({ binaryPath: session.llama, documentsFolder: join(session.root, 'documents'), searxngUrl: `${web.url}/fast`, setupDone: true })
   await scenario('first run', create, { prepare: (session) => session.refuseTheSandbox?.(), body: firstRun })
   await scenario('setup', create, {
     settings: (session) => ({ ...settings(session), modelDirs: [join(session.root, 'models')] }),
@@ -1106,6 +1151,12 @@ export async function runAll(create, web, moreChat = () => {}) {
   })
   await scenario('chat', create, {
     settings,
+    prepare: async (session) => {
+      const folder = await session.folder('documents')
+      await writeFile(join(folder, 'bill.pdf'), pdfOf(['Invoice of the plumber', 'The total amount is 42 euros.']))
+      await writeFile(join(folder, 'broken.pdf'), 'not a PDF')
+      await writeFile(join(folder, 'lease.md'), '# Lease\n\n## Pets\n\nDogs need written consent.\n')
+    },
     body: async (session, check) => {
       await chat(session, check, web)
       await moreChat(session, check)

@@ -10,6 +10,7 @@ import type {
   GpuDevice,
   GpuSensor,
   DictationView,
+  DocumentsView,
   GraphicsView,
   RunsOn,
   HealthCheckResult,
@@ -91,6 +92,8 @@ const MISSING_BINARY: BinaryInfo = {
 const GRAPHICS: GraphicsView = { devices: [], shared: false, uses: 'graphics', test: null, testing: false }
 
 const SETUP: SetupView = { due: false, processor: null, ramBytes: 0 }
+
+const DOCUMENTS: DocumentsView = { folder: null, documents: 0, reading: false, waiting: 0, missing: false, full: false, problems: [], moreProblems: 0 }
 
 const DICTATION: DictationView = {
   model: 'Qwen3-ASR 0.6B',
@@ -313,6 +316,15 @@ export function createLlamaMock(): LlamaGuiApi {
       remove: async () => canned(DICTATION),
       onChanged: (_cb) => unsubscribe(),
       onText: (_cb) => unsubscribe()
+    },
+    documents: {
+      state: async () => canned(DOCUMENTS),
+      choose: async () => canned(DOCUMENTS),
+      forget: async () => canned(DOCUMENTS),
+      open: async (_file: string) => canned(null),
+      nextPdf: async () => canned(null),
+      pdfText: async (_file, _stamp, _pages, _problem) => canned(null),
+      onChanged: (_cb) => unsubscribe()
     },
     graphics: {
       state: async () => canned(GRAPHICS),

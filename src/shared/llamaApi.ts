@@ -27,6 +27,8 @@ import type {
   FitSuggestion,
   GpuDevice,
   DictationView,
+  DocumentsPdf,
+  DocumentsView,
   GraphicsView,
   RunsOn,
   GpuSensor,
@@ -152,6 +154,17 @@ export interface LlamaGuiApi {
     remove: () => Promise<DictationView>
     onChanged: (cb: (view: DictationView) => void) => Unsubscribe
     onText: (cb: (text: string) => void) => Unsubscribe
+  }
+  /** The person's own documents, for a chat to search. The app reads all but the PDFs, which this window does. */
+  documents: {
+    state: () => Promise<DocumentsView>
+    /** Asks the person for the folder. */
+    choose: () => Promise<DocumentsView>
+    forget: () => Promise<DocumentsView>
+    open: (file: string) => Promise<null>
+    nextPdf: () => Promise<DocumentsPdf | null>
+    pdfText: (file: string, stamp: [number, number], pages: string[], problem: string | null) => Promise<null>
+    onChanged: (cb: (view: DocumentsView) => void) => Unsubscribe
   }
   graphics: {
     state: () => Promise<GraphicsView>

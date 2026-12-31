@@ -320,7 +320,7 @@ fn refusal(host: &str, address: &str, why: &str) -> String {
 
 // -------------------------------------------------------------- extraction
 
-fn decode_entities(text: &str) -> String {
+pub fn decode_entities(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('&') {

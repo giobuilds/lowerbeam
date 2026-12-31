@@ -10,6 +10,7 @@ import { subscribeToMain, useServerStore } from './state/serverStore.js'
 import { useChatStore } from './state/chatStore.js'
 import { subscribeToDownloads, useDownloadStore } from './state/downloadStore.js'
 import { subscribeToBench } from './state/benchStore.js'
+import { subscribeToDocuments } from './state/documentsStore.js'
 import { useSetupStore } from './state/setupStore.js'
 import { FlagReference } from './components/FlagReference.js'
 import type { HeldLink } from '@shared/types.js'
@@ -56,6 +57,7 @@ export default function App(): React.JSX.Element {
     const offDownloads = subscribeToDownloads()
     const offBench = subscribeToBench()
     const offCoding = subscribeToCoding()
+    const offDocuments = subscribeToDocuments(() => void useChatStore.getState().loadTools(), () => import('./state/pdfReader.js'))
 
     // The menu does not act on the app directly; it asks the UI to do the same
     // things its buttons do, so there is one path to every action.
@@ -93,6 +95,7 @@ export default function App(): React.JSX.Element {
       offDownloads()
       offBench()
       offCoding()
+      offDocuments()
       offMenu()
     }
   }, [init])
