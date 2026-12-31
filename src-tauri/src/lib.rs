@@ -58,6 +58,7 @@ mod store;
 mod quit;
 mod runtime;
 mod settings;
+mod setup;
 mod supervisor;
 mod types;
 mod vram_planner;
@@ -214,6 +215,8 @@ pub fn run() {
             commands::binary_health_check,
             commands::binary_devices,
             commands::gpu_sensors,
+            commands::setup_state,
+            commands::setup_done,
             commands::graphics_state,
             commands::graphics_test,
             commands::graphics_use,
@@ -442,7 +445,7 @@ mod threading_tests {
         "profiles_list", "profiles_put", "profiles_shared",
         "reader_open_external", "search_get_backend",
         "search_set_backend", "server_status", "settings_get", "settings_memory", "settings_patch", "settings_set_memory",
-        "settings_set_theme", "settings_theme", "shell_info", "tools_list", "update_state",
+        "settings_set_theme", "settings_theme", "setup_done", "shell_info", "tools_list", "update_state",
     ];
 
     #[test]

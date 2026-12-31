@@ -107,6 +107,10 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
     gpu: {
       sensors: () => cmd('gpu', 'sensors', {})
     },
+    setup: {
+      state: () => cmd('setup', 'state', {}),
+      done: () => cmd('setup', 'done', {})
+    },
     graphics: {
       state: () => cmd('graphics', 'state', {}),
       test: (modelPath) => cmd('graphics', 'test', { modelPath }),

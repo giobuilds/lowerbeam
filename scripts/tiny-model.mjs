@@ -35,7 +35,8 @@ export function tinyModel() {
     ['tokenizer.ggml.scores', listOf(F32), tokens.map(() => 0)],
     ['tokenizer.ggml.token_type', listOf(I32), tokens.map((_, i) => (i === 0 ? 2 : i < 3 ? 3 : 6))],
     ['tokenizer.ggml.bos_token_id', U32, 1],
-    ['tokenizer.ggml.eos_token_id', U32, 2]
+    ['tokenizer.ggml.eos_token_id', U32, 2],
+    ['tokenizer.chat_template', TEXT, "{% for message in messages %}{{ message['role'] + ': ' + message['content'] + '\\n' }}{% endfor %}"]
   ]
   const tensors = [
     ['token_embd.weight', [width, tokens.length]],

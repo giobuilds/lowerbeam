@@ -42,6 +42,7 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 
 | Area | What it covers |
 | --- | --- |
+| **Setup** | The first start shows what your computer has, suggests a model that suits it, tries it and starts it. You can skip it |
 | **Server** | Launch llama.cpp, live log, GPU temperature, power, clock and VRAM, crash hints, binary check that actually generates tokens |
 | **Local API** | OpenAI-compatible endpoint for editors and agents. `lowerbeam serve` starts the last launched model with no window |
 | **Models** | Scan GGUF on disk, VRAM estimate (or `--fit`), remembered launch settings |

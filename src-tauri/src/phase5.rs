@@ -181,16 +181,17 @@ fn size_of(path: &Path) -> u64 {
     list_names(path).iter().map(|name| size_of(&path.join(name))).sum()
 }
 
+/// How fast the model that runs answers, in tokens a second, from one short reply.
 pub fn confirm_local_speed(supervisor: &Supervisor) -> Option<f64> {
     let status = supervisor.status();
     if status.adopted || status.phase != "ready" {
         return None;
     }
     let port = status.port?;
-    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(20)).build().ok()?;
+    let client = reqwest::blocking::Client::builder().timeout(Duration::from_secs(60)).build().ok()?;
     let mut req = client
         .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
-        .json(&json!({"messages":[{"role":"user","content":"hi"}],"max_tokens":8,"temperature":0}));
+        .json(&json!({"messages":[{"role":"user","content":"Say in two sentences what you can help with."}],"max_tokens":32,"temperature":0}));
     if let Some(key) = status.api_key.as_deref() {
         req = req.bearer_auth(key);
     }

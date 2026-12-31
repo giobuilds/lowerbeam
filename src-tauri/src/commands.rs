@@ -294,6 +294,22 @@ pub async fn binary_devices(app: AppHandle) -> Value {
 }
 
 #[tauri::command(async)]
+pub async fn setup_state(app: AppHandle) -> Value {
+    blocking(app, move |_, state| {
+        ok(crate::setup::view(&state.settings, || {
+            runtime(state).is_ok_and(|runtime| runtime.list_models(&state.settings, false).iter().any(|model| !model.is_projector))
+        }))
+    })
+    .await
+}
+
+/// Gone through or skipped: it does not open by itself again.
+#[tauri::command(async)]
+pub fn setup_done(state: State<AppState>) -> Value {
+    from_result(crate::setup::finish(&state.settings).map(|()| Value::Null))
+}
+
+#[tauri::command(async)]
 pub async fn graphics_state(app: AppHandle) -> Value {
     blocking(app, move |_, state| from_result(runtime(&state).map(|runtime| runtime.graphics(&state.settings)))).await
 }

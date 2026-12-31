@@ -378,6 +378,7 @@ async function onWayland(session, check) {
 async function included(session, check) {
   const { page } = session
   const inside = join(packaged, 'usr/lib/Lowerbeam/llama.cpp/llama')
+  await check('opens the setup on the first start', () => shared.skipSetup(page))
   await check('uses the llama.cpp in the package, and lets another be downloaded', async () => {
     const { tag } = JSON.parse(readFileSync(join(repo, 'src-tauri/linux/llama.json'), 'utf8'))
     const found = await page.call('binary.info')

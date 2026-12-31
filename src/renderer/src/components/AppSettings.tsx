@@ -13,6 +13,7 @@ import {
 } from '@shared/memoryNote.js'
 import { applyTheme } from '../theme.js'
 import { useChatStore } from '../state/chatStore.js'
+import { useSetupStore } from '../state/setupStore.js'
 
 /**
  * Settings for the app itself.
@@ -32,6 +33,7 @@ export function AppSettings(): React.JSX.Element {
         <Appearance />
         <Memory />
         <Network />
+        <SetupAgain />
       </div>
     </div>
   )
@@ -91,6 +93,20 @@ function Appearance(): React.JSX.Element {
         ))}
       </fieldset>
       {error && <p className="mt-2 text-[11px] text-rose-200">{error}</p>}
+    </section>
+  )
+}
+
+function SetupAgain(): React.JSX.Element {
+  return (
+    <section className="flex items-center gap-3 rounded border border-edge bg-ink/40 p-3">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-xs font-semibold text-slate-200">Setup</h2>
+        <p className="mt-1 text-[11px] text-muted">What this computer has, and a model that suits it.</p>
+      </div>
+      <button type="button" onClick={() => void useSetupStore.getState().again()} className="rounded border border-edge px-3 py-1.5 text-xs hover:border-accent">
+        Run again
+      </button>
     </section>
   )
 }

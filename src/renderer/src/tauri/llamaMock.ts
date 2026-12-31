@@ -32,6 +32,7 @@ import type {
   RouterPlanView,
   ServedModel,
   ServerStatus,
+  SetupView,
   SpeculationMeasure,
   ToolDefinition,
   ToolResult,
@@ -87,6 +88,8 @@ const MISSING_BINARY: BinaryInfo = {
 }
 
 const GRAPHICS: GraphicsView = { devices: [], shared: false, uses: 'graphics', test: null, testing: false }
+
+const SETUP: SetupView = { due: false, processor: null, ramBytes: 0 }
 
 const STOPPED: ServerStatus = {
   phase: 'stopped',
@@ -281,6 +284,10 @@ export function createLlamaMock(): LlamaGuiApi {
     },
     gpu: {
       sensors: async (): Promise<GpuSensor[]> => canned([])
+    },
+    setup: {
+      state: async () => canned(SETUP),
+      done: async () => canned(null)
     },
     graphics: {
       state: async () => canned(GRAPHICS),

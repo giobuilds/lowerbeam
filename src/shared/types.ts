@@ -357,6 +357,15 @@ export interface RunSpeed {
   generation: number
 }
 
+/** What the first-run setup cannot know by itself. */
+export interface SetupView {
+  /** Nobody has gone through it or skipped it, and the app has no model to start with. */
+  due: boolean
+  /** Null where the system does not say what its processor is called. */
+  processor: string | null
+  ramBytes: number
+}
+
 /** Which graphics llama.cpp finds, and whether it uses them or the processor. */
 export interface GraphicsView {
   /** `integrated` is whether they are part of the processor, or null where llama.cpp does not say. */
