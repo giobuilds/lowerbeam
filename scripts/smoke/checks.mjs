@@ -332,7 +332,7 @@ async function firstRun(session, check) {
   const tabs = {
     Chat: 'Ask something below',
     Work: 'Open folder',
-    Server: 'official llama.cpp build',
+    Server: (await page.call('official.bundled')) ? 'Included with Lowerbeam' : 'official llama.cpp build',
     Models: 'On this machine',
     Tuning: 'Measures how launch settings affect speed'
   }
