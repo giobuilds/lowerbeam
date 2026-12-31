@@ -983,32 +983,10 @@ fn tools_from(config: &McpServerConfig, listed: Vec<Value>) -> Vec<ToolDefinitio
                     .and_then(Value::as_str)
                     .unwrap_or(&format!("{name} (from {})", config.name))
                     .to_string(),
-                parameters: normalise_schema(tool.get("inputSchema")),
+                parameters: crate::mcp_schema::arguments(tool.get("inputSchema")),
             }
         })
         .collect()
-}
-
-fn normalise_schema(schema: Option<&Value>) -> Value {
-    let mut properties = serde_json::Map::new();
-    if let Some(props) = schema.and_then(|s| s.get("properties")).and_then(Value::as_object) {
-        for (key, value) in props {
-            let mut entry = serde_json::Map::new();
-            entry.insert(
-                "type".into(),
-                Value::String(value.get("type").and_then(Value::as_str).unwrap_or("string").into()),
-            );
-            if let Some(description) = value.get("description").and_then(Value::as_str) {
-                entry.insert("description".into(), Value::String(description.into()));
-            }
-            properties.insert(key.clone(), Value::Object(entry));
-        }
-    }
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": schema.and_then(|s| s.get("required")).cloned().unwrap_or(json!([]))
-    })
 }
 
 pub struct McpRegistry {

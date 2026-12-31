@@ -643,7 +643,8 @@ export interface ToolDefinition {
   description: string
   parameters: {
     type: 'object'
-    properties: Record<string, { type: string; description?: string }>
+    /** `type` is always there. An MCP tool can say more: the values allowed, what a list holds, an object's own properties. */
+    properties: Record<string, { type: string; description?: string; [more: string]: unknown }>
     required?: string[]
   }
 }

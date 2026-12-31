@@ -18,11 +18,80 @@ fn function(tool: &Value) -> &Value {
     &tool["function"]
 }
 
-fn properties(tool: &Value) -> Vec<(String, String)> {
-    function(tool)["parameters"]["properties"]
-        .as_object()
-        .map(|props| props.iter().map(|(k, v)| (k.clone(), v["type"].as_str().unwrap_or("string").to_string())).collect())
-        .unwrap_or_default()
+/// What one argument can be. The tools of MCP servers have more than plain values.
+#[derive(Clone, Debug, PartialEq)]
+enum Kind {
+    Plain(String),
+    OneOf(Vec<Value>),
+    Any,
+}
+
+impl Kind {
+    fn of(schema: &Value) -> Self {
+        if let Some(values) = schema["enum"].as_array().filter(|values| !values.is_empty()) {
+            return Self::OneOf(values.clone());
+        }
+        if schema.get("anyOf").is_some() {
+            return Self::Any;
+        }
+        Self::Plain(schema["type"].as_str().unwrap_or("string").to_string())
+    }
+
+    /// The rule for its value in the grammar.
+    fn rule(&self) -> String {
+        match self {
+            Self::Plain(kind) if ["integer", "number", "boolean", "array", "object"].contains(&kind.as_str()) => kind.clone(),
+            Self::Plain(_) => "string".into(),
+            Self::OneOf(values) => format!("({})", values.iter().map(|value| format!(r#""{}""#, escape_gbnf(&value.to_string()))).collect::<Vec<_>>().join(" | ")),
+            Self::Any => "value".into(),
+        }
+    }
+
+    fn fits(&self, value: &Value) -> bool {
+        match self {
+            Self::Plain(kind) => match kind.as_str() {
+                "string" => value.is_string(),
+                "number" | "integer" => value.is_number(),
+                "boolean" => value.is_boolean(),
+                "array" => value.is_array(),
+                "object" => value.is_object(),
+                _ => true,
+            },
+            Self::OneOf(values) => values.contains(value),
+            Self::Any => true,
+        }
+    }
+}
+
+/// How an argument is written in the prompt: a plain type, the values, or for
+/// what has parts its shape.
+fn shown(schema: &Value) -> String {
+    if let Some(values) = schema["enum"].as_array().filter(|values| !values.is_empty()) {
+        return values.iter().map(Value::to_string).collect::<Vec<_>>().join("|");
+    }
+    if let Some(ways) = schema["anyOf"].as_array() {
+        return ways.iter().map(shown).collect::<Vec<_>>().join("|");
+    }
+    match schema["type"].as_str().unwrap_or("string") {
+        "array" if schema.get("items").is_some() => format!("[{}, ...]", shown(&schema["items"])),
+        "object" => match schema["properties"].as_object() {
+            Some(properties) => {
+                let need = schema["required"].as_array();
+                let optional = |key: &String| if need.is_some_and(|need| need.iter().any(|name| name == key)) { "" } else { "?" };
+                format!("{{{}}}", properties.iter().map(|(key, inner)| format!("{key}: {}{}", shown(inner), optional(key))).collect::<Vec<_>>().join(", "))
+            }
+            None => "object".into(),
+        },
+        kind => kind.into(),
+    }
+}
+
+fn schemas(tool: &Value) -> impl Iterator<Item = (&String, &Value)> {
+    function(tool)["parameters"]["properties"].as_object().into_iter().flatten()
+}
+
+fn properties(tool: &Value) -> Vec<(String, Kind)> {
+    schemas(tool).map(|(key, schema)| (key.clone(), Kind::of(schema))).collect()
 }
 
 fn required(tool: &Value) -> Vec<String> {
@@ -49,9 +118,8 @@ pub fn render_prompt(tools: &[Value]) -> String {
     ];
     for tool in tools {
         let need = required(tool);
-        let props: Vec<String> = properties(tool)
-            .iter()
-            .map(|(key, kind)| format!("{key}: {kind}{}", if need.contains(key) { "" } else { "?" }))
+        let props: Vec<String> = schemas(tool)
+            .map(|(key, schema)| format!("{key}: {}{}", shown(schema), if need.contains(key) { "" } else { "?" }))
             .collect();
         lines.push(format!("- {}({}) — {}", name_of(tool), props.join(", "), function(tool)["description"].as_str().unwrap_or("")));
     }
@@ -88,6 +156,18 @@ pub fn grammar(tools: &[Value]) -> String {
         ]
         .map(str::to_string),
     );
+    // Only where a tool has use for them, so that the grammar of the others stays as it was.
+    let whole = |kind: &Kind| ["array", "object", "value"].contains(&kind.rule().as_str());
+    if tools.iter().flat_map(properties).any(|(_, kind)| whole(&kind)) {
+        lines.extend(
+            [
+                r#"value ::= object | array | string | number | boolean | "null""#,
+                r#"object ::= "{" ws (string ws ":" ws value (ws "," ws string ws ":" ws value)*)? ws "}""#,
+                r#"array ::= "[" ws (value (ws "," ws value)*)? ws "]""#,
+            ]
+            .map(str::to_string),
+        );
+    }
     lines.join("\n")
 }
 
@@ -110,7 +190,7 @@ fn call_rules(tool: &Value) -> Vec<String> {
 fn args_rule(tool: &Value) -> String {
     let need = required(tool);
     let props = properties(tool);
-    let optional: Vec<&(String, String)> = props.iter().filter(|(k, _)| !need.contains(k)).collect();
+    let optional: Vec<&(String, Kind)> = props.iter().filter(|(k, _)| !need.contains(k)).collect();
     let name = rule_name(name_of(tool));
     let required_body = need.iter().map(|key| field_of(&props, key)).collect::<Vec<_>>().join(r#" ws "," ws "#);
     if need.is_empty() && optional.is_empty() {
@@ -132,14 +212,8 @@ fn optional_fields(tool: &Value) -> Vec<String> {
     props.iter().filter(|(k, _)| !need.contains(k)).map(|(k, _)| field_of(&props, k)).collect()
 }
 
-fn field_of(props: &[(String, String)], key: &str) -> String {
-    let kind = props.iter().find(|(k, _)| k == key).map(|(_, t)| t.as_str()).unwrap_or("string");
-    let value = match kind {
-        "integer" => "integer",
-        "number" => "number",
-        "boolean" => "boolean",
-        _ => "string",
-    };
+fn field_of(props: &[(String, Kind)], key: &str) -> String {
+    let value = props.iter().find(|(k, _)| k == key).map_or_else(|| "string".into(), |(_, kind)| kind.rule());
     format!(r#""\"{key}\"" ws ":" ws {value}"#)
 }
 
@@ -200,14 +274,14 @@ pub fn parse(reply: &str, tools: &[Value]) -> Parsed {
     let props = properties(tool);
     for (key, value) in given {
         let Some((_, kind)) = props.iter().find(|(k, _)| k == key) else { continue };
-        let fits = match kind.as_str() {
-            "string" => value.is_string(),
-            "number" | "integer" => value.is_number(),
-            "boolean" => value.is_boolean(),
-            _ => true,
-        };
-        if !fits {
-            return Parsed::Invalid(format!("{name}.{key} should be a {kind}."));
+        if !kind.fits(value) {
+            return Parsed::Invalid(match kind {
+                Kind::OneOf(values) => format!("{name}.{key} should be one of {}.", values.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")),
+                _ => format!("{name}.{key} should be {}.", match kind.rule().as_str() {
+                    rule @ ("integer" | "array" | "object") => format!("an {rule}"),
+                    rule => format!("a {rule}"),
+                }),
+            });
         }
     }
     Parsed::Call { name: name.to_string(), args: Value::Object(given.clone()) }
@@ -260,6 +334,25 @@ mod tests {
         assert!(g.contains(r#"repo-map-args ::= "{" ws (repo-map-opt (ws "," ws repo-map-opt)*)? ws "}""#), "{g}");
         assert!(g.contains(r#"repo-map-opt ::= "\"focus\"" ws ":" ws string | "\"budget\"" ws ":" ws number"#), "{g}");
         assert!(g.contains(r#"call-repo-map ::= "{" ws "\"name\"" ws ":" ws "\"repo_map\"" ws "," ws "\"arguments\"" ws ":" ws repo-map-args ws "}""#), "{g}");
+    }
+
+    #[test]
+    fn lists_objects_and_fixed_values_are_told_allowed_and_checked() {
+        let t = vec![json!({ "function": { "name": "s__open", "description": "Open", "parameters": { "type": "object", "properties": {
+            "edits": { "type": "array", "items": { "type": "object", "properties": { "old": { "type": "string" }, "all": { "type": "boolean" } }, "required": ["old"] } },
+            "state": { "type": "string", "enum": ["open", "say \"hi\""] },
+            "to": { "type": "string", "anyOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] }
+        }, "required": ["edits"] } } })];
+        let prompt = render_prompt(&t);
+        assert!(prompt.contains(r#"edits: [{old: string, all: boolean?}, ...], state: "open"|"say \"hi\""?, to: string|[string, ...]?"#), "{prompt}");
+        let g = grammar(&t);
+        assert!(g.contains(r#""\"edits\"" ws ":" ws array"#) && g.contains(r#""\"to\"" ws ":" ws value"#), "{g}");
+        assert!(g.contains(r#""\"state\"" ws ":" ws ("\"open\"" | "\"say \\\"hi\\\"\"")"#), "{g}");
+        assert!(g.contains("\nvalue ::= ") && !grammar(&tools()).contains("\nvalue ::= "));
+        let call = |args: Value| parse(&format!("```tool\n{}\n```", json!({ "name": "s__open", "arguments": args })), &t);
+        assert!(matches!(call(json!({ "edits": [{ "old": "a" }], "state": "open", "to": ["x"] })), Parsed::Call { .. }));
+        assert_eq!(call(json!({ "edits": "[]" })), Parsed::Invalid("s__open.edits should be an array.".into()));
+        assert_eq!(call(json!({ "edits": [], "state": "shut" })), Parsed::Invalid(r#"s__open.state should be one of "open", "say \"hi\""."#.into()));
     }
 
     #[test]
