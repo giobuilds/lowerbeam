@@ -14,6 +14,12 @@ const LABELS: Record<string, string> = {
   [SEARCH_DOCUMENTS]: 'Searched your documents'
 }
 
+/** The same, while it waits to be allowed or when it did not run. */
+const NOT_DONE: Record<string, string> = {
+  web_search: 'Search the web',
+  [SEARCH_DOCUMENTS]: 'Search your documents'
+}
+
 /**
  * What the model did before answering.
  *
@@ -35,7 +41,7 @@ export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Eleme
           <div key={call.id} className="rounded border border-edge bg-ink/50 px-2 py-1.5">
             <div className="flex items-baseline gap-2 text-[11px]">
               <span className={call.ok === false ? 'text-rose-300' : 'text-violet-300'}>
-                {LABELS[call.name] ?? call.name}
+                {((call.awaiting || call.ok === false) && NOT_DONE[call.name]) || (LABELS[call.name] ?? call.name)}
               </span>
               {query && <span className="min-w-0 flex-1 truncate text-slate-300">{query}</span>}
               {call.awaiting && <span className="text-amber-200">waiting for you</span>}

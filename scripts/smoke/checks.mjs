@@ -649,7 +649,7 @@ async function chat(session, check, web) {
     const before = (await saved()).length
     await page.type('what is new')
     await page.click('Search')
-    await page.shows('This chat has passages from your documents', 'from the model')
+    await page.shows('Search the web', 'This chat has passages from your documents', 'from the model')
     await page.click('Don’t run')
     const last = await waitFor('the reply', async () => {
       const messages = await saved()
