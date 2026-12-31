@@ -23,7 +23,8 @@ export const RULES = [
   [/^src-tauri\/(windows\/|tauri\.windows\.conf\.json$)/, ['windows']],
   [/^src-tauri\/linux\//, ['linux']],
   [/^scripts\/(smoke\/linux\.mjs|start-packages\.sh|llama-linux\.mjs)$/, ['linux']],
-  [/^scripts\/(smoke\/windows|msix|tiny-model)\.mjs$/, ['windows']],
+  [/^scripts\/(smoke\/windows|msix)\.mjs$/, ['windows']],
+  [/^scripts\/tiny-model\.mjs$/, ['linux', 'windows']],
   [/^(src|src-tauri|resources|scripts\/smoke)\//, ['linux', 'windows']],
   [/^(package(-lock)?\.json|vite\.tauri\.config\.ts|tsconfig(\.\w+)?\.json)$/, ['linux', 'windows']],
   [/^(scripts\/ci-paths\.mjs|\.github\/workflows\/ci\.yml)$/, ['linux', 'windows']]

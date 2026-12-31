@@ -309,7 +309,7 @@ pub fn official_managed(state: State<AppState>) -> Value {
 /// The path of the llama.cpp that comes with the app, in the Microsoft Store version.
 #[tauri::command(async)]
 pub fn official_bundled() -> Value {
-    ok(crate::store::llama())
+    ok(crate::store::llama().map(|path| json!({ "path": path, "only": crate::store::package().is_some() })))
 }
 
 #[tauri::command(async)]

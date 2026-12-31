@@ -59,13 +59,13 @@
     "linux": {
       "deb": {
         "depends": [],
-        "recommends": ["bubblewrap"],
+        "recommends": ["bubblewrap", "libvulkan1"],
         "files": { "/etc/apparmor.d/lowerbeam": "linux/apparmor" },
         "postInstallScript": "linux/postinst",
         "preRemoveScript": "linux/prerm"
       },
       "rpm": {
-        "recommends": ["bubblewrap"]
+        "recommends": ["bubblewrap", "libvulkan.so.1()(64bit)"]
       }
     }
   }

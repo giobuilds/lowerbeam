@@ -54,6 +54,13 @@ if [ "${1:-}" = "--inside" ]; then
     pkill -x lowerbeam
     wait "$app" 2>/dev/null
   }
+  # The llama.cpp inside, on a system that has nothing installed for it.
+  answers() {
+    if "$2" version > /tmp/llama.log 2>&1; then echo "  ok   the llama.cpp in $1 runs"; else echo "  FAIL the llama.cpp in $1 does not run"; tail -n 5 /tmp/llama.log; failed=1; fi
+  }
+  [ "$kind" = pacman ] || answers 'the package' /usr/lib/Lowerbeam/llama.cpp/llama
+  (cd /tmp && /packages/Lowerbeam.AppImage --appimage-extract 'usr/lib/Lowerbeam/llama.cpp/*' > /dev/null)
+  answers 'the AppImage' /tmp/squashfs-root/usr/lib/Lowerbeam/llama.cpp/llama
   [ "$kind" = pacman ] || starts "the $([ "$kind" = deb ] && echo .deb || echo .rpm)" lowerbeam
   starts 'the AppImage' /packages/Lowerbeam.AppImage --appimage-extract-and-run
   exit "$failed"

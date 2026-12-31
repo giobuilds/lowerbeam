@@ -9,6 +9,10 @@
  * differently or a tab that does not paint fails here.
  *
  *   node scripts/smoke/linux.mjs [--artifacts dir] [path to the binary]
+ *   node scripts/smoke/linux.mjs --package <folder an unpacked .deb is in>
+ *
+ * The second one only checks the llama.cpp inside the package, with a model of
+ * 100 KB that really runs.
  *
  * Needs Linux with Xvfb, dbus-daemon, bubblewrap, git and python3. With mutter
  * it also starts the app on a Wayland desktop. It opens no window on your
@@ -22,13 +26,15 @@ import { chmod, copyFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { tinyModel } from '../tiny-model.mjs'
 import * as shared from './checks.mjs'
 import { LAUNCH, cleanUp, cleanups, failed, fixtures, freePort, must, repo, runAll, scenario, startWeb, waitFor } from './checks.mjs'
 
 const args = process.argv.slice(2)
 const flag = args.indexOf('--artifacts')
 const artifacts = flag >= 0 ? resolve(args.splice(flag, 2)[1] ?? 'smoke-artifacts') : null
-const binary = resolve(args[0] ?? join(repo, 'src-tauri/target/release/lowerbeam'))
+const packaged = args[0] === '--package' ? resolve(args.splice(0, 2)[1] ?? 'package') : null
+const binary = packaged ? join(packaged, 'usr/bin/lowerbeam') : resolve(args[0] ?? join(repo, 'src-tauri/target/release/lowerbeam'))
 
 // Files made here stand for the app's own, which only their owner can read.
 process.umask(0o077)
@@ -368,6 +374,40 @@ async function onWayland(session, check) {
   })
 }
 
+/** A home folder without a llama.cpp, as most people's is on the first start. */
+async function included(session, check) {
+  const { page } = session
+  const inside = join(packaged, 'usr/lib/Lowerbeam/llama.cpp/llama')
+  await check('uses the llama.cpp in the package, and lets another be downloaded', async () => {
+    const { tag } = JSON.parse(readFileSync(join(repo, 'src-tauri/linux/llama.json'), 'utf8'))
+    const found = await page.call('binary.info')
+    must(found.path === inside && found.version.includes(`build ${tag.slice(1)}`), `${found.path} ${found.version}`)
+    const told = await page.call('official.bundled')
+    must(told?.path === inside && !told.only, told)
+    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Server').click()")
+    await page.shows('Included with Lowerbeam')
+    await page.shows('Download official build')
+    // An AppImage is in another folder at every start, so it must not be written down.
+    await page.call('binary.select', inside)
+    must(!JSON.parse(readFileSync(join(session.data, 'settings.json'), 'utf8')).binaryPath, 'its path was saved')
+  })
+  await check('answers with it', async () => {
+    const modelPath = join(session.root, 'tiny.gguf')
+    await writeFile(modelPath, tinyModel())
+    await page.call('server.start', { ...LAUNCH, modelPath, contextSize: 512 })
+    await session.serverReady()
+    const { port } = await page.call('server.status')
+    const body = JSON.stringify({ messages: [{ role: 'user', content: 'Hello' }], max_tokens: 8, ignore_eos: true })
+    const { usage } = await fetch(`http://127.0.0.1:${port}/v1/chat/completions`, { method: 'POST', body }).then((res) => res.json())
+    must(usage?.completion_tokens === 8, usage ?? 'no answer')
+    await page.call('server.stop')
+  })
+  await check('uses a llama.cpp of your own once you choose it', async () => {
+    must((await page.call('binary.select', session.llama)).path === session.llama, 'it was not selected')
+    must((await page.call('binary.info')).path === session.llama, 'the included one is still used')
+  })
+}
+
 // ---------------------------------------------------------------- main
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => cleanUp().finally(() => process.exit(130)))
@@ -381,10 +421,13 @@ try {
   const web = await startWeb()
   const display = await startDisplay()
   const create = (name, settings) => Session.create(name, { display, web }, settings)
-  await runAll(create, web, signals)
-  if (spawnSync('mutter', ['--version'], { stdio: 'ignore' }).status === 0) {
-    await scenario('on Wayland', create, { prepare: (session) => session.useWayland(), body: onWayland })
-  } else console.log('\non Wayland\n  skipped: needs mutter')
+  if (packaged) await scenario('With only the llama.cpp in the package', create, { body: included })
+  else {
+    await runAll(create, web, signals)
+    if (spawnSync('mutter', ['--version'], { stdio: 'ignore' }).status === 0) {
+      await scenario('on Wayland', create, { prepare: (session) => session.useWayland(), body: onWayland })
+    } else console.log('\non Wayland\n  skipped: needs mutter')
+  }
 } finally {
   await cleanUp()
 }

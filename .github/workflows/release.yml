@@ -49,7 +49,7 @@ jobs:
     # Named, not latest: the AppImage carries this system's libraries and does
     # not start on a system with an older glibc. The README says which it needs.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       # Creating the release and uploading its files.
       contents: write
@@ -128,6 +128,9 @@ jobs:
             patchelf \
             rpm \
             bubblewrap \
+            cmake \
+            ninja-build \
+            libvulkan-dev \
             gnupg
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
@@ -146,12 +149,18 @@ jobs:
           LOWERBEAM_REQUIRE_SANDBOX: '1'
         run: cargo test
 
+      # The one CI built for main, or built here if that is gone.
+      - uses: actions/cache@v5
+        with:
+          path: out/llama.cpp
+          key: llama-linux-${{ hashFiles('src-tauri/linux/llama.json', 'scripts/llama-linux.mjs') }}
+
       # Built either way, and not published yet: a tag signs the checksums
       # first, and only then creates the release. Publishing before the
       # signature exists would leave a release that cannot be checked.
       - name: Package
         run: |
-          npm run tauri:build
+          npm run tauri:packages
           mkdir -p dist
           cp src-tauri/target/release/bundle/appimage/*.AppImage dist/Lowerbeam.AppImage
           cp src-tauri/target/release/bundle/rpm/*.rpm dist/

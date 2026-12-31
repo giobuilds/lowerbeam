@@ -14,11 +14,11 @@
 Lowerbeam helps you get the most out of local models on an 8 GB card. It sets up the official [llama.cpp](https://github.com/ggml-org/llama.cpp) for you, or uses the one you already have, and gives you one desktop app to pick a model that fits, launch it well, and actually use it.
 
 - **Fits your card.** VRAM and speed estimates before you download, tuned launch settings, and clear reasons when something won't fit.
-- **Ready in five minutes.** It finds llama.cpp, or downloads and verifies the official build. No terminal needed.
+- **Ready in five minutes.** llama.cpp is included, or it uses the one you have. No terminal needed.
 - **Chat, tools and coding.** Chat with compaction for long conversations, web tools, MCP servers, and a coding mode that only ever edits a copy of your project.
 - **Yours.** Everything runs locally, with no telemetry.
 
-Lowerbeam uses the official llama.cpp builds and never forks them. It runs on Linux (x86_64) today.
+Lowerbeam uses llama.cpp as it is and never forks it. It runs on Linux (x86_64) today.
 
 [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Discussions](https://github.com/giobuilds/lowerbeam/discussions)
 
@@ -36,7 +36,7 @@ chmod +x Lowerbeam.AppImage
 
 Or install the RPM on Fedora, openSUSE and their relatives, or the `.deb` on Debian and Ubuntu.
 
-On first run, if no llama.cpp is found, Lowerbeam offers to download the official Vulkan build (about 30 MB) or the CPU build into its own data folder. That build needs glibc 2.34 or newer and OpenSSL 3, which Arch (`sudo pacman -S openssl-3`) and Fedora 45 (`sudo dnf install openssl3-libs`) no longer install by default. You can point it at a build of your own instead. Checking for a newer official build is off until you turn it on.
+llama.cpp is included: a Vulkan build, which also runs without a graphics card. Lowerbeam makes it from llama.cpp's unchanged source, without OpenSSL ([how](scripts/llama-linux.mjs)). If you have a llama.cpp of your own, that one is used, and you can switch under *Server*. There you can also download a newer official build into Lowerbeam's data folder. The official build needs glibc 2.34 or newer and OpenSSL 3, which Arch (`sudo pacman -S openssl-3`) and Fedora 45 (`sudo dnf install openssl3-libs`) no longer install by default. Checking for a newer official build is off until you turn it on.
 
 ## What you get
 

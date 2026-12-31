@@ -3,6 +3,7 @@ import type {
   BinaryInfo,
   BinarySelection,
   FitSuggestion,
+  IncludedLlama,
   ManagedBuild,
   GpuDevice,
   HealthCheckResult,
@@ -36,7 +37,7 @@ interface ServerState {
   /** The official build, when one has been downloaded and probed. */
   managed: ManagedBuild | null
   /** The llama.cpp that comes with the app, in the Microsoft Store version. */
-  bundled: string | null
+  bundled: IncludedLlama | null
   devices: GpuDevice[]
   models: ModelEntryView[]
   modelsLoading: boolean

@@ -209,6 +209,7 @@ export function OfficialBuild({
 /**
  * What the Microsoft Store version shows in its place: llama.cpp comes with
  * it, so nothing is downloaded, and a build of your own can still be used.
+ * The Linux packages show it above the download if theirs did not start.
  */
 export function IncludedBuild({ missing, disabled }: { missing: boolean; disabled: boolean }): React.JSX.Element {
   const adopt = useServerStore((s) => s.adoptBinaries)

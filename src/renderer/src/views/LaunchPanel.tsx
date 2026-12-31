@@ -47,7 +47,8 @@ export function LaunchPanel(): React.JSX.Element {
 
       {binary &&
         showFirstRunOffer(binary.path) &&
-        (bundled ? <IncludedBuild missing disabled={live} /> : <OfficialBuild prominent disabled={live} />)}
+        (bundled ? <IncludedBuild missing disabled={live} /> : null)}
+      {binary && showFirstRunOffer(binary.path) && !bundled?.only && <OfficialBuild prominent disabled={live} />}
 
       {status?.adopted && phase === 'ready' && (
         <p className="rounded-md border border-sky-800 bg-sky-950/40 p-2.5 text-xs text-sky-200">
@@ -364,7 +365,7 @@ export function LaunchPanel(): React.JSX.Element {
 
       {binary &&
         !showFirstRunOffer(binary.path) &&
-        (bundled ? <IncludedBuild missing={false} disabled={live} /> : <OfficialBuild disabled={live} />)}
+        (bundled?.only ? <IncludedBuild missing={false} disabled={live} /> : <OfficialBuild disabled={live} />)}
 
       {binary && binary.path !== '' && (
         <footer className="mt-auto pt-3 text-[11px] leading-relaxed text-muted">
@@ -381,7 +382,7 @@ export function LaunchPanel(): React.JSX.Element {
               >
                 {binaries.map((b) => (
                   <option key={b.path} value={b.path}>
-                    {b.path === bundled
+                    {b.path === bundled?.path
                       ? bundledLabel(b.version)
                       : managed && b.path === managed.path
                         ? managedLabel(b.version, b.kind, managed.backend)
@@ -390,13 +391,13 @@ export function LaunchPanel(): React.JSX.Element {
                 ))}
               </select>
             </Field>
-          ) : managed?.path === binary.path || bundled === binary.path ? null : (
+          ) : managed?.path === binary.path || bundled?.path === binary.path ? null : (
             <div className="truncate" title={binary.path}>
               {binary.path}
             </div>
           )}
           <div className="mt-1">
-            {binary.path === bundled
+            {binary.path === bundled?.path
               ? bundledLabel(binary.version)
               : managed && managed.path === binary.path
                 ? managedLabel(binary.version, binary.kind, managed.backend)

@@ -308,6 +308,13 @@ export interface BinaryInfo {
   label: string
 }
 
+/** The llama.cpp that came with this version of the app. */
+export interface IncludedLlama {
+  path: string
+  /** The Microsoft Store version downloads no other one. The Linux packages can. */
+  only: boolean
+}
+
 /** The official build kept in the app's data folder, after a probe has passed. */
 export interface ManagedBuild {
   tag: string

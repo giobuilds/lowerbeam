@@ -1,8 +1,15 @@
 //! The official llama.cpp build for this system, and what it needs.
 
+use std::path::{Path, PathBuf};
+
 /// The files of a release, after `llama-<tag>-bin-`.
 pub const VULKAN_BUILD: &str = "win-vulkan-x64.zip";
 pub const CPU_BUILD: &str = "win-cpu-x64.zip";
+
+/// The installer has none in it. The Store's package does, which `store.rs` knows.
+pub fn included(_program: &Path) -> Option<PathBuf> {
+    None
+}
 
 /// Why a build did not start, from what it printed. Windows shows nothing for
 /// a missing library, only a number as the program ends.
