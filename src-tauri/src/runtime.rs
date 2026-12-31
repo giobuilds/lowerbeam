@@ -75,6 +75,7 @@ pub struct Runtime {
     pub updater: Arc<crate::updater::Updater>,
     pub slots: crate::slots::SlotCache,
     pub bench: crate::bench::BenchRunner,
+    pub graphics: crate::graphics::Tester,
     /// Chat or coding-edit: Auto speculation follows this until the next task.
     pub speculation_task: Mutex<crate::speculation::Task>,
 }
@@ -174,6 +175,7 @@ impl Runtime {
             updater,
             slots: crate::slots::SlotCache::open(data_dir.join("slots")),
             bench: crate::bench::BenchRunner::new(),
+            graphics: crate::graphics::Tester::new(),
             speculation_task: Mutex::new(crate::speculation::Task::Chat),
         };
         runtime.slots.sweep(|id| runtime.conversations.get(id).is_some());
@@ -215,17 +217,64 @@ impl Runtime {
             path: path.into(),
             kind: known,
         })?;
-        self.supervisor.set_binary(info.clone())?;
+        let used = crate::graphics::as_chosen(info.clone(), &settings.current());
+        self.supervisor.set_binary(used.clone())?;
         // The one in the package is what is used when none is named.
         let named = (crate::store::llama().as_deref() != Some(path)).then_some(path);
         settings.patch(&serde_json::json!({ "binaryPath": named }))?;
         let mut discovered = self.discovered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = discovered.iter_mut().find(|b| b.path == path) {
-            *slot = info.clone();
+            *slot = info;
         } else {
-            discovered.push(info.clone());
+            discovered.push(info);
         }
-        Ok(info)
+        Ok(used)
+    }
+
+    /// The llama.cpp in use as it was found: with its graphics, also where
+    /// they are kept from it.
+    fn binary_as_found(&self) -> BinaryInfo {
+        let used = self.supervisor.binary_info();
+        let discovered = self.discovered.lock().unwrap_or_else(|e| e.into_inner());
+        discovered.iter().find(|binary| binary.path == used.path).cloned().unwrap_or(used)
+    }
+
+    pub fn graphics(&self, settings: &SettingsStore) -> crate::graphics::View {
+        crate::graphics::view(&self.binary_as_found(), &settings.current(), self.graphics.is_running())
+    }
+
+    /// Run the model once on the integrated graphics and once on the processor,
+    /// and use the faster from now on.
+    pub fn test_graphics(&self, settings: &SettingsStore, model_path: &str, step: &dyn Fn(crate::graphics::Use)) -> Result<crate::graphics::View, String> {
+        let found = self.binary_as_found();
+        if !crate::graphics::view(&found, &settings.current(), false).shared {
+            return Err("There is nothing to compare: the test is for graphics that are part of the processor.".into());
+        }
+        if self.supervisor.status().pid.is_some() {
+            return Err("Stop the running server before testing — it would skew the results.".into());
+        }
+        if self.bench.state().is_some_and(|run| run["state"] == "running") {
+            return Err("Wait for the benchmark to end before testing.".into());
+        }
+        let (uses, test) = self.graphics.run(&found, model_path, step)?;
+        for (speed, on_gpu) in [(test.graphics, true), (test.processor, false)] {
+            if let Some(speed) = speed {
+                self.observe_speed(settings, model_path, speed.generation, on_gpu);
+            }
+        }
+        self.use_for(settings, &found, uses, Some(test))
+    }
+
+    pub fn use_graphics(&self, settings: &SettingsStore, uses: crate::graphics::Use) -> Result<crate::graphics::View, String> {
+        self.use_for(settings, &self.binary_as_found(), uses, None)
+    }
+
+    fn use_for(&self, settings: &SettingsStore, found: &BinaryInfo, uses: crate::graphics::Use, test: Option<crate::graphics::Test>) -> Result<crate::graphics::View, String> {
+        self.assert_stopped()?;
+        crate::graphics::choose(found, settings, uses, test)?;
+        let current = settings.current();
+        self.supervisor.set_binary(crate::graphics::as_chosen(found.clone(), &current))?;
+        Ok(crate::graphics::view(found, &current, false))
     }
 
     pub fn list_models(&self, settings: &SettingsStore, force: bool) -> Vec<ModelEntryView> {
@@ -408,7 +457,7 @@ impl Runtime {
 
     pub fn fit(&self, model_path: &str) -> Option<FitSuggestion> {
         let binary = self.supervisor.binary_info();
-        let key = format!("{}::{model_path}", binary.path);
+        let key = format!("{}::{}::{model_path}", binary.path, binary.processor_only);
         if let Some(cached) = self.fit_cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return cached.clone();
         }
@@ -477,6 +526,9 @@ impl Runtime {
         task: crate::speculation::Task,
         since: u64,
     ) -> Result<ServerStatus, String> {
+        if self.graphics.is_running() {
+            return Err("The graphics are being tested. Start the model when that is done.".into());
+        }
         let config = self.with_planned_kv(settings, config);
         let resolved = self.resolve_speculation(settings, &config, task);
         self.supervisor.set_launch_speculation(resolved);
@@ -680,12 +732,12 @@ impl Runtime {
                 &installed.llama_path.to_string_lossy(),
                 &installed.digest,
             )?;
-            self.place_binary(installed.binary)
+            self.place_binary(settings, installed.binary)
         }
     }
 
-    fn place_binary(&self, binary: BinaryInfo) -> Result<BinarySelection, String> {
-        self.supervisor.set_binary(binary.clone())?;
+    fn place_binary(&self, settings: &SettingsStore, binary: BinaryInfo) -> Result<BinarySelection, String> {
+        self.supervisor.set_binary(crate::graphics::as_chosen(binary.clone(), &settings.current()))?;
         let mut discovered = self.discovered.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(slot) = discovered.iter_mut().find(|b| b.path == binary.path) {
             *slot = binary;
@@ -762,7 +814,7 @@ impl Runtime {
             })?;
             settings.patch(&crate::llama_update::after_install(&managed))?;
             remember_managed_build(settings, &installed.tag, &installed.backend, &installed.llama_path.to_string_lossy(), &installed.digest)?;
-            self.place_binary(installed.binary)
+            self.place_binary(settings, installed.binary)
         }
     }
 
@@ -787,7 +839,7 @@ impl Runtime {
         let binary = crate::probe::probe_binary(&crate::probe::Candidate { path: previous.path.clone(), kind: "unified".into() })?;
         settings.patch(&json!({ "binaryPath": previous.path, "managedBuild": previous }))?;
         settings.patch(&crate::llama_update::after_restore(&left, &previous.tag))?;
-        self.place_binary(binary)
+        self.place_binary(settings, binary)
     }
 
     pub fn cancel_download(&self) {
@@ -808,7 +860,7 @@ impl Runtime {
             discovered.retain(|item| item.path != managed.path);
             if cleared || self.supervisor.binary_info().path == managed.path {
                 let next = discovered.iter().find(|item| !item.path.is_empty()).cloned().unwrap_or_else(missing_binary);
-                let _ = self.supervisor.set_binary(next);
+                let _ = self.supervisor.set_binary(crate::graphics::as_chosen(next, &settings.current()));
             }
         }
         Ok(self.selection())

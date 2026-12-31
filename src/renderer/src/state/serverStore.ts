@@ -82,6 +82,8 @@ interface ServerState {
   init: () => Promise<void>
   selectBinary: (path: string) => Promise<void>
   adoptBinaries: (selection: BinarySelection) => void
+  /** Read again which llama.cpp is used, and the devices it has. */
+  refreshBinary: () => Promise<void>
   loadModels: (force?: boolean) => Promise<void>
   /** Delete one library file and refresh the list. Returns the bytes freed. */
   removeModel: (path: string) => Promise<number>
@@ -306,6 +308,13 @@ export const useServerStore = create<ServerState>((set, get) => ({
     } finally {
       set({ busy: false })
     }
+  },
+
+  async refreshBinary() {
+    const binary = await window.llama.binary.info()
+    set({ binary, devices: binary.devices, health: null, fit: null })
+    void get().refreshPlan()
+    void get().refreshFit()
   },
 
   adoptBinaries(selection) {

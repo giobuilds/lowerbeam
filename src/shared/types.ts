@@ -302,7 +302,7 @@ export interface BinaryInfo {
    * boolean. Passing the wrong form makes the server exit before it starts.
    */
   flashAttnStyle: 'bare' | 'value'
-  /** Devices from --list-devices. Empty on a CPU-only build. */
+  /** Devices from --list-devices. Empty on a CPU-only build, and where the processor was chosen over the graphics. */
   devices: GpuDevice[]
   /** Human-readable label for the picker, e.g. "llama serve — 0.3.0-dev". */
   label: string
@@ -347,6 +347,26 @@ export interface LlamaUpdateView {
   offerTag: string | null
   /** The previous managed tag kept on disk, such as `b11429`, or null. */
   rollbackTag: string | null
+}
+
+export type RunsOn = 'graphics' | 'processor'
+
+/** Tokens a second, reading a prompt and writing an answer. */
+export interface RunSpeed {
+  prompt: number
+  generation: number
+}
+
+/** Which graphics llama.cpp finds, and whether it uses them or the processor. */
+export interface GraphicsView {
+  /** `integrated` is whether they are part of the processor, or null where llama.cpp does not say. */
+  devices: { name: string; integrated: boolean | null }[]
+  /** All of them are part of the processor, so either of the two can be the faster one. */
+  shared: boolean
+  uses: RunsOn
+  /** Null until it was tested. A speed is null for the one that could not run the model. */
+  test: { model: string; llama: string; graphics: RunSpeed | null; processor: RunSpeed | null; at: number } | null
+  testing: boolean
 }
 
 export interface GpuDevice {

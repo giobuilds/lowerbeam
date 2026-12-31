@@ -60,7 +60,7 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 | Distro | Ubuntu 24.04, Debian 13, openSUSE Leap 16, or newer; or a current Fedora or Arch. Each release is started on Ubuntu, Debian, Fedora, openSUSE and Arch before it is published |
 | glibc | 2.39 or newer, for every package |
 | llama.cpp | Unified `llama` CLI or `llama-server`, or let Lowerbeam download one |
-| GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU) |
+| GPU | Whatever your llama.cpp build supports (Vulkan, ROCm, CUDA, or CPU). With integrated graphics only, a short test under *Server* finds out whether they or the processor are faster |
 | Memory | Enough for the model you launch; the Server tab says what fits first |
 
 **For *Build*, and MCP servers in the sandbox**: bubblewrap (`bwrap`) and unprivileged user namespaces. Without them everything else still works, and the app says which part is missing.

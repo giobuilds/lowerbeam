@@ -73,7 +73,10 @@ fn is_executable(path: &str) -> bool {
 }
 
 pub fn capture(bin: &str, args: &[String]) -> Result<String, String> {
-    let mut cmd = crate::process::command(bin);
+    capture_from(crate::process::command(bin), args)
+}
+
+pub fn capture_from(mut cmd: std::process::Command, args: &[String]) -> Result<String, String> {
     crate::process::quiet(&mut cmd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     // Drained while it runs: a help text bigger than the pipe (llama's is 66 KB)
@@ -300,6 +303,7 @@ pub fn probe_binary(candidate: &Candidate) -> Result<BinaryInfo, String> {
         flag_docs: parse_flag_docs(&help_text),
         flash_attn_style: parse_flash_attn_style(&help_text),
         devices: parse_devices(&list_text),
+        processor_only: false,
         label: format!(
             "{} — {version}",
             if kind == "unified" { "llama serve" } else { "llama-server" }
@@ -315,7 +319,7 @@ pub fn probe_all(explicit: Option<&str>) -> Vec<BinaryInfo> {
 }
 
 pub fn read_devices(binary: &BinaryInfo) -> Vec<GpuDevice> {
-    if binary.path.is_empty() {
+    if binary.path.is_empty() || binary.processor_only {
         return Vec::new();
     }
     let mut args = binary.argv_prefix.clone();

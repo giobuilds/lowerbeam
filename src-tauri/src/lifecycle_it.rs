@@ -21,6 +21,7 @@ fn binary(path: &str) -> BinaryInfo {
         flag_docs: vec![],
         flash_attn_style: "value".into(),
         devices: vec![],
+        processor_only: false,
         label: "test".into(),
     }
 }

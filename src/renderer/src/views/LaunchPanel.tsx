@@ -6,6 +6,7 @@ import { assignSensors } from '@shared/gpuReadout.js'
 import { KV_CACHE_TYPES, type LocalApiSettings, type ServerStatus } from '@shared/types.js'
 import { Field, inputClass } from '../components/Field.js'
 import { GpuReadout, useGpuSensors } from '../components/GpuReadout.js'
+import { GraphicsChoice } from '../components/GraphicsChoice.js'
 import { StatusBadge } from '../components/StatusBadge.js'
 import { ModelPicker } from '../components/ModelPicker.js'
 import { VramBar } from '../components/VramBar.js'
@@ -361,6 +362,7 @@ export function LaunchPanel(): React.JSX.Element {
             )
           })
         )}
+        <GraphicsChoice disabled={live} />
       </section>
 
       {binary &&

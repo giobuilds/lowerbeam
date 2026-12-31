@@ -271,7 +271,7 @@ impl Supervisor {
         extra_env: &[(&str, String)],
         since: u64,
     ) -> Result<(), String> {
-        let (path, shown) = {
+        let (binary, shown) = {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             if inner.closed || inner.stops != since {
                 return Ok(());
@@ -297,13 +297,16 @@ impl Supervisor {
             inner.load_stage = Some("Spawning process".into());
             let shown = format!("$ {} {}", inner.binary.path, redact_key(&args).join(" "));
             inner.logs.append("app", shown.clone());
-            (inner.binary.path.clone(), shown)
+            if inner.binary.processor_only {
+                inner.logs.append("app", "It runs on the processor, which was chosen over the integrated graphics.");
+            }
+            (inner.binary.clone(), shown)
         };
         let _ = shown;
         (self.on_log)();
         (self.on_status)(self.status());
 
-        let mut cmd = crate::process::command(&path);
+        let mut cmd = crate::graphics::command(&binary, &binary.path);
         cmd.args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -1209,6 +1212,7 @@ mod tests {
             flag_docs: vec![],
             flash_attn_style: "bare".into(),
             devices: vec![],
+            processor_only: false,
             label: "llama-server".into(),
         }
     }

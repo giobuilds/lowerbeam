@@ -3,6 +3,8 @@
  * HTTP server that says the same things for the same words. A test of the
  * shared code runs with either, so what one learns the other must too.
  *
+ * Its graphics are part of the processor, and the slower of the two.
+ *
  * It knows one thing more, for a coding run in the sandbox: it runs the
  * commands that the task names after "Run", one to a line, and answers with
  * what came back.
@@ -13,6 +15,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const args = process.argv.slice(2)
 const has = (flag) => args.includes(flag)
+const hidden = process.env.GGML_VK_VISIBLE_DEVICES === ''
 const after = (flag) => (has(flag) ? args[args.indexOf(flag) + 1] : undefined)
 
 if (has('--help')) {
@@ -21,7 +24,11 @@ if (has('--help')) {
 } else if (has('--version')) {
   console.error('version: 0.6.0-dev (build 1, commit abc)')
 } else if (has('--list-devices')) {
-  console.log('Vulkan0: Test GPU (8192 MiB, 7000 MiB free)')
+  if (args[0] === 'bench' && !hidden) console.error('ggml_vulkan: 0 = Test GPU (Test) | uma: 1 | fp16: 1')
+  console.log(hidden ? '(none)' : 'Vulkan0: Test GPU (8192 MiB, 7000 MiB free)')
+} else if (args[0] === 'bench') {
+  const row = (n_prompt, n_gen, avg_ts) => ({ n_prompt, n_gen, avg_ts })
+  console.log(JSON.stringify([row(128, 0, 40), row(0, 32, hidden ? 12 : 4)]))
 } else if (has('--port')) {
   serve(Number(after('--port')), after('--host') ?? '127.0.0.1', after('--models-preset'))
 }

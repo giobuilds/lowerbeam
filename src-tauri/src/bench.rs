@@ -4,13 +4,13 @@
 //! flash attention, threads and micro-batch size. Sampler settings do not
 //! measurably affect speed, so benchmarking them would measure noise.
 
-use crate::process::{command, kill_group, spawn_group, HELPERS, SIGTERM};
+use crate::process::{kill_group, spawn_group, HELPERS, SIGTERM};
 use crate::types::BinaryInfo;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -106,20 +106,22 @@ pub fn plan_batches(request: &BenchRequest) -> Vec<BenchRequest> {
         .collect()
 }
 
-/// The program and arguments. The unified CLI has bench as a subcommand; a
-/// standalone build ships `llama-bench` beside `llama-server`.
+/// The unified CLI has bench as a subcommand; a standalone build ships
+/// `llama-bench` beside `llama-server`.
+pub fn bench_program(binary: &BinaryInfo) -> Result<(PathBuf, Vec<String>), String> {
+    if binary.kind == "unified" {
+        return Ok((PathBuf::from(&binary.path), vec!["bench".into()]));
+    }
+    let beside = Path::new(&binary.path).with_file_name(crate::probe::exe("llama-bench"));
+    if !beside.is_file() {
+        return Err(format!("No llama-bench next to {}.", binary.path));
+    }
+    Ok((beside, Vec::new()))
+}
+
+/// The program and arguments.
 pub fn bench_command(binary: &BinaryInfo, request: &BenchRequest) -> Result<(PathBuf, Vec<String>), String> {
-    let mut args: Vec<String> = Vec::new();
-    let program = if binary.kind == "unified" {
-        args.push("bench".into());
-        PathBuf::from(&binary.path)
-    } else {
-        let beside = Path::new(&binary.path).with_file_name(crate::probe::exe("llama-bench"));
-        if !beside.is_file() {
-            return Err(format!("No llama-bench next to {}.", binary.path));
-        }
-        beside
-    };
+    let (program, mut args) = bench_program(binary)?;
     let list = |values: &[String]| values.join(",");
     let numbers = |values: Vec<String>| values.join(",");
     args.extend(["--model".into(), request.model_path.clone()]);
@@ -230,7 +232,15 @@ impl BenchRunner {
         }
         let request = BenchRequest::parse(raw)?;
         let batches = plan_batches(&request);
-        let commands = batches.iter().map(|batch| bench_command(binary, batch)).collect::<Result<Vec<_>, _>>()?;
+        let commands = batches
+            .iter()
+            .map(|batch| {
+                let (program, args) = bench_command(binary, batch)?;
+                let mut cmd = crate::graphics::command(binary, program);
+                cmd.args(args);
+                Ok(cmd)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let run = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if state.as_ref().and_then(|run| run.get("state")).and_then(Value::as_str) == Some("running") {
@@ -259,11 +269,11 @@ impl BenchRunner {
             let mut collected: Vec<BenchResult> = Vec::new();
             let mut completed = 0u32;
             let mut failure: Option<String> = None;
-            for (program, args) in commands {
+            for cmd in commands {
                 if cancelled.load(Ordering::SeqCst) {
                     break;
                 }
-                match run_one(&program, &args, completed, &child, &cancelled, &|current, total, stage| {
+                match run_one(cmd, completed, &child, &cancelled, &|current, total, stage| {
                     update(&|run| run["progress"] = json!({ "current": current, "total": total, "stage": stage }));
                 }) {
                     Ok((results, total)) => {
@@ -314,9 +324,8 @@ impl BenchRunner {
 
 type Progress<'a> = &'a dyn Fn(u32, u32, String);
 
-fn run_one(program: &Path, args: &[String], offset: u32, child_slot: &Mutex<Option<u32>>, cancelled: &AtomicBool, progress: Progress) -> Result<(Vec<BenchResult>, u32), String> {
-    let mut cmd = command(program);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+pub fn run_one(mut cmd: Command, offset: u32, child_slot: &Mutex<Option<u32>>, cancelled: &AtomicBool, progress: Progress) -> Result<(Vec<BenchResult>, u32), String> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = spawn_group(&mut cmd).map_err(|e| e.to_string())?;
     let _listing = HELPERS.list(&child);
     *child_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
