@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { codingContext, compactTokens } from '@shared/codingContext.js'
+import { codingContext, compactTokens, compactWaits } from '@shared/codingContext.js'
 import type { JournalEvent } from '@shared/coding.js'
 
 const event = (seq: number, extra: object): JournalEvent =>
@@ -86,4 +86,10 @@ assert.equal(codingContext([start, read(2, 6000)]).added, 0, 'nothing to add it 
 assert.equal(codingContext([start, oldRound, read(3, 6000), event(4, { type: 'snapshot', accepted: true, reason: null }), read(5, 300)]).added, 100)
 assert.equal(codingContext([start, oldRound, read(3, 6000), event(4, { type: 'snapshot', accepted: false, reason: 'no' })]).added, 2000)
 
-console.log('48 assertions passed')
+// A press of Compact now waits until a compaction starts, whatever started it.
+assert.equal(compactWaits([start, oldRound], undefined), false)
+assert.equal(compactWaits([start, oldRound], 2), true)
+assert.equal(compactWaits([start, oldRound, begin], 2), false)
+assert.equal(compactWaits([start, oldRound, begin, accepted], 4), true, 'an earlier compaction is not the answer')
+
+console.log('52 assertions passed')

@@ -1,5 +1,5 @@
 import { useCodingStore } from '../state/codingStore.js'
-import { codingContext, compactTokens } from '@shared/codingContext.js'
+import { codingContext, compactTokens, compactWaits } from '@shared/codingContext.js'
 import type { CodingRunSummary, JournalEvent } from '@shared/coding.js'
 
 const EMPTY: JournalEvent[] = []
@@ -12,10 +12,13 @@ const EMPTY: JournalEvent[] = []
  */
 export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSummary; currentLimit: number | null }): React.JSX.Element {
   const events = useCodingStore((s) => run ? s.events[run.id] ?? EMPTY : EMPTY)
+  const askedAt = useCodingStore((s) => run ? s.compactAsked[run.id] : undefined)
+  const compact = useCodingStore((s) => s.compact)
   const context = codingContext(events)
   const limit = run ? context.window : currentLimit && currentLimit > 0 ? currentLimit : null
   const reported = context.latest ? context.latest.promptTokens + context.latest.predictedTokens : null
   const live = run?.outcome === 'running'
+  const waits = live && compactWaits(events, askedAt)
   const added = live ? context.added : 0
   const used = reported === null ? null : reported + added
   const about = added > 0 ? 'about ' : ''
@@ -26,6 +29,7 @@ export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSumma
     : used === null ? '—' : `${about}${compactTokens(used)} tokens`
   const snapshotLabel = context.compacting
     ? live ? 'Compacting…' : 'Compaction interrupted'
+    : waits ? 'Compacts after this step'
     : context.lastSnapshot === 'refused' ? 'Compaction refused'
       : context.compacted > 0 ? `Compacted${context.compacted > 1 ? ` ×${context.compacted}` : ''}` : null
   return (
@@ -41,7 +45,7 @@ export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSumma
           {live ? 'Context' : run ? 'Last turn' : 'Context'} {reading}
         </span>
         {context.beforeCompaction && <span title="This reading predates the accepted compaction.">↻</span>}
-        {snapshotLabel && <span role="status" className={context.lastSnapshot === 'refused' ? 'text-rose-300' : 'text-amber-200'}>{snapshotLabel}</span>}
+        {snapshotLabel && <span role="status" className={context.lastSnapshot === 'refused' && !waits && !context.compacting ? 'text-rose-300' : 'text-amber-200'}>{snapshotLabel}</span>}
         <span aria-hidden="true">▾</span>
       </summary>
       <div className="absolute right-0 top-full z-20 mt-2 w-72 max-w-[85vw] space-y-2 rounded border border-edge bg-panel p-3 text-xs shadow-lg">
@@ -60,6 +64,11 @@ export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSumma
         {context.snapshotEnabled !== null && <p>Automatic run compaction: {context.snapshotEnabled ? 'on' : 'off'}.</p>}
         {(context.compacted > 0 || context.refused > 0) && <p>{context.compacted} accepted, {context.refused} refused compaction{context.compacted + context.refused === 1 ? '' : 's'}.</p>}
         {context.lastSnapshot === 'refused' && context.lastSnapshotReason && <p className="break-words text-rose-300">{context.lastSnapshotReason}</p>}
+        <button type="button" disabled={!live || waits || context.compacting} onClick={() => run && void compact(run.id)}
+          title={live ? 'Replace the older messages of this run with a summary, before the model’s next step.' : 'Available while a task is running.'}
+          className="rounded border border-edge px-2 py-0.5 text-[11px] text-slate-200 hover:border-accent hover:text-accent disabled:opacity-50 disabled:hover:border-edge disabled:hover:text-slate-200">
+          Compact now
+        </button>
         <p>Follow-up turns start a fresh working context with bounded prior conversation history.</p>
       </div>
     </details>

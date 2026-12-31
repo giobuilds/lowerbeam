@@ -213,6 +213,8 @@ export interface LlamaGuiApi {
     pickReadRoot: () => Promise<string | null>
     start: (req: CodingStartRequest) => Promise<CodingRunSummary>
     cancel: (runId: string) => Promise<null>
+    /** Compact a run before the model's next step. Refused when the run is over. */
+    compact: (runId: string) => Promise<null>
     /** Answer the question a run is waiting on. Refused when it no longer waits for that one. */
     decide: (runId: string, approval: number, allow: boolean) => Promise<null>
     list: () => Promise<{ runs: CodingRunSummary[]; lastProject: string | null }>

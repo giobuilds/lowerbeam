@@ -421,6 +421,7 @@ export function createLlamaMock(): LlamaGuiApi {
           grant: req.grant ?? DEFAULT_TERMS
         }),
       cancel: async (_runId: string) => canned(null),
+      compact: async (_runId: string) => canned(null),
       decide: async (_runId: string, _approval: number, _allow: boolean) => canned(null),
       list: async () => canned({ runs: [] as CodingRunSummary[], lastProject: null }),
       get: async (_runId: string): Promise<JournalEvent[]> => canned([]),

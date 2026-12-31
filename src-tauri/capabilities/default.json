@@ -80,6 +80,7 @@
     "allow-coding-pick-read-root",
     "allow-coding-start",
     "allow-coding-cancel",
+    "allow-coding-compact",
     "allow-coding-decide",
     "allow-coding-list",
     "allow-coding-get",

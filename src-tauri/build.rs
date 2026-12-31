@@ -76,6 +76,7 @@ fn main() {
             "coding_pick_read_root",
             "coding_start",
             "coding_cancel",
+            "coding_compact",
             "coding_decide",
             "coding_list",
             "coding_get",

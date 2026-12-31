@@ -211,6 +211,8 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       },
       cancel: (runId) =>
         cmd('coding', 'cancel', { runId, identity: runIdentities.get(runId) ?? null }),
+      compact: (runId) =>
+        cmd('coding', 'compact', { runId, identity: runIdentities.get(runId) ?? null }),
       decide: (runId, approval, allow) =>
         cmd('coding', 'decide', { runId, identity: runIdentities.get(runId) ?? null, approval, allow }),
       list: async () => {
