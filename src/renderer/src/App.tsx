@@ -5,10 +5,12 @@ import { Chat } from './views/Chat.js'
 import { DownloadJobs, Downloads } from './views/Downloads.js'
 import { Tuning } from './views/Tuning.js'
 import { Coding } from './views/Coding.js'
+import { Setup } from './views/Setup.js'
 import { subscribeToMain, useServerStore } from './state/serverStore.js'
 import { useChatStore } from './state/chatStore.js'
 import { subscribeToDownloads, useDownloadStore } from './state/downloadStore.js'
 import { subscribeToBench } from './state/benchStore.js'
+import { useSetupStore } from './state/setupStore.js'
 import { FlagReference } from './components/FlagReference.js'
 import type { HeldLink } from '@shared/types.js'
 import { HeldLinkDialog } from './components/HeldLinkDialog.js'
@@ -33,6 +35,7 @@ export default function App(): React.JSX.Element {
   const init = useServerStore((s) => s.init)
   const status = useServerStore((s) => s.status)
   const vision = useServerStore((s) => servedModel(s.status, s.activeModel)?.modalities?.vision ?? false)
+  const setup = useSetupStore((s) => s.open)
   const [tab, setTab] = useState<Tab>('chat')
   const [showFlags, setShowFlags] = useState(false)
   const [showAbout, setShowAbout] = useState(false)
@@ -48,6 +51,7 @@ export default function App(): React.JSX.Element {
 
   useEffect(() => {
     void init()
+    void useSetupStore.getState().load()
     const offServer = subscribeToMain()
     const offDownloads = subscribeToDownloads()
     const offBench = subscribeToBench()
@@ -56,6 +60,8 @@ export default function App(): React.JSX.Element {
     // The menu does not act on the app directly; it asks the UI to do the same
     // things its buttons do, so there is one path to every action.
     const offMenu = window.llama.menu.onAction((action) => {
+      // What it asks for is behind the setup. The help opens over it.
+      if (useSetupStore.getState().open && !action.startsWith('help:')) useSetupStore.getState().leave()
       switch (action) {
         case 'tab:chat': setTab('chat'); break
         case 'tab:server': setTab('server'); break
@@ -131,6 +137,27 @@ export default function App(): React.JSX.Element {
     window.addEventListener('beforeunload', onUnload)
     return () => window.removeEventListener('beforeunload', onUnload)
   }, [])
+
+  const dialogs = (
+    <>
+      {showFlags && <FlagReference onClose={() => setShowFlags(false)} />}
+      {showAbout && <About onClose={() => setShowAbout(false)} />}
+      {showCodingHelp && <CodingHelp onClose={() => setShowCodingHelp(false)} />}
+      {heldLink && <HeldLinkDialog link={heldLink} onClose={() => setHeldLink(null)} />}
+    </>
+  )
+
+  // Neither the app nor the setup, for the moment it takes to know which.
+  if (setup === null) return <div className="h-full" />
+  if (setup) {
+    return (
+      <div className="flex h-full flex-col">
+        <ErasedBanner />
+        <Setup onLeave={setTab} />
+        {dialogs}
+      </div>
+    )
+  }
 
   return (
     <div className="flex h-full">
@@ -253,10 +280,7 @@ export default function App(): React.JSX.Element {
         </div>
       </main>
 
-      {showFlags && <FlagReference onClose={() => setShowFlags(false)} />}
-      {showAbout && <About onClose={() => setShowAbout(false)} />}
-      {showCodingHelp && <CodingHelp onClose={() => setShowCodingHelp(false)} />}
-      {heldLink && <HeldLinkDialog link={heldLink} onClose={() => setHeldLink(null)} />}
+      {dialogs}
       </div>
     </div>
   )

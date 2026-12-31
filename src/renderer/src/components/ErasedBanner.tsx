@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react'
 
+/** The setup shows this too: dismissed there, it stays away in the app. */
+let dismissed = false
+
 /** After *Delete all app data* restarted the app: that it is done, or what is still there. */
 export function ErasedBanner(): React.JSX.Element | null {
   const [left, setLeft] = useState<string[] | null>(null)
   useEffect(() => {
-    void window.llama.data.erased().then((erased) => setLeft(erased?.left ?? null), () => {})
+    void window.llama.data.erased().then((erased) => setLeft(dismissed ? null : (erased?.left ?? null)), () => {})
   }, [])
-  return left && <ErasedNotice left={left} onDismiss={() => setLeft(null)} />
+  const dismiss = (): void => {
+    dismissed = true
+    setLeft(null)
+  }
+  return left && <ErasedNotice left={left} onDismiss={dismiss} />
 }
 
 export function ErasedNotice({ left, onDismiss }: { left: string[]; onDismiss: () => void }): React.JSX.Element {

@@ -52,6 +52,7 @@ import type {
   RouterPlanView,
   ServedModel,
   ServerStatus,
+  SetupView,
   SpeculationMeasure,
   ToolDefinition,
   ToolResult,
@@ -129,6 +130,12 @@ export interface LlamaGuiApi {
   }
   gpu: {
     sensors: () => Promise<GpuSensor[]>
+  }
+  /** The first-run setup. Its screens use the other groups for what they do. */
+  setup: {
+    state: () => Promise<SetupView>
+    /** Gone through or skipped: it does not open by itself again. */
+    done: () => Promise<null>
   }
   graphics: {
     state: () => Promise<GraphicsView>

@@ -21,12 +21,15 @@ pub struct SettingsStore {
     path: PathBuf,
     cache: Mutex<Value>,
     writes: WriteQueue,
+    is_new: bool,
 }
 
 impl SettingsStore {
     pub fn open(path: impl Into<PathBuf>) -> Self {
+        let path = path.into();
         let store = Self {
-            path: path.into(),
+            is_new: !path.exists(),
+            path,
             cache: Mutex::new(defaults()),
             writes: WriteQueue::new(),
         };
@@ -49,6 +52,11 @@ impl SettingsStore {
 
     pub fn current(&self) -> Value {
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// The app had no settings when it started.
+    pub fn is_new(&self) -> bool {
+        self.is_new
     }
 
     pub fn theme(&self) -> String {
@@ -119,6 +127,7 @@ pub fn defaults() -> Value {
         "retentionDays": null,
         "modelDirs": [],
         "downloadHistory": [],
+        "setupDone": false,
         "userNote": "",
         "memoryNote": ""
     })
@@ -188,6 +197,10 @@ pub fn normalize_settings(value: &Value) -> Result<Value, String> {
     out.insert(
         "downloadHistory".into(),
         normalize_downloads(input.get("downloadHistory"))?,
+    );
+    out.insert(
+        "setupDone".into(),
+        Value::Bool(bool_or(input.get("setupDone"), false, "setupDone")?),
     );
     out.insert(
         "userNote".into(),
@@ -901,6 +914,7 @@ mod tests {
             "retentionDays": null,
             "modelDirs": ["/models"],
             "downloadHistory": [],
+            "setupDone": false,
             "userNote": "",
             "memoryNote": ""
         });

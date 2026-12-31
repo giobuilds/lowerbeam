@@ -16,6 +16,7 @@ pub mod network;
 pub mod pdf;
 pub mod perms;
 pub mod process;
+pub mod processor;
 pub mod random;
 pub mod sandbox;
 pub mod shell;

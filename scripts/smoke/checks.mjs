@@ -13,6 +13,7 @@ import { createServer as createSocket } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { tinyModel } from '../tiny-model.mjs'
 
 export const repo = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 export const fixtures = join(repo, 'src-tauri/tests/fixtures')
@@ -327,12 +328,30 @@ export async function scenario(name, create, { settings, prepare, body }) {
   })
 }
 
+/** What a first start opens, and how someone who knows what they want gets past it. */
+export async function skipSetup(page) {
+  await page.shows('Welcome to Lowerbeam')
+  await page.click('Skip setup')
+  await page.shows('Ask something below')
+}
+
 async function firstRun(session, check) {
   const { page } = session
+  const included = await page.call('official.bundled')
+  await check('opens the setup, and says what the computer has', async () => {
+    await page.shows('Welcome to Lowerbeam')
+    await page.click('Get started')
+    await page.shows('Your computer', 'Processor', 'Memory', included ? 'Included with Lowerbeam' : 'official llama.cpp build')
+  })
+  await check('skips it, for good', async () => {
+    await page.click('Skip setup')
+    await page.shows('Ask something below')
+    await waitFor('that to be saved', async () => !(await page.call('setup.state')).due)
+  })
   const tabs = {
     Chat: 'Ask something below',
     Work: 'Open folder',
-    Server: (await page.call('official.bundled')) ? 'Included with Lowerbeam' : 'official llama.cpp build',
+    Server: included ? 'Included with Lowerbeam' : 'official llama.cpp build',
     Models: 'On this machine',
     Tuning: 'Measures how launch settings affect speed'
   }
@@ -999,10 +1018,50 @@ async function deleteEverything(session, check) {
   })
 }
 
+/** From a model on this computer to a chat with it, on one whose graphics are part of its processor. */
+async function setUpAgain({ page }, check) {
+  const picked = (name) => waitFor(`${name} in the list`, () => page.run((wanted) => {
+    const label = [...document.querySelectorAll('label')].find((one) => one.textContent.includes(wanted))
+    label?.querySelector('input').click()
+    return Boolean(label)
+  }, name))
+  await check('goes through the setup with a model that is here', async () => {
+    await page.shows('Ask something below')
+    await page.click('App settings')
+    await page.click('Run again')
+    await page.click('Get started')
+    await page.shows('Your computer', 'Test GPU', 'part of the processor')
+    await page.click('Next')
+    await page.shows('Pick a model', 'Recommended', 'Already on this computer')
+    await picked('Lowerbeam test model')
+    await page.click('Next')
+    await page.shows('Download and test', 'Lowerbeam test model')
+    await page.click('Test')
+    await page.shows('Test passed', '30 tokens a second', 'processor')
+    must((await page.call('graphics.state')).uses === 'processor', 'the slower one is used')
+    await page.click('Next')
+    await page.shows('You’re ready')
+    await page.click('Start chatting')
+    await page.shows('Ask something below')
+  })
+  await check('and the model answers', async () => {
+    must((await page.call('server.status')).phase === 'ready', 'it is not running')
+    await page.type('hello')
+    await page.click('Send')
+    await page.shows('Hello from mock')
+    await page.call('server.stop')
+  })
+}
+
 /** Everything, in a data folder each. `moreChat` is what one system alone checks with a chat open. */
 export async function runAll(create, web, moreChat = () => {}) {
-  const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast` })
+  const settings = (session) => ({ binaryPath: session.llama, searxngUrl: `${web.url}/fast`, setupDone: true })
   await scenario('first run', create, { prepare: (session) => session.refuseTheSandbox?.(), body: firstRun })
+  await scenario('setup', create, {
+    settings: (session) => ({ ...settings(session), modelDirs: [join(session.root, 'models')] }),
+    prepare: async (session) => writeFile(join(await session.folder('models'), 'tiny.gguf'), tinyModel()),
+    body: setUpAgain
+  })
   await scenario('chat', create, {
     settings,
     body: async (session, check) => {

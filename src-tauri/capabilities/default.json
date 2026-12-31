@@ -34,6 +34,8 @@
     "allow-binary-health-check",
     "allow-binary-devices",
     "allow-gpu-sensors",
+    "allow-setup-state",
+    "allow-setup-done",
     "allow-graphics-state",
     "allow-graphics-test",
     "allow-graphics-use",

@@ -60,7 +60,7 @@ npm run tauri:dev  # starts the app with renderer hot reload
 
 You do not need a GPU or a model to work on most of the app, but you will
 need a llama.cpp build to try the server. Lowerbeam can download the official
-one for you on first run.
+one for you, in the setup of the first start or under *Server*.
 
 The *edit and run* coding mode and its tests need bubblewrap on Linux. The
 Requirements section of the [README](README.md) explains how to install it

@@ -30,6 +30,8 @@ fn main() {
             "binary_health_check",
             "binary_devices",
             "gpu_sensors",
+            "setup_state",
+            "setup_done",
             "graphics_state",
             "graphics_test",
             "graphics_use",
