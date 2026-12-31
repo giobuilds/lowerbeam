@@ -70,6 +70,18 @@ pub fn builtin_tools() -> Vec<Value> {
                 "to": { "type": "string", "description": "Only for a conversion: the unit wanted, such as km" }
             }, "required": ["expression"] }
         }),
+        json!({
+            "name": "date_time",
+            "label": "Dates and times",
+            "source": "builtin",
+            "description": "Convert a time between time zones or count days between dates.",
+            "parameters": { "type": "object", "properties": {
+                "start": { "type": "string", "description": "A date such as 2027-02-14, a time such as 2027-02-14 15:00, or now" },
+                "from": { "type": "string", "description": "Only for a conversion: the time zone of start, such as Europe/London" },
+                "to": { "type": "string", "description": "Only for a conversion: the time zone wanted, such as Asia/Tokyo" },
+                "until": { "type": "string", "description": "Only to count days: the other date" }
+            }, "required": ["start"] }
+        }),
     ]
 }
 
@@ -84,10 +96,8 @@ pub fn run_builtin(name: &str, args: &Value, gate: &NetworkGate, searxng: &str) 
             Ok(_hold) => crate::web::run_fetch(args.get("url").and_then(Value::as_str).unwrap_or("")),
         },
         "create_file" => create_file(args),
-        "calculate" => match crate::calculator::calculate(args) {
-            Ok(line) => json!({ "ok": true, "summary": line, "content": line }),
-            Err(why) => crate::web::tool_fail(name, &why),
-        },
+        "calculate" => one_line(name, crate::calculator::calculate(args)),
+        "date_time" => one_line(name, crate::date_time::date_time(args)),
         other => crate::web::tool_fail(other, &format!("There is no tool called {other}.")),
     }
 }
@@ -99,6 +109,13 @@ const NOT_TEXT: &[&str] = &[
 
 /// `create_file`. The file is the call itself, kept in the chat: nothing is
 /// written until the person downloads it.
+fn one_line(name: &str, answer: Result<String, String>) -> Value {
+    match answer {
+        Ok(line) => json!({ "ok": true, "summary": line, "content": line }),
+        Err(why) => crate::web::tool_fail(name, &why),
+    }
+}
+
 fn create_file(args: &Value) -> Value {
     let name = args.get("name").and_then(Value::as_str).unwrap_or("").trim();
     let name = name.rsplit(['/', '\\']).next().unwrap_or("");
