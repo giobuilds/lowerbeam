@@ -8,16 +8,17 @@
  *   node scripts/smoke/windows.mjs --app [--artifacts dir] [path to lowerbeam.exe]
  *
  * It does what checks.mjs has every system do, as linux.mjs does on Linux, and
- * checks the parts only Windows has: the installer, the save window with a PDF,
- * the sandbox a coding run's commands are in, and the uninstaller, which must
- * leave the person's data alone unless it is told to delete it.
+ * checks the parts only Windows has: the installer with the llama.cpp in it, the
+ * save window with a PDF, the sandbox a coding run's commands are in, and the
+ * uninstaller, which must leave the person's data alone unless it is told to
+ * delete it.
  *
- * With --store it is the Microsoft Store package that scripts/msix.mjs made,
- * and the llama.cpp in it is used too. CI signs a copy with a certificate it
- * makes and trusts for the run, and installs that. Your computer is not asked
- * to trust one: there the package's folder is registered, which takes
- * Developer Mode (Windows Settings, For developers). The program is the one the
- * installer has, so what every system does is not done again.
+ * With --store it is the Microsoft Store package that scripts/msix.mjs made. CI
+ * signs a copy with a certificate it makes and trusts for the run, and installs
+ * that. Your computer is not asked to trust one: there the package's folder is
+ * registered, which takes Developer Mode (Windows Settings, For developers). The
+ * program is the one the installer has, so what every system does is not done
+ * again.
  *
  * With --sandbox it installs the app for a coding run and no more. CI does that
  * on a Windows that has the sandbox, and sets LOWERBEAM_REQUIRE_SANDBOX, which
@@ -386,7 +387,7 @@ class Session extends shared.Session {
   }
 }
 
-must(bare || existsSync(installer), `There is nothing at ${installer}. Build it with npm run tauri:${store ? 'store' : 'build'}.`)
+must(bare || existsSync(installer), `There is nothing at ${installer}. Build it with npm run tauri:${store ? 'store' : 'installer'}.`)
 must(bare || !isInstalled(), 'Lowerbeam is installed here, and this would remove it.')
 must(!elevated || process.env.CI, 'This is running as an administrator, where WebView2 cannot be tested. Run it from an ordinary terminal.')
 
@@ -467,24 +468,29 @@ await check('opens its window and answers', async () => {
   must(readdirSync(data).includes('settings.json'), readdirSync(data))
 })
 
-if (store)
-  await check('uses the llama.cpp that comes with it, and downloads none', async () => {
+if (!onlySandbox)
+  await check(`uses the llama.cpp that comes with it, and ${store ? 'downloads none' : 'lets another be downloaded'}`, async () => {
     const included = join(place, 'llama.cpp', 'llama.exe')
-    const { tag } = JSON.parse(readFileSync(join(repo, 'src-tauri/windows/store/llama.json'), 'utf8'))
-    const binary = await page.call('binary.info')
+    const { tag } = JSON.parse(readFileSync(join(repo, 'src-tauri/windows/llama.json'), 'utf8'))
+    // The installer's gives way to one of the person's own. This computer may have one.
+    const binary = store ? await page.call('binary.info') : (await page.call('binary.list')).find(({ path }) => path === included)
+    must(binary, `there is none at ${included}`)
     must(binary.path === included && binary.version.includes(`build ${tag.slice(1)}`), `${binary.path} ${binary.version}`)
     const told = await page.call('official.bundled')
-    must(told?.path === included && told.only, 'the page is told of another one')
-    must((await page.call('update.state')).phase === 'store', 'it looks for new versions itself')
-    const refused = await page.call('official.install', { backend: 'cpu', channel: 'pinned' }).then(() => 'nothing', (err) => err.message)
-    must(refused.includes('comes with llama.cpp'), `a download was answered with ${refused}`)
-    // Its folder has the version in its name, so it must not be written down.
+    must(told?.path === included && told.only === store, told ?? 'the page is told of none')
+    if (store) {
+      must((await page.call('update.state')).phase === 'store', 'it looks for new versions itself')
+      const refused = await page.call('official.install', { backend: 'cpu', channel: 'pinned' }).then(() => 'nothing', (err) => err.message)
+      must(refused.includes('comes with llama.cpp'), `a download was answered with ${refused}`)
+    }
+    // The Store's folder has the version in its name, so it must not be written down.
     await page.call('binary.select', included)
     must(!JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')).binaryPath, 'its path was saved')
 
     await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Server').click()")
     await waitFor('the Server panel', () => page.evaluate("document.body.innerText.includes('Included with Lowerbeam')"))
-    must(!(await page.evaluate("document.body.innerText.includes('Download official build')")), 'the panel offers a download')
+    const offered = await page.evaluate("document.body.innerText.includes('Download official build')")
+    must(offered === !store, store ? 'the panel offers a download' : 'the panel offers no download')
 
     const model = join(root, 'tiny.gguf')
     writeFileSync(model, tinyModel())

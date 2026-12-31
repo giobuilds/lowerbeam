@@ -24,6 +24,8 @@ export const RULES = [
   [/^src-tauri\/linux\//, ['linux']],
   [/^scripts\/(smoke\/linux\.mjs|start-packages\.sh|llama-linux\.mjs)$/, ['linux']],
   [/^scripts\/(smoke\/windows|msix)\.mjs$/, ['windows']],
+  // The Linux one asks it which build llama.cpp recommends.
+  [/^scripts\/llama-windows\.mjs$/, ['linux', 'windows']],
   [/^scripts\/tiny-model\.mjs$/, ['linux', 'windows']],
   [/^(src|src-tauri|resources|scripts\/smoke)\//, ['linux', 'windows']],
   [/^(package(-lock)?\.json|vite\.tauri\.config\.ts|tsconfig(\.\w+)?\.json)$/, ['linux', 'windows']],

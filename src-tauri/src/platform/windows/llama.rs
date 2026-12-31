@@ -6,9 +6,10 @@ use std::path::{Path, PathBuf};
 pub const VULKAN_BUILD: &str = "win-vulkan-x64.zip";
 pub const CPU_BUILD: &str = "win-cpu-x64.zip";
 
-/// The installer has none in it. The Store's package does, which `store.rs` knows.
-pub fn included(_program: &Path) -> Option<PathBuf> {
-    None
+/// The build beside the program, which `scripts/llama-windows.mjs` puts in the installer.
+pub fn included(program: &Path) -> Option<PathBuf> {
+    let llama = program.parent()?.join(r"llama.cpp\llama.exe");
+    llama.is_file().then_some(llama)
 }
 
 /// Why a build did not start, from what it printed. Windows shows nothing for
@@ -24,4 +25,21 @@ pub fn no_vulkan_message() -> String {
 /// Refuses a system the official build does not run on. There is none that the app itself runs on.
 pub fn check_system() -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_build_the_installer_put_beside_the_program_is_found() {
+        let dir = std::env::temp_dir().join(format!("lowerbeam-included-{}", std::process::id()));
+        let program = dir.join("lowerbeam.exe");
+        let llama = dir.join(r"llama.cpp\llama.exe");
+        assert_eq!(included(&program), None);
+        std::fs::create_dir_all(llama.parent().unwrap()).unwrap();
+        std::fs::write(&llama, "").unwrap();
+        assert_eq!(included(&program), Some(llama));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

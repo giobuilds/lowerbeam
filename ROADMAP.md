@@ -87,7 +87,7 @@ Worth doing, not yet scheduled. Tell us in Discussions if one matters to you.
 
 ## Not planned
 
-- Forking or patching llama.cpp. Lowerbeam uses the official builds. The Microsoft Store version has one inside, so that it does not have to download a program. The Linux packages have one too, which Lowerbeam builds from the same unchanged source, without OpenSSL: the official one needs OpenSSL 3, which some systems no longer come with.
+- Forking or patching llama.cpp. Lowerbeam uses the official builds. The Windows installer and the Microsoft Store version have one inside, so that nothing has to be downloaded before the first model. The Linux packages have one too, which Lowerbeam builds from the same unchanged source, without OpenSSL: the official one needs OpenSSL 3, which some systems no longer come with.
 - Fine-tuning or training models.
 - A plugin system. MCP servers already let you add tools.
 

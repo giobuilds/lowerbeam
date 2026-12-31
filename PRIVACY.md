@@ -36,8 +36,8 @@ On Windows, which releases do not include yet, the folder is
 `%USERPROFILE%\.lowerbeam`, the window's browser storage is in
 `%LOCALAPPDATA%\dev.lowerbeam.tauri`, and who may read them is decided by the
 permissions of your user folder. The Microsoft Store version, not released
-either, comes with llama.cpp and is updated by the Store, so it makes neither of
-the first two connections in the table above. Its window's browser storage is
+either, is updated by the Store, llama.cpp included, so it makes neither of the
+first two connections in the table above. Its window's browser storage is
 deleted when you uninstall it.
 
 | Path | What it holds | How to delete it |

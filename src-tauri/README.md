@@ -72,8 +72,16 @@ has.
 
 ```powershell
 npm install
-npm run tauri:build
+npm run tauri:installer
 ```
+
+This puts an official llama.cpp build in the installer. `scripts/llama-windows.mjs`
+downloads it once, as published, and checks it against the sha256 in
+`windows/llama.json`; `node scripts/llama-windows.mjs pin` moves that to the
+build llama.cpp recommends now. The programs the app does not start are left out,
+and Visual C++'s runtime is added, which it needs and a new Windows does not
+have. A llama.cpp of your own is used before it. `npm run tauri:build` makes an
+installer without one.
 
 The installer lands under `src-tauri/target/release/bundle/nsis/`. It is not
 signed, so Windows warns about it. It installs for one person, into
@@ -119,10 +127,7 @@ npm run test:app:store  # installs it, uses it and removes it; needs Developer M
 
 - `scripts/msix.mjs` makes it, from `windows/store/`. The Store signs what it
   publishes, so the package is not signed.
-- `windows/store/llama.json` names the llama.cpp build and its sha256.
-  `node scripts/msix.mjs pin` moves it to the build llama.cpp recommends now.
-  The archive is used as published, without the programs the app does not start,
-  and with Visual C++'s runtime, which it needs and does not include.
+- The llama.cpp in it is the one the installer has.
 - The app knows this version by the manifest beside it (`src/store.rs`). It then
   uses the llama.cpp in the package, downloads none, and leaves updates to the
   Store. A build of your own can still be chosen.
