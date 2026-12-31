@@ -46,8 +46,8 @@ export function InstalledModels(): React.JSX.Element {
   }
 
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-r border-edge bg-panel">
-      <header className="flex items-baseline justify-between gap-2 border-b border-edge px-3 py-2">
+    <section>
+      <header className="flex items-baseline justify-between gap-2 px-5 py-3">
         <div>
           <h2 className="text-xs font-medium text-slate-100">On this machine</h2>
           <p className="text-[11px] text-muted">
@@ -70,12 +70,12 @@ export function InstalledModels(): React.JSX.Element {
         <p className="border-b border-edge px-3 py-2 text-[11px] text-emerald-200">{freedNote}</p>
       )}
 
-      <ul className="min-h-0 flex-1 overflow-y-auto">
+      <ul>
         {sorted.map((model) => {
           const folder = model.path.slice(0, model.path.length - model.fileName.length).replace(/[\\/]$/, '')
           const confirming = pending === model.path
           return (
-            <li key={model.path} className="border-b border-edge/60 px-3 py-2">
+            <li key={model.path} className="border-t border-edge/60 px-5 py-2">
               <div className="truncate text-sm text-slate-100" title={model.path}>
                 {model.name || model.fileName}
               </div>
@@ -116,6 +116,6 @@ export function InstalledModels(): React.JSX.Element {
           )
         })}
       </ul>
-    </aside>
+    </section>
   )
 }
