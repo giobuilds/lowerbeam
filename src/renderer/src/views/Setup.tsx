@@ -132,7 +132,7 @@ function YourComputer(): React.JSX.Element {
         {graphics && (
           <Part icon="graphics" label="Graphics">
             {names.length === 0
-              ? 'None that models can use. They run on the processor.'
+              ? 'None. Models run on the processor.'
               : `${names.join(', ')}${computer.cardMiB ? `, ${Math.round(computer.cardMiB / 1024)} GB` : graphics.shared ? ', part of the processor' : ''}`}
           </Part>
         )}
@@ -267,8 +267,7 @@ function DownloadAndTest(): React.JSX.Element | null {
         {stage === 'passed' && <SetupIcon name="check" className="size-5 shrink-0 text-emerald-300" />}
         {!failed && (
           <span className={stage === 'passed' ? '' : 'text-muted'}>
-            {stage === 'idle' && offer && mustFetch && `It comes from ${offer.repo} on Hugging Face, which sees your internet address. Then it is tested here.`}
-            {stage === 'idle' && !mustFetch && 'The model is started and answers a short question.'}
+            {stage === 'idle' && offer && mustFetch && `From ${offer.repo} on Hugging Face`}
             {stage === 'download' && 'Waiting for the download'}
             {stage === 'compare' && `Testing which is faster: ${RUNS_ON[testing ?? 'graphics'].toLowerCase()}. This can take a few minutes.`}
             {stage === 'start' && (loading ? `Starting the model: ${loading}` : 'Starting the model')}
@@ -276,7 +275,7 @@ function DownloadAndTest(): React.JSX.Element | null {
           </span>
         )}
       </div>
-      {stage === 'idle' && serving && <p className="text-xs text-muted">The model that is running now is stopped first.</p>}
+      {stage === 'idle' && serving && <p className="text-xs text-muted">Stops the model that is running now.</p>}
       {failed && (
         <p role="alert" className="rounded-md border border-rose-900 bg-rose-950/40 px-3 py-2 text-[13px] text-rose-200">
           {error}
