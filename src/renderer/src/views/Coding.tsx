@@ -1094,7 +1094,7 @@ function Line({ event }: { event: JournalEvent }): React.JSX.Element | null {
         </li>
       )
     case 'snapshot.started':
-      return <li className="text-amber-200">compacting · {event.trigger === 'overflow' ? 'context overflow' : 'context filling'}</li>
+      return <li className="text-amber-200">compacting · {event.trigger === 'asked' ? 'you asked for it' : event.trigger === 'overflow' ? 'context overflow' : 'context filling'}</li>
     case 'snapshot':
       return (
         <li className={event.accepted ? 'text-amber-200/80' : 'text-rose-300'}>

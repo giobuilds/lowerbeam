@@ -77,6 +77,11 @@ export function codingContext(events: readonly JournalEvent[]): CodingContextRea
   return view
 }
 
+/** Whether a press of *Compact now* still waits: it was made after event `askedAt`, and no compaction has started since. */
+export function compactWaits(events: readonly JournalEvent[], askedAt: number | undefined): boolean {
+  return askedAt !== undefined && !events.some((event) => event.type === 'snapshot.started' && event.seq > askedAt)
+}
+
 export function compactTokens(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n)
 }

@@ -256,6 +256,7 @@ pub fn run() {
             commands_phase5::coding_pick_read_root,
             commands_phase5::coding_start,
             commands_phase5::coding_cancel,
+            commands_phase5::coding_compact,
             commands_phase5::coding_decide,
             commands_phase5::coding_list,
             commands_phase5::coding_get,
@@ -426,7 +427,7 @@ mod threading_tests {
     const QUICK: &[&str] = &[
         "app_about", "bench_cancel", "bench_state", "binary_info", "binary_list", "chat_create", "chat_get", "chat_list",
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
-        "coding_cancel_measure", "coding_decide", "coding_get", "coding_list", "coding_measure_state", "data_erased", "downloads_cancel",
+        "coding_cancel_measure", "coding_compact", "coding_decide", "coding_get", "coding_list", "coding_measure_state", "data_erased", "downloads_cancel",
         "downloads_clear_finished", "downloads_forget", "downloads_list", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_bundled", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",

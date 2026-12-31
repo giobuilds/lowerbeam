@@ -23,6 +23,8 @@ interface CodingState {
   starting: boolean
   /** Events per run, in sequence order, for the runs that have been opened. */
   events: Record<string, JournalEvent[]>
+  /** The last event a run had when *Compact now* was pressed for it. */
+  compactAsked: Record<string, number>
   task: string
   mode: CodingMode
   /** The terms the next run will have beyond its mode: a visible change to the grant, made before the run. */
@@ -74,6 +76,8 @@ interface CodingState {
   setTask: (task: string) => void
   start: () => Promise<void>
   cancel: (runId?: string) => Promise<void>
+  /** Compact a run before the model's next step. */
+  compact: (runId: string) => Promise<void>
   /** Allow or refuse the call a run is waiting to make. False when the answer was not taken. */
   decide: (runId: string, approval: number, allow: boolean) => Promise<boolean>
   open: (id: string) => Promise<void>
@@ -113,6 +117,7 @@ export const useCodingStore = create<CodingState>((set, get) => ({
   initialized: false,
   starting: false,
   events: {},
+  compactAsked: {},
   task: '',
   mode: 'inspect',
   terms: DEFAULT_TERMS,
@@ -373,6 +378,16 @@ export const useCodingStore = create<CodingState>((set, get) => ({
   async cancel(runId) {
     const id = runId ?? get().runs.find((run) => run.outcome === 'running')?.id
     if (id) await window.llama.coding.cancel(id)
+  },
+
+  async compact(runId) {
+    const askedAt = get().events[runId]?.at(-1)?.seq ?? 0
+    try {
+      await window.llama.coding.compact(runId)
+      set((current) => ({ compactAsked: { ...current.compactAsked, [runId]: askedAt } }))
+    } catch (err) {
+      set({ error: (err as Error).message })
+    }
   },
 
   async decide(runId, approval, allow) {

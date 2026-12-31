@@ -240,7 +240,7 @@ export type JournalEvent =
   | (Base & {
       /** The model is currently being asked to produce a checked snapshot. */
       type: 'snapshot.started'
-      trigger: 'occupancy' | 'overflow'
+      trigger: 'occupancy' | 'overflow' | 'asked'
     })
   | (Base & {
       /**

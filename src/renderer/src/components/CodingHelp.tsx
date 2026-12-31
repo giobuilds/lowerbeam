@@ -34,6 +34,7 @@ export function CodingHelp({ onClose }: { onClose: () => void }): React.JSX.Elem
             <p>The header meter shows the latest measured input plus output tokens and the context limit for that model slot. Open it to see per-turn totals. Repeated prompt processing counts toward totals, not context occupancy; a missing server reading is shown as unknown. The measurement updates after a model response, not token by token.</p>
             <p className="mt-2"><span className="font-medium text-slate-200">Project map:</span> provides a ranked outline of relevant project files and an extra lookup tool. It can help a model navigate unfamiliar code but consumes some context.</p>
             <p className="mt-2"><span className="font-medium text-slate-200">Automatic compaction (snapshot):</span> when enabled, asks the model to replace earlier rounds of a single coding turn with a checked account of the work. It preserves the current task and journal; if the snapshot fails its checks, the original rounds remain. Trigger is the share of the window at which compaction is attempted. Keep is the newest share of rounds retained. This is different from Chat's manual conversation compaction.</p>
+            <p className="mt-2"><span className="font-medium text-slate-200">Compact now:</span> in the context readout, while a task is running. It does the same once, before the model's next step, also when automatic compaction is off.</p>
           </section>
           <section>
             <h3 className="mb-1 font-semibold text-slate-100">Model capability</h3>

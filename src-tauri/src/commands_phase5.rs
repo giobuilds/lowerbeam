@@ -196,6 +196,12 @@ pub fn coding_cancel(state: State<AppState>, run_id: String, identity: Option<St
     }))
 }
 
+/// Compact a run that is going, before the model's next step.
+#[tauri::command(async)]
+pub fn coding_compact(state: State<AppState>, run_id: String, identity: Option<String>) -> Value {
+    from_result(coding_id(&state, &run_id, identity).and_then(|runtime| runtime.coding.compact(&run_id)))
+}
+
 /// Allow or refuse the call a run is waiting to make.
 #[tauri::command(async)]
 pub fn coding_decide(state: State<AppState>, run_id: String, identity: Option<String>, approval: u32, allow: bool) -> Value {

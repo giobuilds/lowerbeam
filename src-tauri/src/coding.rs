@@ -205,7 +205,7 @@ pub struct CodingSupervisor {
     start_gate: Mutex<()>,
     apply_gate: Mutex<()>,
     identities: Mutex<HashMap<String, String>>,
-    live: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    live: Mutex<HashMap<String, Live>>,
     workspaces: Mutex<HashMap<String, PathBuf>>,
     identifier: crate::capability::Identifier,
     measure: Mutex<Option<Value>>,
@@ -219,6 +219,13 @@ pub struct CodingSupervisor {
     /// Absent where there is no window to ask in.
     outside: Mutex<Option<Arc<dyn OutsideTools>>>,
     approvals: crate::approval::Approvals,
+}
+
+/// What the person can tell a run that is going.
+#[derive(Clone, Default)]
+struct Live {
+    stop: Arc<AtomicBool>,
+    compact: Arc<AtomicBool>,
 }
 
 impl CodingSupervisor {
@@ -390,8 +397,8 @@ impl CodingSupervisor {
         };
         let identity = self.issue(&id);
         self.runs.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), summary.clone());
-        let abort = Arc::new(AtomicBool::new(false));
-        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), abort.clone());
+        let live = Live::default();
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), live.clone());
         self.emit_runs();
         let this = Arc::clone(self);
         let task = req.task.clone();
@@ -407,7 +414,7 @@ impl CodingSupervisor {
             text_tools,
         };
         thread::spawn(move || {
-            this.drive(id, conversation_id, history, grant_root, project_root, task, mode, terms, map, base_url, api_key, abort, context_window);
+            this.drive(id, conversation_id, history, grant_root, project_root, task, mode, terms, map, base_url, api_key, live, context_window);
         });
         Ok((summary, identity))
     }
@@ -452,9 +459,10 @@ impl CodingSupervisor {
         map: Harness,
         base_url: String,
         api_key: Option<String>,
-        abort: Arc<AtomicBool>,
+        live: Live,
         context_window: Option<i64>,
     ) {
+        let abort = live.stop;
         let extra: Vec<PathBuf> = terms.also_read.iter().map(PathBuf::from).collect();
         let grant = match Grant::open(Path::new(&grant_root), &mode, &extra) {
             Ok(grant) => grant,
@@ -504,6 +512,7 @@ impl CodingSupervisor {
             history: &history,
             context_window,
             see_through: true,
+            compact: Some(&live.compact),
             outside: outside.map(|tools| Outside { tools, ask: &ask }),
         };
         let LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms } = run_loop(&input, &mut emit);
@@ -532,14 +541,21 @@ impl CodingSupervisor {
     }
 
     pub fn cancel(&self, id: &str) {
-        if let Some(flag) = self.live.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
-            flag.store(true, Ordering::SeqCst);
+        if let Some(live) = self.live.lock().unwrap_or_else(|e| e.into_inner()).get(id) {
+            live.stop.store(true, Ordering::SeqCst);
         }
     }
 
+    /// Compact this run before the model's next step.
+    pub fn compact(&self, id: &str) -> Result<(), String> {
+        let live = self.live.lock().unwrap_or_else(|e| e.into_inner());
+        live.get(id).ok_or("This run is over, so there is nothing to compact.")?.compact.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
     pub fn shutdown(&self) {
-        for flag in self.live.lock().unwrap_or_else(|e| e.into_inner()).values() {
-            flag.store(true, Ordering::SeqCst);
+        for live in self.live.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            live.stop.store(true, Ordering::SeqCst);
         }
     }
 
@@ -1538,6 +1554,8 @@ pub(crate) struct LoopInput<'a> {
     /// run with a summary. Off for a measurement, whose records were all made
     /// within the same limit.
     pub see_through: bool,
+    /// Set when the person asks to compact now, whether or not the run does so by itself.
+    pub compact: Option<&'a AtomicBool>,
     pub outside: Option<Outside<'a>>,
 }
 
@@ -1738,13 +1756,20 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                 break;
             }
             rounds = round;
-            if let (Some(shares), Some(context), Some(occupied)) = (input.map.snapshot, context, occupancy) {
-                let projected = occupied as f64 + appended_chars as f64 / 3.0;
-                if projected > context as f64 * shares.trigger {
-                    emit(json!({"type":"snapshot.started","trigger":"occupancy"}));
-                    let result = compact(input.base_url, input.api_key, input.model, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), shares.keep);
-                    emit(snapshot_event("occupancy", &result));
-                    budget = budget.max((budget + 2).min(MAX_ROUNDS + 4));
+            let filling = match (input.map.snapshot, context, occupancy) {
+                (Some(shares), Some(context), Some(occupied)) => occupied as f64 + appended_chars as f64 / 3.0 > context as f64 * shares.trigger,
+                _ => false,
+            };
+            let asked = input.compact.is_some_and(|flag| flag.swap(false, Ordering::SeqCst));
+            if asked || filling {
+                let trigger = if asked { "asked" } else { "occupancy" };
+                let keep = input.map.snapshot.map_or(crate::snapshot::SNAPSHOT_KEEP_SHARE, |shares| shares.keep);
+                emit(json!({"type":"snapshot.started","trigger":trigger}));
+                let result = compact(input.base_url, input.api_key, input.model, input.abort, &mut messages, &mut previous_snapshot, &journal.borrow(), keep);
+                emit(snapshot_event(trigger, &result));
+                budget = budget.max((budget + 2).min(MAX_ROUNDS + 4));
+                // Refused, the turns are all still there, and so is their size.
+                if filling || result.is_ok() {
                     occupancy = None;
                     appended_chars = 0;
                 }
@@ -1761,6 +1786,10 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     if accepted && !input.abort.load(Ordering::SeqCst) {
                         budget = budget.max((budget + 2).min(MAX_ROUNDS + 4));
                         appended_chars = 0;
+                        // Asked for meanwhile: this was it.
+                        if let Some(flag) = input.compact {
+                            flag.store(false, Ordering::SeqCst);
+                        }
                         response = ask(&messages);
                     }
                 }
@@ -2884,6 +2913,90 @@ mod tests {
         assert_eq!(snapshots[0]["replaced"], before.len() - (retried.len() - 1));
     }
 
+    /// Pressed while the model answers its `press`-th request. Gives the events, and how many turns each request had.
+    fn compact_when_asked(press: usize) -> (Vec<Value>, Vec<usize>) {
+        let base = scratch("asked");
+        fs::write(base.join("big.txt"), "a line of the big file\n".repeat(200)).unwrap();
+        fs::write(base.join("note.txt"), "hello\n").unwrap();
+        let grant = Grant::open(&base, "inspect", &[]).unwrap();
+        let pressed = Arc::new(AtomicBool::new(false));
+        let turns = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let (flag, seen) = (pressed.clone(), turns.clone());
+        let (url, done) = scripted_model(Arc::new(move |_, body| {
+            if body.get("response_format").is_some() {
+                return (200, snapshot_reply());
+            }
+            let mut seen = seen.lock().unwrap();
+            seen.push(body["messages"].as_array().map_or(0, Vec::len));
+            if seen.len() == press {
+                flag.store(true, Ordering::SeqCst);
+            }
+            if seen.len() == 6 { (200, answer_reply()) } else { (200, tool_reply(read_call(seen.len()), 100)) }
+        }));
+        let mut events = Vec::new();
+        let result = run_loop(
+            &LoopInput {
+                grant: &grant,
+                grant_root: &base.to_string_lossy(),
+                project_root: &base,
+                task: "look",
+                mode: "inspect",
+                terms: &GrantTerms::default(),
+                map: &Harness { map_with_task: false, map_tool: false, snapshot: None, text_tools: false },
+                base_url: &url,
+                api_key: None,
+                abort: &AtomicBool::new(false),
+                model: "mock",
+                artifact: &|k| base.join(format!("cmd-{k}")),
+                observe: None,
+                memory: "",
+                history: &[],
+                context_window: Some(1_000_000),
+                see_through: true,
+                compact: Some(&pressed),
+                outside: None,
+            },
+            &mut |event| {
+                events.push(event.clone());
+                event
+            },
+        );
+        done.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
+        let _ = fs::remove_dir_all(&base);
+        assert_eq!((result.outcome, result.answer.as_str()), ("answered", "done"));
+        let turns = turns.lock().unwrap().clone();
+        (events, turns)
+    }
+
+    #[test]
+    fn a_run_is_compacted_when_asked_with_automatic_compaction_off() {
+        let (events, turns) = compact_when_asked(4);
+        let of = |kind: &str| events.iter().filter(|e| e["type"] == kind).collect::<Vec<_>>();
+        assert_eq!(of("snapshot.started").len(), 1, "once for one press");
+        assert_eq!(of("snapshot.started")[0]["trigger"], "asked");
+        assert_eq!(of("snapshot")[0]["accepted"], true, "{:?}", of("snapshot"));
+        assert_eq!(turns[3], 8);
+        assert!(turns[4] < 10, "the next request is the shorter one: {turns:?}");
+        let at = |kind: &str| events.iter().position(|e| e["type"] == kind).unwrap();
+        let result_before = events[..at("snapshot.started")].iter().filter(|e| e["type"] == "tool.result").count();
+        assert_eq!(result_before, 4, "the step it was pressed in is finished first");
+    }
+
+    #[test]
+    fn a_press_with_the_last_answer_compacts_nothing() {
+        let (events, _) = compact_when_asked(6);
+        assert!(!events.iter().any(|e| e["type"] == "snapshot.started"));
+    }
+
+    #[test]
+    fn a_run_that_is_over_cannot_be_compacted() {
+        let base = scratch("asked-late");
+        let supervisor = CodingSupervisor::open(base.join("coding"));
+        assert!(supervisor.compact("gone").unwrap_err().contains("is over"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn a_refused_snapshot_is_recorded_with_its_reason_and_no_summary() {
         let model = scripted_model(Arc::new(move |path, body| {
@@ -3594,7 +3707,8 @@ mod tests {
                     history: &[],
                     context_window: None,
                     see_through: true,
-                    outside: None,
+                    compact: None,
+            outside: None,
                 },
                 &mut |event| {
                     events.push(event.clone());
@@ -3651,7 +3765,8 @@ mod tests {
                 history: &[],
                 context_window: window,
                 see_through,
-                outside: None,
+                compact: None,
+            outside: None,
             },
             &mut |event| event,
         );
@@ -3963,13 +4078,14 @@ mod tests {
         }
         let id = "run".to_string();
         let abort = Arc::new(AtomicBool::new(false));
-        supervisor.live.lock().unwrap().insert(id.clone(), abort.clone());
+        let live = Live { stop: abort.clone(), ..Default::default() };
+        supervisor.live.lock().unwrap().insert(id.clone(), live.clone());
         let driving = {
             let (supervisor, id, project) = (supervisor.clone(), id.clone(), project.clone());
             supervisor.runs.lock().unwrap().insert(id.clone(), summarise(&[json!({ "type": "run.started", "run": id, "ts": 1, "task": "t", "model": "m", "mode": "inspect", "grantRoot": "x" })], false).unwrap());
             thread::spawn(move || {
                 let harness = Harness { map_with_task: false, map_tool: false, snapshot: None, text_tools };
-                supervisor.drive(id.clone(), id, vec![], project.to_string_lossy().into_owned(), project.clone(), "t".into(), "inspect".into(), GrantTerms::default(), harness, url, None, abort, Some(8192));
+                supervisor.drive(id.clone(), id, vec![], project.to_string_lossy().into_owned(), project.clone(), "t".into(), "inspect".into(), GrantTerms::default(), harness, url, None, live, Some(8192));
             })
         };
         let started = std::time::Instant::now();
