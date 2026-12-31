@@ -491,7 +491,7 @@ if (!onlySandbox)
     await page.call('binary.select', included)
     must(!JSON.parse(readFileSync(join(data, 'settings.json'), 'utf8')).binaryPath, 'its path was saved')
 
-    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Server').click()")
+    await page.goTo('Server')
     await waitFor('the Server panel', () => page.evaluate("document.body.innerText.includes('Included with Lowerbeam')"))
     const offered = await page.evaluate("document.body.innerText.includes('Download official build')")
     must(offered === !store, store ? 'the panel offers a download' : 'the panel offers no download')
@@ -553,7 +553,7 @@ else
     await page.call('coding.apply', id, {})
     must(existsSync(join(project, 'made.txt')), 'the change was not applied')
 
-    await page.evaluate("[...document.querySelectorAll('button, a, [role=tab]')].find((el) => el.textContent.trim() === 'Work').click()")
+    await page.goTo('Work')
     await waitFor('Build in Work', () => page.evaluate("[...document.querySelectorAll('button[data-mode=run]')].some((el) => !el.disabled)"))
     await page.call('server.stop')
   })
