@@ -147,6 +147,13 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("content-length", "0"))
         raw = self.rfile.read(length)
+        if self.path == "/v1/audio/transcriptions":
+            if not self.headers.get("authorization"):
+                self.reply(401, {"error": {"message": "Invalid API Key"}})
+                return
+            at = raw.index(b"data", raw.index(b"WAVE")) + 4
+            self.reply(200, {"text": "I heard %.1f seconds." % (int.from_bytes(raw[at:at + 4], "little") / 32000)})
+            return
         try:
             req = json.loads(raw.decode() or "{}")
         except Exception:

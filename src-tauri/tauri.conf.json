@@ -59,13 +59,13 @@
     "linux": {
       "deb": {
         "depends": [],
-        "recommends": ["bubblewrap", "libvulkan1"],
+        "recommends": ["bubblewrap", "libvulkan1", "pulseaudio-utils"],
         "files": { "/etc/apparmor.d/lowerbeam": "linux/apparmor" },
         "postInstallScript": "linux/postinst",
         "preRemoveScript": "linux/prerm"
       },
       "rpm": {
-        "recommends": ["bubblewrap", "libvulkan.so.1()(64bit)"]
+        "recommends": ["bubblewrap", "libvulkan.so.1()(64bit)", "pulseaudio-utils"]
       }
     }
   }

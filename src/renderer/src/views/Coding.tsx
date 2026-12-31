@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { DEFAULT_TERMS, groupCodingConversations, sameTerms, waitingFor, type ChangeSet, type CodingRunSummary, type GitState, type GrantTerms, type JournalEvent } from '@shared/coding.js'
 import { useCodingStore } from '../state/codingStore.js'
+import { useDictationStore } from '../state/dictationStore.js'
 import { verdictFor, type CapabilityStatus } from '@shared/capability.js'
 import { isTestPath, type CommandEvidence } from '@shared/evidence.js'
 import { useServerStore } from '../state/serverStore.js'
@@ -8,6 +9,8 @@ import { servedModel } from '@shared/served.js'
 import { renderMarkdown } from '../api/markdown.js'
 import { ApprovalCard } from '../components/ApprovalCard.js'
 import { copyCode } from '../components/copyCode.js'
+import { DictateButton, DictateNote } from '../components/Dictate.js'
+import { useDictation } from '../components/useDictation.js'
 import { ReportAnswer } from '../components/ReportAnswer.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
 import { codingContext } from '@shared/codingContext.js'
@@ -196,29 +199,42 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
   // The model is being measured: it is not shared with a run until that ends.
   const measuring = useCodingStore((s) => s.measure?.state === 'running')
   const disabled = noProjectOrModel || measuring || starting
+  const box = useRef<HTMLTextAreaElement>(null)
+  const dictation = useDictation('work', box, setTask)
+  /** Sending while talking: the last words belong to the task. */
+  const send = async (): Promise<void> => {
+    if (dictation.active) await useDictationStore.getState().finish()
+    await start()
+  }
 
   return (
     <div className="border-t border-edge px-4 py-3">
+      <DictateNote box="work" />
       <div className="flex gap-2">
         <textarea
+          ref={box}
           aria-label="Task"
           value={task}
           onChange={(e) => setTask(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
-              void start()
+              void send()
             }
+            if (e.key === 'Escape' && dictation.active) useDictationStore.getState().cancel()
           }}
           disabled={disabled || running}
           placeholder={
-            modelName
+            dictation.active
+              ? 'Listening…'
+              : modelName
               ? 'Describe a task'
               : 'Start a model on the Server tab first'
           }
           rows={2}
           className="min-h-0 flex-1 resize-none rounded-md border border-field bg-ink px-3 py-2 text-sm outline-none focus:border-accent disabled:opacity-50"
         />
+        <DictateButton box="work" disabled={disabled || running} />
         {running ? (
           <button
             type="button"
@@ -230,8 +246,8 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
         ) : (
           <button
             type="button"
-            onClick={() => void start()}
-            disabled={disabled || !task.trim()}
+            onClick={() => void send()}
+            disabled={disabled || (!task.trim() && !dictation.active)}
             className="rounded-md bg-accent px-4 text-sm font-medium text-ink disabled:opacity-40"
           >
             {starting ? 'Starting…' : 'Send'}

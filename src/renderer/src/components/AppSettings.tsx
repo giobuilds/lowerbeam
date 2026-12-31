@@ -14,6 +14,8 @@ import {
 import { applyTheme } from '../theme.js'
 import { useChatStore } from '../state/chatStore.js'
 import { useSetupStore } from '../state/setupStore.js'
+import { useDictationStore } from '../state/dictationStore.js'
+import { gb } from './Dictate.js'
 
 /**
  * Settings for the app itself.
@@ -33,6 +35,7 @@ export function AppSettings(): React.JSX.Element {
         <Appearance />
         <Memory />
         <Network />
+        <Dictation />
         <SetupAgain />
       </div>
     </div>
@@ -93,6 +96,35 @@ function Appearance(): React.JSX.Element {
         ))}
       </fieldset>
       {error && <p className="mt-2 text-[11px] text-rose-200">{error}</p>}
+    </section>
+  )
+}
+
+function Dictation(): React.JSX.Element | null {
+  const view = useDictationStore((s) => s.view)
+  const error = useDictationStore((s) => s.error)
+  const { load, download, cancelDownload, remove } = useDictationStore.getState()
+
+  useEffect(() => void load(), [load])
+
+  if (!view) return null
+  const [label, act] = view.downloading ? ['Cancel', cancelDownload] : view.ready ? ['Delete', () => void remove()] : ['Download', () => void download()]
+  return (
+    <section className="flex items-center gap-3 rounded border border-edge bg-ink/40 p-3">
+      <div className="min-w-0 flex-1">
+        <h2 className="text-xs font-semibold text-slate-200">Dictation</h2>
+        <p className="mt-1 text-[11px] text-muted">
+          {view.ready
+            ? `${view.model} writes down what you say, on this computer. It takes ${gb(view.size)} on the disk.`
+            : view.downloading
+              ? `Downloading ${view.model}: ${gb(view.received)} of ${gb(view.size)}.`
+              : `Talk instead of typing. It needs a speech model, ${view.model}: a download of ${gb(view.size)}.`}
+        </p>
+        {error && <p role="alert" className="mt-1 text-[11px] text-rose-200">{error}</p>}
+      </div>
+      <button type="button" onClick={act} className="rounded border border-edge px-3 py-1.5 text-xs hover:border-accent">
+        {label}<span className="sr-only"> the speech model</span>
+      </button>
     </section>
   )
 }

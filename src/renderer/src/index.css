@@ -100,8 +100,9 @@ body {
   outline: 2px solid var(--color-accent);
   outline-offset: 1px;
 }
-/* A dialog takes focus itself only when it has nothing focusable, and a title only to be read out; they need no ring. */
+/* A dialog takes focus itself only when it has nothing focusable, and a title or a note only to be read out; they need no ring. */
 [role='dialog']:focus-visible,
+[role='group'][tabindex='-1']:focus-visible,
 h1[tabindex='-1']:focus-visible {
   outline: none;
 }

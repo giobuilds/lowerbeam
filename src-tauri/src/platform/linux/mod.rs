@@ -12,6 +12,7 @@ mod gateway;
 pub mod instance;
 pub mod llama;
 pub mod memory;
+pub mod microphone;
 pub mod migrate;
 pub mod names;
 pub mod network;

@@ -42,5 +42,7 @@
   <Capabilities>
     <!-- An ordinary desktop program, which starts llama.cpp and the MCP servers a person adds. -->
     <rescap:Capability Name="runFullTrust" />
+    <!-- For dictation. Windows then lists Lowerbeam under Settings > Privacy & security > Microphone. -->
+    <DeviceCapability Name="microphone" />
   </Capabilities>
 </Package>

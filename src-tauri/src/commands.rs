@@ -342,6 +342,42 @@ pub fn graphics_cancel(state: State<AppState>) -> Value {
 }
 
 #[tauri::command(async)]
+pub fn dictation_state(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.dictation.view()))
+}
+
+/// Turns the microphone on. Answers once it is, or with why it is not.
+#[tauri::command(async)]
+pub async fn dictation_start(app: AppHandle) -> Value {
+    blocking(app, move |_, state| from_result(runtime(&state).and_then(|runtime| runtime.dictation.start(runtime.supervisor.binary_info())))).await
+}
+
+#[tauri::command(async)]
+pub fn dictation_stop(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.dictation.stop()))
+}
+
+#[tauri::command(async)]
+pub fn dictation_cancel(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.dictation.cancel()))
+}
+
+#[tauri::command(async)]
+pub fn dictation_download(state: State<AppState>) -> Value {
+    from_result(runtime(&state).and_then(|runtime| runtime.dictation.download(&state.network)))
+}
+
+#[tauri::command(async)]
+pub fn dictation_cancel_download(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.dictation.cancel_download()))
+}
+
+#[tauri::command(async)]
+pub async fn dictation_remove(app: AppHandle) -> Value {
+    blocking(app, move |_, state| from_result(runtime(&state).and_then(|runtime| runtime.dictation.remove()))).await
+}
+
+#[tauri::command(async)]
 pub async fn gpu_sensors(app: AppHandle) -> Value {
     blocking(app, move |_, _| {
         ok(crate::runtime::gpu_sensors())

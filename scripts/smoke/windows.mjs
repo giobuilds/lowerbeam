@@ -320,6 +320,7 @@ class Session extends shared.Session {
     for (const file of ['fake-llama', 'mock-mcp'].flatMap((stand) => [`${stand}.cmd`, `${stand}.mjs`])) copyFileSync(join(fixtures, file), join(session.root, file))
     session.llama = join(session.root, 'fake-llama.cmd')
     session.mcp = join(session.root, 'mock-mcp.cmd')
+    writeFileSync(join(session.root, 'said.raw'), shared.tone())
     await session.saveSettings()
     session.port = await freePort()
     session.env = {
@@ -330,6 +331,7 @@ class Session extends shared.Session {
       PATH: `${dirname(process.execPath)};${process.env.PATH}`,
       LOWERBEAM_DATA_DIR: session.data,
       LOWERBEAM_UPDATE_URL: `${web.url}/feed`,
+      LOWERBEAM_TEST_MICROPHONE: join(session.root, 'said.raw'),
       FAKE_LOAD_MS: '200'
     }
     return session

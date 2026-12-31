@@ -9,6 +9,7 @@ import type {
   FitSuggestion,
   GpuDevice,
   GpuSensor,
+  DictationView,
   GraphicsView,
   RunsOn,
   HealthCheckResult,
@@ -90,6 +91,19 @@ const MISSING_BINARY: BinaryInfo = {
 const GRAPHICS: GraphicsView = { devices: [], shared: false, uses: 'graphics', test: null, testing: false }
 
 const SETUP: SetupView = { due: false, processor: null, ramBytes: 0 }
+
+const DICTATION: DictationView = {
+  model: 'Qwen3-ASR 0.6B',
+  ready: false,
+  downloading: false,
+  size: 1019142080,
+  received: 0,
+  talk: 0,
+  phase: 'idle',
+  level: 0,
+  seconds: 0,
+  error: null
+}
 
 const STOPPED: ServerStatus = {
   phase: 'stopped',
@@ -288,6 +302,17 @@ export function createLlamaMock(): LlamaGuiApi {
     setup: {
       state: async () => canned(SETUP),
       done: async () => canned(null)
+    },
+    dictation: {
+      state: async () => canned(DICTATION),
+      start: async () => canned(DICTATION),
+      stop: async () => canned(null),
+      cancel: async () => canned(null),
+      download: async () => canned(DICTATION),
+      cancelDownload: async () => canned(null),
+      remove: async () => canned(DICTATION),
+      onChanged: (_cb) => unsubscribe(),
+      onText: (_cb) => unsubscribe()
     },
     graphics: {
       state: async () => canned(GRAPHICS),

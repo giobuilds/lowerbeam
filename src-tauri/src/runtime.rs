@@ -76,6 +76,7 @@ pub struct Runtime {
     pub slots: crate::slots::SlotCache,
     pub bench: crate::bench::BenchRunner,
     pub graphics: crate::graphics::Tester,
+    pub dictation: Arc<crate::dictation::Dictation>,
     /// Chat or coding-edit: Auto speculation follows this until the next task.
     pub speculation_task: Mutex<crate::speculation::Task>,
 }
@@ -158,6 +159,13 @@ impl Runtime {
             offline.clone(),
             packaged,
         ));
+        let app_dictation = app.clone();
+        let dictation = Arc::new(crate::dictation::Dictation::new(data_dir.join("speech"), offline.clone(), move |event| {
+            let _ = match event {
+                crate::dictation::Event::Changed(view) => app_dictation.emit("dictation:changed", view),
+                crate::dictation::Event::Text(text) => app_dictation.emit("dictation:text", text),
+            };
+        }));
         let runtime = Self {
             supervisor,
             discovered: Mutex::new(discovered),
@@ -176,6 +184,7 @@ impl Runtime {
             slots: crate::slots::SlotCache::open(data_dir.join("slots")),
             bench: crate::bench::BenchRunner::new(),
             graphics: crate::graphics::Tester::new(),
+            dictation,
             speculation_task: Mutex::new(crate::speculation::Task::Chat),
         };
         runtime.slots.sweep(|id| runtime.conversations.get(id).is_some());
@@ -884,6 +893,7 @@ impl Runtime {
 
     pub fn shutdown(&self) {
         self.cancel_download();
+        self.dictation.shutdown();
         self.mcp.shutdown();
         self.coding.shutdown();
         self.supervisor.shutdown();
@@ -892,6 +902,7 @@ impl Runtime {
     pub fn sync_offline(&self, offline: bool) {
         self.offline.store(offline, Ordering::SeqCst);
         self.downloads.set_offline(offline);
+        self.dictation.set_offline(offline);
         self.mcp.set_offline(offline);
         if offline {
             self.cancel_download();

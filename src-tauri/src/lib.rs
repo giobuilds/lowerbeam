@@ -11,6 +11,7 @@ mod commands;
 mod context_menu;
 mod conversations;
 mod decide;
+mod dictation;
 mod edit_match;
 mod erase;
 mod evidence;
@@ -217,6 +218,13 @@ pub fn run() {
             commands::gpu_sensors,
             commands::setup_state,
             commands::setup_done,
+            commands::dictation_state,
+            commands::dictation_start,
+            commands::dictation_stop,
+            commands::dictation_cancel,
+            commands::dictation_download,
+            commands::dictation_cancel_download,
+            commands::dictation_remove,
             commands::graphics_state,
             commands::graphics_test,
             commands::graphics_use,
@@ -438,7 +446,8 @@ mod threading_tests {
     const QUICK: &[&str] = &[
         "app_about", "bench_cancel", "bench_state", "binary_info", "binary_list", "chat_create", "chat_get", "chat_list",
         "chat_remove", "chat_save", "chat_search", "chat_stream_abort", "chat_stream_start", "coding_cancel",
-        "coding_cancel_measure", "coding_compact", "coding_decide", "coding_get", "coding_list", "coding_measure_state", "data_erased", "downloads_cancel",
+        "coding_cancel_measure", "coding_compact", "coding_decide", "coding_get", "coding_list", "coding_measure_state", "data_erased",
+        "dictation_cancel", "dictation_cancel_download", "dictation_download", "dictation_state", "dictation_stop", "downloads_cancel",
         "downloads_clear_finished", "downloads_forget", "downloads_list", "graphics_cancel", "local_api_get", "local_api_set", "logs_since",
         "mcp_list", "network_get", "network_set_offline", "official_bundled", "official_cancel", "official_managed", "official_open",
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
