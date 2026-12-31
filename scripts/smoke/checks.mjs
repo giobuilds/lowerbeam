@@ -342,6 +342,10 @@ async function firstRun(session, check) {
       await page.shows(text)
     })
   }
+  await check('paints the Tools page', async () => {
+    await page.click('Tools')
+    await page.shows('Tools and MCP servers', 'Search documents', 'Library docs', 'Coming soon', 'Memory notes')
+  })
   // Linux is made to refuse it here. On Windows it is off where the version has no sandbox.
   const box = await page.call('coding.sandbox')
   if (!box.ok || session.refuseTheSandbox) await check('says why Edit and run is off', async () => {
@@ -688,7 +692,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     const added = await waitFor('the server to be added', async () => (await page.call('mcp.list')).configs.find((c) => c.id === 'added'))
     const wanted = box.servers ? { folders: [{ path: '/usr/share', write: false }], internet: false } : undefined
     must(JSON.stringify(added.sandbox) === JSON.stringify(wanted), added)
-    await page.click('Close')
+    await page.click('Chat')
     await page.call('mcp.save', configs)
   })
 
@@ -718,7 +722,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     must(!(await page.call('tools.run', 'mock__echo', { text: 'off' }, true)).ok, 'it ran')
     await press('echo')
     await until('the tool to be back', (_status, _, offered) => offered)
-    await page.click('Close')
+    await page.click('Chat')
   })
 
   await check('says so when an MCP server crashes, and starts it again', async () => {

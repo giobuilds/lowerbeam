@@ -38,6 +38,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Tools is a page of its own, not a window over the app. It lists the tools that come with Lowerbeam, the ones still to come, the search engine, and the MCP servers.
 - The app's pages are chosen in a column on the left, not a row of tabs at the top. Tools and app settings are at the bottom of that column. A chat's own settings are still in the chat.
 - A model working on your code can ask where a name is defined and where it is used, with its *search* tool. It gets up to ten places with their lines, and the start of each definition, without the same word in comments, text or longer names. That works for TypeScript, JavaScript, Python, C, Rust and Go. In other files, usages are found as whole words.
 - While a coding run is going, its context readout includes what files and commands have added since the model’s last reply. It is an estimate, shown as *about*, until the next reply gives the measured number.

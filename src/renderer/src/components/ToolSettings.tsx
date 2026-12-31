@@ -6,18 +6,15 @@ import { splitCommand, slug } from '@shared/command.js'
 import { hostOf } from '@shared/url.js'
 import { INHERITED_ENV, envLines, isWebServer, parseEnvLines, unseenPaths } from '@shared/mcpEnv.js'
 import { Field, inputClass } from './Field.js'
-import { useDialog } from './useDialog.js'
 
 /**
- * Where tools come from: the search engine the built-in tools use, and any MCP
- * servers that supply more.
+ * Where tools come from: the ones built in, the search engine web search uses,
+ * and any MCP servers that supply more.
  *
- * Both are here rather than in chat settings because they are properties of the
- * app, not of a conversation — a conversation only chooses which of the
- * resulting tools to declare.
+ * These are properties of the app, not of a conversation — a conversation only
+ * chooses which of the resulting tools to declare.
  */
-export function ToolSettings({ onClose }: { onClose: () => void }): React.JSX.Element {
-  const dialog = useDialog<HTMLDivElement>(onClose)
+export function ToolSettings({ onMemory }: { onMemory: () => void }): React.JSX.Element {
   const [snapshot, setSnapshot] = useState<McpSnapshot>({ configs: [], states: [] })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -46,45 +43,82 @@ export function ToolSettings({ onClose }: { onClose: () => void }): React.JSX.El
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-6"
-      onClick={onClose}
-    >
-      <div
-        className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-edge bg-panel"
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="toolsettings-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-center border-b border-edge px-4 py-2.5">
-          <div>
-            <h2 id="toolsettings-title" className="text-sm font-semibold">Tools</h2>
-            <p className="text-[11px] text-muted">
-              What the model can reach beyond the conversation
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="ml-auto rounded px-2 py-1 text-xs text-muted hover:text-slate-200"
-          >
-            Close
-          </button>
-        </header>
-
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
-          <SearchBackend />
-          <McpServers
-            snapshot={snapshot}
-            busy={busy}
-            error={error}
-            onSave={save}
-          />
-        </div>
+    <div className="flex h-full min-h-0 flex-col" aria-labelledby="toolsettings-title">
+      <header className="border-b border-edge px-5 py-3">
+        <h1 id="toolsettings-title" className="text-sm font-semibold">Tools and MCP servers</h1>
+        <p className="text-[11px] text-muted">What the model can reach beyond the conversation</p>
+      </header>
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
+        <BuiltinTools onMemory={onMemory} />
+        <SearchBackend />
+        <McpServers snapshot={snapshot} busy={busy} error={error} onSave={save} />
       </div>
+    </div>
+  )
+}
+
+const CHAT_TOOLS = [
+  ['Write files', 'Makes a text, Markdown or PDF file you can download'],
+  ['Web search', 'Searches the web and cites its sources'],
+  ['Read a page', 'Reads one web page as text'],
+  ['Calculator and units', 'Works out sums and converts units exactly'],
+  ['Date and time', 'Gives today\'s date, the time and other time zones']
+] as const
+
+const WORK_TOOLS: Array<[string, string, string]> = [
+  ['List files', 'Lists one folder', 'Inspect, Edit in a copy, Edit and run'],
+  ['Search', 'Finds text, a definition, or where a name is used', 'Inspect, Edit in a copy, Edit and run'],
+  ['Read', 'Reads part of a file, with line numbers', 'Inspect, Edit in a copy, Edit and run'],
+  ['Edit file', 'Replaces one passage', 'Edit in a copy, Edit and run'],
+  ['Write file', 'Creates or replaces a file', 'Edit in a copy, Edit and run'],
+  ['Run command', 'Runs a command in the sandbox, and shortens test and compiler output', 'Edit and run']
+]
+
+/** The tools that ship with the app. A chat chooses its own; Coding's are always on in the modes named. */
+function BuiltinTools({ onMemory }: { onMemory: () => void }): React.JSX.Element {
+  return (
+    <div className="grid gap-5 lg:grid-cols-2">
+      <section className="rounded border border-edge bg-ink/40 p-3">
+        <h2 className="text-xs font-semibold text-slate-200">Chat</h2>
+        <p className="mt-1 text-[11px] text-muted">Each chat chooses which of these it uses, in the chat's settings.</p>
+        <ul className="mt-2 space-y-2">
+          {CHAT_TOOLS.map(([name, desc]) => (
+            <li key={name}>
+              <p className="text-xs text-slate-200">{name}</p>
+              <p className="text-[11px] text-muted">{desc}</p>
+            </li>
+          ))}
+          <li className="opacity-60">
+            <p className="text-xs text-slate-200">Search documents <span className="text-[11px] text-muted">Coming soon</span></p>
+            <p className="text-[11px] text-muted">Finds passages in a folder you choose</p>
+          </li>
+          <li className="flex items-center gap-3 pt-1">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs text-slate-200">Memory notes</p>
+              <p className="text-[11px] text-muted">Sent at the start of every chat and coding run</p>
+            </div>
+            <button type="button" onClick={onMemory} className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:text-slate-200">
+              Edit
+            </button>
+          </li>
+        </ul>
+      </section>
+      <section className="rounded border border-edge bg-ink/40 p-3">
+        <h2 className="text-xs font-semibold text-slate-200">Coding</h2>
+        <p className="mt-1 text-[11px] text-muted">These are always on, in the modes named.</p>
+        <ul className="mt-2 space-y-2">
+          {WORK_TOOLS.map(([name, desc, modes]) => (
+            <li key={name}>
+              <p className="text-xs text-slate-200">{name}</p>
+              <p className="text-[11px] text-muted">{desc}. {modes}.</p>
+            </li>
+          ))}
+          <li className="opacity-60">
+            <p className="text-xs text-slate-200">Library docs <span className="text-[11px] text-muted">Coming soon</span></p>
+            <p className="text-[11px] text-muted">Looks up the documentation of the versions a project has installed</p>
+          </li>
+        </ul>
+      </section>
     </div>
   )
 }
