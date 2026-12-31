@@ -6,6 +6,11 @@ import { copyCode } from './copyCode.js'
 import { StreamingMarkdown } from './StreamingMarkdown.js'
 import { ToolCalls } from './ToolCalls.js'
 import { ReportAnswer } from './ReportAnswer.js'
+import { Icon, type IconName } from './Icon.js'
+import { ACTION, Action, CopyAction } from './MessageActions.js'
+import { ITEM } from './ModelChip.js'
+import { Popover } from './Popover.js'
+import { thoughtLabel } from '@shared/thought.js'
 import { FileCard, useSaveFile } from './FileCard.js'
 import { chatFile, pdfName, replyFileName, type ChatFile } from '@shared/chatFiles.js'
 import { useServerStore } from '../state/serverStore.js'
@@ -88,10 +93,14 @@ export function Message({
   )
   const otherCalls = files.length ? calls.filter((call) => !chatFile(call)) : calls
   const { note, save } = useSaveFile()
-
-  const onCopy = (): void => {
-    void navigator.clipboard.writeText(message.content)
-  }
+  const items: [IconName, string, () => void][] = [
+    ...(message.content.trim() ? [
+      ['file', 'Save as file', () => void save({ name: replyFileName(message.content), content: message.content })],
+      ['file', 'Save as PDF', () => void save({ name: pdfName(replyFileName(message.content)), content: message.content })]
+    ] satisfies [IconName, string, () => void][] : []),
+    ...(canRegenerate && onSearch ? [['search', 'Search the web', onSearch]] satisfies [IconName, string, () => void][] : []),
+    ['trash', 'Delete', onDelete]
+  ]
 
   if (editing) {
     return (
@@ -132,23 +141,25 @@ export function Message({
   }
 
   return (
-    <div className="group px-6 py-3">
-      <div className={`mx-auto flex max-w-3xl ${isUser ? 'justify-end' : ''}`}>
-        <div className={isUser ? 'max-w-[85%] rounded-2xl bg-raised px-3 py-2' : 'min-w-0 flex-1'}>
+    <div className={`group px-6 pt-2 ${isUser ? '' : 'pb-2'}`}>
+      <div className={`mx-auto flex max-w-3xl flex-col ${isUser ? 'items-end' : ''}`}>
+        <div className={isUser ? 'max-w-[75%] rounded-2xl bg-raised px-4 py-2.5' : 'min-w-0'}>
           {message.reasoning && (
             <div className="mb-2">
               <button
                 type="button"
                 onClick={() => setShowReasoning((v) => !v)}
                 aria-expanded={showReasoning}
-                className="text-[11px] text-muted hover:text-accent"
+                className="-ml-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-xs text-muted hover:bg-hover hover:text-text"
               >
-                {showReasoning ? 'Hide thought' : 'Thought'}
+                <Icon name="brain" className="size-3.5" />
+                {thoughtLabel(message.thoughtMs, streaming && !message.thoughtMs)}
+                <Icon name={showReasoning ? 'open' : 'closed'} className="size-3.5" />
               </button>
               {showReasoning && (
-                <pre className="mt-1 whitespace-pre-wrap rounded border border-edge bg-ink/60 p-2 text-[11px] text-muted">
+                <p className="mt-1.5 whitespace-pre-wrap break-words border-l-2 border-edge pl-3 text-[13px] leading-5 text-muted">
                   {message.reasoning}
-                </pre>
+                </p>
               )}
             </div>
           )}
@@ -169,14 +180,14 @@ export function Message({
           )}
 
           {isUser ? (
-            <p className="whitespace-pre-wrap break-words text-sm text-slate-100">
+            <p className="whitespace-pre-wrap break-words text-[15px] leading-6 text-text">
               {message.content}
             </p>
           ) : streaming ? (
             <StreamingMarkdown source={message.content} onClick={copyCode} />
           ) : (
             <div
-              className="markdown text-sm text-slate-100"
+              className="markdown text-[15px] text-text"
               onClick={copyCode}
               // Sanitised in renderMarkdown; model output is never trusted raw.
               dangerouslySetInnerHTML={{ __html: html }}
@@ -194,55 +205,35 @@ export function Message({
           )}
 
           {message.ranOutOfContext && <RanOutOfContext usage={message.usage} />}
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap text-[11px] text-muted opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
-            <button type="button" onClick={onCopy} className="hover:text-accent">
-              Copy
-            </button>
-            {!isUser && !streaming && message.content.trim() && (
-              <button
-                type="button"
-                onClick={() => void save({ name: replyFileName(message.content), content: message.content })}
-                className="hover:text-accent"
-              >
-                Save as file
-              </button>
-            )}
-            {!isUser && !streaming && message.content.trim() && (
-              <button
-                type="button"
-                onClick={() => void save({ name: pdfName(replyFileName(message.content)), content: message.content })}
-                className="hover:text-accent"
-              >
-                Save as PDF
-              </button>
-            )}
-            {isUser && (
-              <button type="button" onClick={() => setEditing(true)} className="hover:text-accent">
-                Edit
-              </button>
-            )}
-            {!isUser && canRegenerate && (
-              <button type="button" onClick={onRegenerate} className="hover:text-accent">
-                Regenerate
-              </button>
-            )}
-            {!isUser && canRegenerate && onSearch && (
-              <button type="button" onClick={onSearch} title="Search the web and answer again" className="hover:text-accent">
-                Search the web
-              </button>
-            )}
-            {!isUser && !streaming && <ReportAnswer answer={message.content} model={message.model} />}
-            <button type="button" onClick={onDelete} className="hover:text-rose-300">
-              Delete
-            </button>
-            {note && <span role="status" className={`min-w-0 max-w-full truncate ${note.failed ? 'text-rose-300' : ''}`} title={note.detail}>{note.text}</span>}
-            <span className="ml-auto opacity-70">
-              {message.stopped && <span className="mr-2 text-amber-300">stopped</span>}
-              {message.tokensPerSecond && `${message.tokensPerSecond.toFixed(1)} tok/s`}
-            </span>
-          </div>
         </div>
+
+        {!streaming && (
+          <div role="group" aria-label={isUser ? 'Your message' : 'Reply'} className={`relative mt-1 flex h-7 max-w-full items-center gap-0.5 text-[11px] text-muted ${isUser ? 'opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100' : '-ml-1.5'}`}>
+            <CopyAction text={message.content} />
+            {isUser ? (
+              <>
+                <Action icon="pen" label="Edit" onClick={() => setEditing(true)} />
+                <Action icon="trash" label="Delete" onClick={onDelete} />
+              </>
+            ) : (
+              <>
+                {canRegenerate && <Action icon="retry" label="Retry" onClick={onRegenerate} />}
+                <ReportAnswer answer={message.content} model={message.model} />
+                <Popover kind="menu" label="More" title="More" below buttonClass={ACTION} className="w-48 p-1" button={<Icon name="more" className="size-4 stroke-3" />}>
+                  {(close) => items.map(([icon, label, run]) => (
+                    <button key={label} type="button" role="menuitem" onClick={() => { close(); run() }} className={ITEM}>
+                      <Icon name={icon} className="size-4 text-muted" />
+                      {label}
+                    </button>
+                  ))}
+                </Popover>
+              </>
+            )}
+            {note && <span role="status" className={`ml-1 min-w-0 truncate ${note.failed ? 'text-rose-300' : ''}`} title={note.detail}>{note.text}</span>}
+            {message.stopped && <span className="ml-1 shrink-0 text-amber-300">Stopped</span>}
+            {message.tokensPerSecond && <span className="ml-auto shrink-0 pl-2 opacity-0 transition-opacity group-hover:opacity-100">{message.tokensPerSecond.toFixed(1)} tok/s</span>}
+          </div>
+        )}
       </div>
     </div>
   )

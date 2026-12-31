@@ -471,6 +471,9 @@ fn normalize_message(raw: &Value) -> Result<Value, String> {
     if let Some(reasoning) = obj.get("reasoning").and_then(Value::as_str) {
         out.insert("reasoning".into(), json!(reasoning));
     }
+    if let Some(ms) = obj.get("thoughtMs").and_then(Value::as_f64) {
+        out.insert("thoughtMs".into(), json_number(ms));
+    }
     if let Some(Value::Array(images)) = obj.get("images") {
         let mut urls = Vec::new();
         for image in images {
@@ -732,12 +735,14 @@ mod tests {
             "content": "Hi",
             "createdAt": 11,
             "reasoning": "thinking",
+            "thoughtMs": 6200,
             "model": "local"
         }]);
         let written = store.save(&saved).unwrap();
         assert_eq!(written["title"], "Hello there");
         let loaded = store.get(&id).unwrap();
         assert_eq!(loaded["messages"][1]["reasoning"], "thinking");
+        assert_eq!(loaded["messages"][1]["thoughtMs"], 6200);
         let listed = store.list();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0]["preview"], "Hi");

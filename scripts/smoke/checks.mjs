@@ -375,7 +375,7 @@ export async function scenario(name, create, { settings, prepare, body }) {
 export async function skipSetup(page) {
   await page.shows('Welcome to Lowerbeam')
   await page.click('Skip setup')
-  await page.shows('Ask something below')
+  await page.shows('Brainstorm')
 }
 
 async function firstRun(session, check) {
@@ -388,11 +388,11 @@ async function firstRun(session, check) {
   })
   await check('skips it, for good', async () => {
     await page.click('Skip setup')
-    await page.shows('Ask something below')
+    await page.shows('Brainstorm')
     await waitFor('that to be saved', async () => !(await page.call('setup.state')).due)
   })
   const tabs = {
-    Chat: 'Ask something below',
+    Chat: 'Brainstorm',
     Work: 'Open folder',
     Server: included ? 'Included with Lowerbeam' : 'official llama.cpp build',
     Models: 'On this machine',
@@ -458,12 +458,19 @@ async function firstRun(session, check) {
 async function chat(session, check, web) {
   const { page } = session
   let id
+  await check('opens the settings of a chat before its first message', async () => {
+    await page.click('Settings')
+    await page.shows('Summarise older messages')
+    await page.click('Hide settings')
+  })
   await check('streams a reply and saves it', async () => {
     await page.call('server.start', LAUNCH)
     await session.serverReady()
+    await page.click('Summarise')
+    must((await page.run(() => document.querySelector('textarea').value)) === 'Summarise: ', 'the message was not begun')
     await page.type('Say hello from the smoke test')
     await page.click('Send')
-    await page.shows('Say hello from the smoke test', 'Hello from mock')
+    await page.shows('Say hello from the smoke test', 'Hello from mock', 'Thought for')
     const folder = join(session.data, 'conversations')
     id = await waitFor('the saved chat', async () => {
       for (const name of (await readdir(folder)).filter((n) => n.endsWith('.json'))) {
@@ -565,12 +572,16 @@ async function chat(session, check, web) {
     await page.shows(`Saved to ${basename(session.saved)}`)
     must(readFileSync(join(session.saved, 'plan.md'), 'utf8') === '# The plan\n\nStep **one**.\n', 'the file is not what the model wrote')
   })
-  await check('keeps the buttons of a reply to one line', async () => {
-    const height = await page.run(() => {
-      const delete_ = [...document.querySelectorAll('button')].filter((b) => b.textContent.trim() === 'Delete').at(-1)
-      return delete_.parentElement.offsetHeight
+  await check('has the buttons of a reply on one line, and the rest behind More', async () => {
+    const row = await page.run(() => {
+      const last = [...document.querySelectorAll('[role=group][aria-label=Reply]')].at(-1)
+      last.querySelector('button[aria-label=More]').click()
+      return { height: last.offsetHeight, buttons: [...last.querySelectorAll('button')].map((b) => b.textContent.trim() || b.ariaLabel) }
     })
-    must(height < 30, height)
+    must(row.height < 30 && row.buttons.join() === 'Copy,Retry,Report,More', row)
+    await page.shows('Save as file', 'Save as PDF', 'Delete')
+    await page.run(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await waitFor('Escape to close it', () => page.run(() => !document.querySelector('[role=menu]')), 3000)
   })
   await check('saves a PDF, loading nothing from the network', async () => {
     web.served = 0
@@ -1140,7 +1151,7 @@ async function setUpAgain({ page, opened, root }, check) {
     return Boolean(label)
   }, name))
   await check('goes through the setup with a model that is here', async () => {
-    await page.shows('Ask something below')
+    await page.shows('Brainstorm')
     await page.goTo('Settings')
     await page.click('Run again')
     await page.click('Get started')
@@ -1156,7 +1167,7 @@ async function setUpAgain({ page, opened, root }, check) {
     await page.click('Next')
     await page.shows('You’re ready')
     await page.click('Start chatting')
-    await page.shows('Ask something below')
+    await page.shows('Brainstorm')
   })
   await check('and the model answers', async () => {
     must((await page.call('server.status')).phase === 'ready', 'it is not running')

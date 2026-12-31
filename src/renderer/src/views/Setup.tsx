@@ -5,13 +5,14 @@ import { alreadyHere, gigabytes, installedGb, starters, type Offer } from '@shar
 import { MatchingProfiles } from '../components/MatchingProfiles.js'
 import { NetworkBadge } from '../components/NetworkBadge.js'
 import { IncludedBuild, OfficialBuild } from '../components/OfficialBuild.js'
+import { Logo } from '../components/Logo.js'
 import { SetupIcon, type SetupIconName } from '../components/SetupIcon.js'
 import { useDownloadStore } from '../state/downloadStore.js'
 import { subscribeToGraphics, useGraphicsStore } from '../state/graphicsStore.js'
 import { useServerStore } from '../state/serverStore.js'
 import { choiceOf, computerOf, jobsOf, modelsHere, pickId, pickName, STEPS, useSetupStore, type Choice, type Step } from '../state/setupStore.js'
 
-const ART: Record<Step, SetupIconName> = { welcome: 'logo', computer: 'processor', model: 'model', test: 'download', ready: 'logo' }
+const ART: Record<Step, SetupIconName | 'logo'> = { welcome: 'logo', computer: 'processor', model: 'model', test: 'download', ready: 'logo' }
 
 const PRIMARY = 'rounded-md bg-accent px-5 py-2 text-sm font-medium text-on-accent hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40'
 const PLAIN = 'rounded-md border border-edge bg-panel px-5 py-2 text-sm hover:bg-hover disabled:cursor-not-allowed disabled:opacity-40'
@@ -37,6 +38,7 @@ export function Setup({ onLeave }: { onLeave: (to: 'chat' | 'coding' | 'models')
   // A screen reader reads the new page from its title.
   useEffect(() => title.current?.focus(), [step])
 
+  const art = ART[step]
   const at = STEPS.indexOf(step)
   const busy = step === 'test' && !error && stage !== 'idle' && stage !== 'passed'
   const next = step === 'computer' ? hasLlama : step === 'model' ? pick !== null : stage === 'passed'
@@ -59,7 +61,7 @@ export function Setup({ onLeave }: { onLeave: (to: 'chat' | 'coding' | 'models')
       <div className="flex min-h-0 flex-1 overflow-y-auto px-6">
         <div className="m-auto grid w-full max-w-[760px] items-center gap-10 py-4 md:grid-cols-[220px_1fr]">
           <div className="hidden justify-center text-accent md:flex">
-            <SetupIcon name={ART[step]} className={ART[step] === 'logo' ? 'size-36 text-text' : 'size-28 [stroke-width:1.2]'} />
+            {art === 'logo' ? <Logo className="h-36 text-text" /> : <SetupIcon name={art} className="size-28 [stroke-width:1.2]" />}
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <h1 ref={title} tabIndex={-1} className="text-3xl font-semibold tracking-tight outline-none">

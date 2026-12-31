@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { activeConversation, isStreaming, useChatStore } from '../state/chatStore.js'
 import { useServerStore } from '../state/serverStore.js'
 import { Message } from '../components/Message.js'
+import { SettingsAction } from '../components/MessageActions.js'
 import { ChatSettings } from '../components/ChatSettings.js'
 import { ContextMeter } from '../components/ContextMeter.js'
 import { CompactionMark } from '../components/CompactionMark.js'
@@ -9,6 +10,7 @@ import { Attachments } from '../components/Attachments.js'
 import { useAutoSize } from '../components/useAutoSize.js'
 import { useDictation } from '../components/useDictation.js'
 import { DictateButton, DictateNote } from '../components/Dictate.js'
+import { Greeting, Starts } from '../components/Greeting.js'
 import { Icon } from '../components/Icon.js'
 import { BOX_ICON, BOX_TEXT, MessageBox, SendButton } from '../components/MessageBox.js'
 import { ModelChip, ModelTrouble } from '../components/ModelChip.js'
@@ -40,8 +42,6 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
 
   const serverPhase = useServerStore((s) => s.status?.phase ?? 'stopped')
   const ready = serverPhase === 'ready'
-  // A message can be written while its model loads.
-  const comes = ready || serverPhase === 'starting' || serverPhase === 'loading'
   // Vision comes from the running model's own /props, not from whether a
   // projector was passed — passing one is no guarantee it took effect.
   const canSeeImages = useServerStore((s) => servedModel(s.status, s.activeModel)?.modalities?.vision ?? false)
@@ -159,18 +159,14 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
     <div className="flex h-full min-h-0">
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center gap-3 border-b border-edge px-4 py-2">
-          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-            {active?.title ?? 'New chat'}
-          </h2>
+        <header className={`flex h-11 shrink-0 items-center gap-3 px-4 ${messages.length ? 'border-b border-edge' : ''}`}>
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{messages.length > 0 && active?.title}</h2>
           <SlotMeter />
-          <button
-            type="button"
-            onClick={() => setShowSettings((v) => !v)}
-            className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-accent"
-          >
-            {showSettings ? 'Hide settings' : 'Settings'}
-          </button>
+          <SettingsAction open={showSettings} onToggle={() => {
+            // They belong to a chat, so the first one begins here.
+            if (!active) void useChatStore.getState().create()
+            setShowSettings(!showSettings)
+          }} />
         </header>
 
         {showSettings && <ChatSettings onConfigureTools={onConfigureTools} />}
@@ -182,7 +178,7 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
           </p>
         )}
 
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        {messages.length === 0 ? (showSettings ? <div className="flex-1" /> : <Greeting />) : <div className="relative flex min-h-0 flex-1 flex-col">
           <div ref={scrollRef} onScroll={onScroll}
             onWheelCapture={(event) => { if (!event.ctrlKey) scrollIntent(event.deltaY) }}
             onKeyDownCapture={(event) => {
@@ -191,19 +187,8 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
               if (['ArrowDown', 'PageDown', 'End'].includes(event.key) || (event.key === ' ' && !event.shiftKey)) scrollIntent(1)
             }}
             aria-label="Chat transcript" role="region" tabIndex={0}
-            className="min-h-0 flex-1 overflow-y-auto" style={{ overflowAnchor: 'none' }}>
-            {messages.length === 0 ? (
-              <div className="flex h-full items-center justify-center p-8 text-center">
-                <div>
-                  <p className="text-lg font-semibold text-text">Hello</p>
-                  <p className="mt-2 text-sm text-muted">Nothing here yet.</p>
-                  <p className="mt-1 text-xs text-muted">
-                    Ask something below. Shift+Enter for a new line.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              messages.map((m) => (
+            className="min-h-0 flex-1 overflow-y-auto py-2" style={{ overflowAnchor: 'none' }}>
+            {messages.map((m) => (
                 <div key={m.id}>
                   {m.id === active?.compaction?.throughMessageId && (
                     <CompactionMark
@@ -221,8 +206,7 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
                     onSearch={searched(m) ? undefined : () => { jumpToLatest(); void searchAndAnswer() }}
                   />
                 </div>
-              ))
-            )}
+            ))}
           </div>
           {!following && (
             <button type="button" onClick={jumpToLatest}
@@ -230,7 +214,7 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
               <span aria-hidden="true">↓ </span>Jump to latest
             </button>
           )}
-        </div>
+        </div>}
 
         {error && (
           <p role="alert"
@@ -282,7 +266,7 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
                     jumpToLatest()
                     void searchAndAnswer()
                   }}
-                  disabled={!comes || alreadySearching}
+                  disabled={alreadySearching}
                   className={`${BOX_ICON} ${search ? 'bg-hover text-accent' : 'text-muted hover:text-text'}`}
                 >
                   <Icon name="search" className="size-4.5" />
@@ -334,11 +318,20 @@ export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfi
                 if (e.key === 'Escape' && dictation.active) useDictationStore.getState().cancel()
               }}
               placeholder={dictation.active ? 'Listening…' : canSeeImages ? 'Ask anything, or paste an image' : 'Ask anything'}
-              disabled={!comes}
               className={BOX_TEXT}
             />
           </MessageBox>
         </footer>
+
+        {messages.length === 0 && !showSettings && (
+          <Starts
+            onStart={(text) => {
+              setInput(text)
+              composerRef.current?.focus()
+            }}
+            onImage={canSeeImages ? () => fileRef.current?.click() : null}
+          />
+        )}
       </section>
     </div>
   )
