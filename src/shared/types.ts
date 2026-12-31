@@ -357,6 +357,26 @@ export interface RunSpeed {
   generation: number
 }
 
+/** Dictation: the speech model it needs, and what it is doing. */
+export interface DictationView {
+  /** What the speech model is called. */
+  model: string
+  /** It is on this computer. */
+  ready: boolean
+  downloading: boolean
+  size: number
+  received: number
+  /** Counts the dictations, so that what is said of one is not taken for another. */
+  talk: number
+  /** `writing`: the microphone is off, and the last of it is being written down. */
+  phase: 'idle' | 'listening' | 'writing'
+  /** How loud it is now, from 0 to 1. */
+  level: number
+  seconds: number
+  /** Why the last download or dictation ended early. */
+  error: string | null
+}
+
 /** What the first-run setup cannot know by itself. */
 export interface SetupView {
   /** Nobody has gone through it or skipped it, and the app has no model to start with. */

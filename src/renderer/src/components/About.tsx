@@ -274,7 +274,7 @@ function DataRow(): React.JSX.Element {
       <div className="flex flex-col items-start gap-1">
         {ask('runs', 'Delete all Work runs…', `Delete ${count(usage.runs.count, 'run')} and ${count(usage.workspaces.count, 'workspace copy', 'workspace copies')} (${size(usage.runs.bytes + usage.workspaces.bytes)})? Applied changes stay in your projects; undo goes.`)}
         {ask('conversations', 'Delete all conversations…', `Delete ${count(usage.conversations.count, 'conversation')} (${size(usage.conversations.bytes)})?`)}
-        {ask('all', 'Delete all app data…', 'Stop everything and restart, deleting conversations, runs, settings, launch profiles, the official llama.cpp build and browser storage? Models and projects stay. It starts as new, with Offline switched off.')}
+        {ask('all', 'Delete all app data…', 'Stop everything and restart, deleting conversations, runs, settings, launch profiles, the official llama.cpp build, the speech model and browser storage? Models and projects stay. It starts as new, with Offline switched off.')}
       </div>
       {error && <p className="text-rose-300">{error}</p>}
     </div>

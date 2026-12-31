@@ -8,6 +8,9 @@ import { ContextMeter } from '../components/ContextMeter.js'
 import { CompactionMark } from '../components/CompactionMark.js'
 import { Attachments } from '../components/Attachments.js'
 import { useAutoSize } from '../components/useAutoSize.js'
+import { useDictation } from '../components/useDictation.js'
+import { DictateButton, DictateNote } from '../components/Dictate.js'
+import { useDictationStore } from '../state/dictationStore.js'
 import { SlotMeter } from '../components/SlotMeter.js'
 import { StreamScrollFollow } from '../components/streamScrollFollow.js'
 import { servedModel } from '@shared/served.js'
@@ -49,6 +52,9 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
   // Roughly ten lines; past that the composer stops growing and scrolls, so it
   // never crowds out the conversation.
   useAutoSize(composerRef, input, 220)
+  const dictation = useDictation('chat', composerRef, setInput)
+  const latest = useRef(input)
+  latest.current = input
   const follower = useRef(new StreamScrollFollow())
   const previousChat = useRef<string | null>(null)
   const [following, setFollowing] = useState(true)
@@ -90,9 +96,11 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
     setFollowing(follower.current.following)
   }
 
-  const submit = (search = false): void => {
-    if ((!input.trim() && images.length === 0) || streaming) return
-    const text = input
+  const submit = async (search = false): Promise<void> => {
+    // Sending while talking: the last words belong to the message.
+    if (dictation.active) await useDictationStore.getState().finish()
+    const text = latest.current
+    if ((!text.trim() && images.length === 0) || streaming) return
     const attached = images
     setInput('')
     setImages([])
@@ -234,6 +242,7 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
         )}
 
         <footer className="border-t border-edge p-3">
+          <DictateNote box="chat" />
           <Attachments images={images} onRemove={(i) => setImages(images.filter((_, n) => n !== i))} />
           {attachError && (
             <p role="alert"
@@ -293,11 +302,14 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
-                  submit()
+                  void submit()
                 }
+                if (e.key === 'Escape' && dictation.active) useDictationStore.getState().cancel()
               }}
               placeholder={
-                ready
+                dictation.active
+                  ? 'Listening…'
+                  : ready
                   ? canSeeImages
                     ? 'Ask anything, or paste an image'
                     : 'Ask anything'
@@ -311,16 +323,17 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
               type="button"
               title={streaming ? 'Stop this reply, search the web, and answer from what it finds' : 'Send, and search the web before answering'}
               onClick={() => {
-                if (!streaming) return submit(true)
+                if (!streaming) return void submit(true)
                 jumpToLatest()
                 void searchAndAnswer()
               }}
-              disabled={!ready || alreadySearching || (!streaming && !input.trim())}
+              disabled={!ready || alreadySearching || (!streaming && !input.trim() && !dictation.active)}
               className="rounded-md border border-edge px-3 py-2 text-sm text-muted
                          hover:border-accent hover:text-accent disabled:opacity-40"
             >
               Search
             </button>
+            <DictateButton box="chat" disabled={!ready} />
             {streaming ? (
               <button
                 type="button"
@@ -332,8 +345,8 @@ export function Chat({ onConfigureTools }: { onConfigureTools: () => void }): Re
             ) : (
               <button
                 type="button"
-                onClick={() => submit()}
-                disabled={!ready || (!input.trim() && images.length === 0)}
+                onClick={() => void submit()}
+                disabled={!ready || (!input.trim() && images.length === 0 && !dictation.active)}
                 className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-ink
                            hover:brightness-110 disabled:opacity-40"
               >

@@ -118,6 +118,12 @@ function serve(port, host, preset) {
     if (url.pathname === '/health') {
       return ready ? send(200, { status: 'ok' }) : send(503, { error: { code: 503, message: 'Loading model' } })
     }
+    if (url.pathname === '/v1/audio/transcriptions') {
+      if (!req.headers.authorization) return send(401, { error: { message: 'Invalid API Key' } })
+      const sound = Buffer.concat(parts)
+      const bytes = sound.readUInt32LE(sound.indexOf('data', sound.indexOf('WAVE')) + 4)
+      return send(200, { text: `I heard ${(bytes / 32000).toFixed(1)} seconds.` })
+    }
     const asked = req.method === 'POST' ? JSON.parse(Buffer.concat(parts).toString() || '{}') : undefined
     if (router) {
       if (url.pathname === '/models') return send(200, router.list())

@@ -123,6 +123,10 @@ built, without installing it, add `-- --app` and the path of its
 
 A check that both systems can pass goes in `checks.mjs`, and runs on both.
 
+Neither test uses your microphone. On Linux a stand-in for `parec` plays a
+recording, and on Windows the app plays the file in `LOWERBEAM_TEST_MICROPHONE`:
+16-bit samples, 16,000 a second, in one channel, with no header.
+
 The tests use no framework. Each suite in `tests/unit/` is a `.test.ts` file
 that imports the app's own modules and uses `node:assert`, so the existing
 suites are the best guide to writing a new one.

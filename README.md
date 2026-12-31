@@ -47,6 +47,7 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 | **Local API** | OpenAI-compatible endpoint for editors and agents. `lowerbeam serve` starts the last launched model with no window |
 | **Models** | Scan GGUF on disk, VRAM estimate (or `--fit`), remembered launch settings |
 | **Chat** | Streaming markdown, files the model writes for you to download, search/export, images, JSON/GBNF constraints, compaction |
+| **Dictation** | Talk instead of typing, in Chat and Work. A speech model on your own computer writes it down |
 | **Downloads** | Hugging Face search with fit and rough speed before you pull |
 | **Work** | Ask about a project, edit a copy you review and apply, or *Build* with sandboxed commands. `lowerbeam run --task "..."` does a run from the terminal |
 | **MCP** | Extra tools from stdin/stdout MCP servers |

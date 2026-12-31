@@ -58,6 +58,17 @@ pub fn http_post_json(
     body: &str,
     timeout: Duration,
 ) -> Result<(u16, String), String> {
+    http_post(base, path, api_key, "application/json", body.as_bytes(), timeout)
+}
+
+pub fn http_post(
+    base: &str,
+    path: &str,
+    api_key: Option<&str>,
+    content_type: &str,
+    body: &[u8],
+    timeout: Duration,
+) -> Result<(u16, String), String> {
     let (host, port) = loopback_base(base)?;
     let addr = format!("{host}:{port}");
     let mut stream = TcpStream::connect_timeout(
@@ -72,15 +83,15 @@ pub fn http_post_json(
     stream.set_read_timeout(Some(timeout)).ok();
     stream.set_write_timeout(Some(timeout)).ok();
     let mut req = format!(
-        "POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        "POST {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n",
         body.len()
     );
     if let Some(key) = api_key.filter(|k| !k.is_empty()) {
         req.push_str(&format!("Authorization: Bearer {key}\r\n"));
     }
     req.push_str("\r\n");
-    req.push_str(body);
     stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
+    stream.write_all(body).map_err(|e| e.to_string())?;
     let mut buf = Vec::new();
     stream.read_to_end(&mut buf).map_err(|e| e.to_string())?;
     split_http(&buf)

@@ -89,6 +89,13 @@ export function isRunning(pid) {
   }
 }
 
+/** What the stand-ins for a microphone hear: three seconds of a tone, in 16-bit samples, 16000 a second. */
+export function tone() {
+  const sound = Buffer.alloc(3 * 32000)
+  for (let i = 0; i < sound.length / 2; i++) sound.writeInt16LE(Math.round(Math.sin(i * 0.2) * 4000), i * 2)
+  return sound
+}
+
 /** Stands in for the update feed, a SearXNG instance and an HTTP MCP server. */
 export async function startWeb() {
   const web = { served: 0, called: 0 }
@@ -460,6 +467,41 @@ async function chat(session, check, web) {
     must(without.get('template') === 'answer_report.yml' && without.get('version') && !without.has('answer'), String(without))
     const whole = await report(true)
     must(whole.get('answer').includes('Hello from mock'), String(whole))
+  })
+  await check('writes down what is said, and sends it', async () => {
+    const press = (label) => waitFor(`the ${label} button`, () => page.run((wanted) => {
+      const button = document.querySelector(`button[aria-label="${wanted}"]:not(:disabled)`)
+      button?.click()
+      return Boolean(button)
+    }, label))
+    const written = () => page.run(() => document.querySelector('textarea').value)
+    await press('Dictate')
+    await page.shows('Talk instead of typing', 'Download 1.0 GB', 'no recording is kept')
+    await page.click('Not now')
+    const speech = await session.folder('Lowerbeam/speech/ggml-org/Qwen3-ASR-0.6B-GGUF')
+    for (const file of ['Qwen3-ASR-0.6B-Q8_0.gguf', 'mmproj-Qwen3-ASR-0.6B-Q8_0.gguf']) await writeFile(join(speech, file), 'speech')
+    await page.click('App settings')
+    await page.shows('It takes 1.0 GB on the disk')
+    await page.click('Chat')
+    await page.type('Listen:')
+    await press('Dictate')
+    await page.shows('0:01')
+    await press('Stop dictating')
+    const said = /^Listen: I heard [\d.]+ seconds\.$/
+    await waitFor('the words', async () => said.test(await written()))
+    // Sent while it listens: the last words belong to the message.
+    const before = (await saved()).length
+    await press('Dictate')
+    await page.shows('0:01')
+    await page.click('Send')
+    const messages = await waitFor('the reply', async () => {
+      const now = await saved()
+      return now.length === before + 2 && now.at(-1).content && now
+    })
+    must(/^Listen: I heard [\d.]+ seconds\. I heard [\d.]+ seconds\.$/.test(messages.at(-2).content), messages.at(-2).content)
+    must((await page.call('dictation.state')).phase === 'idle' && (await written()) === '', 'the microphone is still on')
+    await page.call('dictation.remove')
+    must(!existsSync(speech), 'the speech model is still there')
   })
   await check('sends once when Enter is pressed twice', async () => {
     const before = (await saved()).length

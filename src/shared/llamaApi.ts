@@ -26,6 +26,7 @@ import type {
   DownloadJob,
   FitSuggestion,
   GpuDevice,
+  DictationView,
   GraphicsView,
   RunsOn,
   GpuSensor,
@@ -136,6 +137,21 @@ export interface LlamaGuiApi {
     state: () => Promise<SetupView>
     /** Gone through or skipped: it does not open by itself again. */
     done: () => Promise<null>
+  }
+  /** Writes down what is said. The microphone is on between `start` and `stop`, and at no other time. */
+  dictation: {
+    state: () => Promise<DictationView>
+    start: () => Promise<DictationView>
+    /** The microphone goes off. What was said until then is still written down. */
+    stop: () => Promise<null>
+    /** The microphone goes off, and what is not written down yet is forgotten. */
+    cancel: () => Promise<null>
+    download: () => Promise<DictationView>
+    cancelDownload: () => Promise<null>
+    /** Deletes the speech model from this computer. */
+    remove: () => Promise<DictationView>
+    onChanged: (cb: (view: DictationView) => void) => Unsubscribe
+    onText: (cb: (text: string) => void) => Unsubscribe
   }
   graphics: {
     state: () => Promise<GraphicsView>

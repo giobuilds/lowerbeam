@@ -111,6 +111,17 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       state: () => cmd('setup', 'state', {}),
       done: () => cmd('setup', 'done', {})
     },
+    dictation: {
+      state: () => cmd('dictation', 'state', {}),
+      start: () => cmd('dictation', 'start', {}),
+      stop: () => cmd('dictation', 'stop', {}),
+      cancel: () => cmd('dictation', 'cancel', {}),
+      download: () => cmd('dictation', 'download', {}),
+      cancelDownload: () => cmd('dictation', 'cancelDownload', {}),
+      remove: () => cmd('dictation', 'remove', {}),
+      onChanged: (cb) => on('dictation', 'onChanged', cb),
+      onText: (cb) => on('dictation', 'onText', cb)
+    },
     graphics: {
       state: () => cmd('graphics', 'state', {}),
       test: (modelPath) => cmd('graphics', 'test', { modelPath }),

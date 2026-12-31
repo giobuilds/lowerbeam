@@ -1065,7 +1065,7 @@ pub fn redact_key(args: &[String]) -> Vec<String> {
 }
 
 /// A key for one launch, in the form the Generate button gives.
-fn new_key() -> Result<String, String> {
+pub fn new_key() -> Result<String, String> {
     let mut bytes = [0u8; 24];
     if !crate::platform::random::fill(&mut bytes) {
         return Err("The system gave no random numbers for the server's API key.".into());
