@@ -50,7 +50,7 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 | **Your documents** | Choose a folder and ask about what is in it: PDF, Word, LibreOffice, text and Markdown. The answer says which document and page it is from |
 | **Dictation** | Talk instead of typing, in Chat and Work. A speech model on your own computer writes it down |
 | **Downloads** | Hugging Face search with fit and rough speed before you pull |
-| **Work** | Ask about a project, edit a copy you review and apply, or *Build* with sandboxed commands. `lowerbeam run --task "..."` does a run from the terminal |
+| **Work** | Ask about a project, edit a copy you review and apply, or *Build* with sandboxed commands. It looks up your libraries in the versions you have installed. `lowerbeam run --task "..."` does a run from the terminal |
 | **MCP** | Extra tools from stdin/stdout MCP servers |
 | **Tuning** | `llama-bench` sweep for throughput settings |
 

@@ -49,6 +49,7 @@ function work(messages) {
   if (commands.length) return answer(`Done.\n${results.join('\n')}`)
   if (messages.at(-1)?.role === 'tool') return answer(results.at(-1) || 'done')
   if (task.startsWith('Call ')) return ask(call('call_o', task.split(' ')[1], { text: 'from the run', token: 'hunter2' }))
+  if (task.startsWith('Look up ')) return ask(call('call_l', 'library_docs', { library: task.split(' ')[2], query: 'persist' }))
   const path = /\.\.|secret/.test(task) ? '../secret.txt' : task.includes('leak') ? 'leak.txt' : 'note.txt'
   return ask(call('call_1', 'read', { path }))
 }
