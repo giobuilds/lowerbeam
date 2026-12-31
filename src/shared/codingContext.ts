@@ -4,6 +4,8 @@ import type { JournalEvent, TokenCount } from './coding.js'
 export interface CodingContextReading {
   window: number | null
   latest: TokenCount | null
+  /** About how many tokens tool results have added since, which the next request will hold. */
+  added: number
   input: number
   output: number
   reportedRounds: number
@@ -19,16 +21,20 @@ export interface CodingContextReading {
 
 const token = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0
 
+/** Characters to a token, as the run itself reckons when it decides to compact (`run_loop` in coding.rs). */
+const CHARS_PER_TOKEN = 3
+
 /** A projection of one run's durable events; old journals remain readable.
  * Missing usage is not a zero-token reading. Snapshots do not provide a
  * new context size until the next model response reports one.
  */
 export function codingContext(events: readonly JournalEvent[]): CodingContextReading {
   const view: CodingContextReading = {
-    window: null, latest: null, input: 0, output: 0, reportedRounds: 0, missingRounds: 0,
+    window: null, latest: null, added: 0, input: 0, output: 0, reportedRounds: 0, missingRounds: 0,
     compacting: false, compacted: 0, refused: 0, lastSnapshot: null, lastSnapshotReason: null,
     beforeCompaction: false, snapshotEnabled: null
   }
+  let chars = 0
   const bySeq = new Map(events.map((event) => [event.seq, event]))
   for (const event of [...bySeq.values()].sort((a, b) => a.seq - b.seq)) {
     switch (event.type) {
@@ -39,11 +45,15 @@ export function codingContext(events: readonly JournalEvent[]): CodingContextRea
       case 'model.response':
         if (event.usage && token(event.usage.promptTokens) && token(event.usage.predictedTokens)) {
           view.latest = event.usage
+          chars = 0
           view.input += event.usage.promptTokens
           view.output += event.usage.predictedTokens
           view.reportedRounds++
           view.beforeCompaction = false
         } else view.missingRounds++
+        break
+      case 'tool.result':
+        if (token(event.chars)) chars += event.chars
         break
       case 'snapshot.started':
         view.compacting = true
@@ -54,6 +64,7 @@ export function codingContext(events: readonly JournalEvent[]): CodingContextRea
         view.lastSnapshotReason = event.reason
         if (event.accepted) {
           view.compacted++
+          chars = 0
           view.beforeCompaction = view.latest !== null
         } else view.refused++
         break
@@ -62,6 +73,7 @@ export function codingContext(events: readonly JournalEvent[]): CodingContextRea
         break
     }
   }
+  view.added = view.latest ? Math.ceil(chars / CHARS_PER_TOKEN) : 0
   return view
 }
 

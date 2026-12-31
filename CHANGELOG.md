@@ -31,6 +31,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- While a coding run is going, its context readout includes what files and commands have added since the model’s last reply. It is an estimate, shown as *about*, until the next reply gives the measured number.
 - The network badge shows when Lowerbeam talks to an MCP server on the web, and when an MCP server in the sandbox uses the internet. *Offline* now takes the internet from a sandboxed server that is already running, in Chat and in a coding run. It runs on, and has it back when you turn *Offline* off.
 
 ### Fixed

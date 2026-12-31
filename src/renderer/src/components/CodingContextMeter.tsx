@@ -6,20 +6,24 @@ const EMPTY: JournalEvent[] = []
 
 /**
  * A coding turn has its own working set. The counted context is the last
- * server-reported prompt and completion, not the sum of prior turns, and an
- * old run is never compared against a newly loaded model's window.
+ * server-reported prompt and completion, not the sum of prior turns. While the
+ * run goes on, what its tools returned since is estimated and added. An old
+ * run is never compared against a newly loaded model's window.
  */
 export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSummary; currentLimit: number | null }): React.JSX.Element {
   const events = useCodingStore((s) => run ? s.events[run.id] ?? EMPTY : EMPTY)
   const context = codingContext(events)
   const limit = run ? context.window : currentLimit && currentLimit > 0 ? currentLimit : null
-  const used = context.latest ? context.latest.promptTokens + context.latest.predictedTokens : null
-  const nearlyFull = used !== null && limit !== null && used / limit >= 0.8
+  const reported = context.latest ? context.latest.promptTokens + context.latest.predictedTokens : null
   const live = run?.outcome === 'running'
-  const title = run ? live ? 'Context (last reported round)' : 'Last turn context' : 'Context window'
+  const added = live ? context.added : 0
+  const used = reported === null ? null : reported + added
+  const about = added > 0 ? 'about ' : ''
+  const nearlyFull = used !== null && limit !== null && used / limit >= 0.8
+  const title = run ? live ? about ? 'Context (estimate)' : 'Context (last reported round)' : 'Last turn context' : 'Context window'
   const reading = limit !== null
-    ? `${used === null ? '—' : compactTokens(used)}/${compactTokens(limit)}`
-    : used === null ? '—' : `${compactTokens(used)} tokens`
+    ? `${used === null ? '—' : about + compactTokens(used)}/${compactTokens(limit)}`
+    : used === null ? '—' : `${about}${compactTokens(used)} tokens`
   const snapshotLabel = context.compacting
     ? live ? 'Compacting…' : 'Compaction interrupted'
     : context.lastSnapshot === 'refused' ? 'Compaction refused'
@@ -45,7 +49,8 @@ export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSumma
         <p>{limit !== null ? `${limit.toLocaleString()} tokens per model slot` : 'The window size was not recorded for this turn.'}</p>
         {context.latest ? (
           <>
-            <p>Last reported round: {context.latest.promptTokens.toLocaleString()} input + {context.latest.predictedTokens.toLocaleString()} output = <span className="text-slate-200">{used!.toLocaleString()} tokens.</span></p>
+            <p>Last reported round: {context.latest.promptTokens.toLocaleString()} input + {context.latest.predictedTokens.toLocaleString()} output = <span className="text-slate-200">{reported!.toLocaleString()} tokens.</span></p>
+            {added > 0 && <p>Tool results since then: about {compactTokens(added)} tokens, estimated from their length. The model’s next reply gives the measured number.</p>}
             {context.beforeCompaction && <p className="text-amber-200">Reading is from before compaction. Waiting for a new reported round.</p>}
             <p>Reported total this turn: {context.input.toLocaleString()} input + {context.output.toLocaleString()} output across {context.reportedRounds} model round{context.reportedRounds === 1 ? '' : 's'}.</p>
             <p>Repeated prompts count in the total, not in window occupancy. Snapshot-generation requests are not included.</p>
