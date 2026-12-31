@@ -71,6 +71,7 @@ mod updater;
 mod coding;
 mod phase5;
 mod commands_phase5;
+mod diagnostics;
 
 #[cfg(test)]
 mod lifecycle_it;

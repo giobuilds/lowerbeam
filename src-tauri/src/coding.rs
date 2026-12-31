@@ -107,7 +107,7 @@ pub struct CommitOptions {
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
 const COMMAND_OUTPUT_BYTES: usize = 512 * 1024;
 /// The tail of the output is what the model gets, or a summary of a test run
-/// (`test_summary`); the whole of it is an artifact.
+/// (`test_summary`) or a compiler (`diagnostics`); the whole of it is an artifact.
 const COMMAND_OUTPUT_CHARS: usize = 6000;
 
 /// What this build cannot do yet, said out loud. The Coding view sends these
@@ -1921,7 +1921,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
                     commands += 1;
                     let command = args.get("command").and_then(Value::as_str).unwrap_or("").trim().to_string();
                     let (result, finished) = run_command(
-                        &CommandPlace { workspace: Path::new(input.grant_root), project_root: input.project_root, terms: input.terms },
+                        &CommandPlace { workspace: Path::new(input.grant_root), project_root: input.project_root, terms: input.terms, changed: check.changed_files() },
                         &command,
                         input.abort,
                         &(input.artifact)(commands),
@@ -2162,6 +2162,8 @@ struct CommandPlace<'a> {
     workspace: &'a Path,
     project_root: &'a Path,
     terms: &'a GrantTerms,
+    /// What the run has changed so far: errors there come first.
+    changed: &'a std::collections::BTreeSet<String>,
 }
 
 /// One `run_command`: the tool result for the model, and the `command.finished`
@@ -2217,7 +2219,13 @@ fn run_command(place: &CommandPlace, command: &str, abort: &AtomicBool, artifact
         }
     };
     let whole = !done.timed_out && !done.truncated();
-    let summary = if whole { crate::test_summary::summarise(command, done.exit_code.map(i64::from), &output, place.workspace) } else { None };
+    let exit = done.exit_code.map(i64::from);
+    let summary = if whole {
+        crate::test_summary::summarise(command, exit, &output, place.workspace)
+            .or_else(|| crate::diagnostics::summarise(command, exit, &output, place.workspace, place.changed))
+    } else {
+        None
+    };
     let content = format!(
         "$ {command}\n({status}, {:.1}s{})\n{}",
         done.ms as f64 / 1000.0,
