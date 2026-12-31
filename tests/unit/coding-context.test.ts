@@ -75,4 +75,15 @@ assert.equal(compactTokens(52_000), '52k')
 assert.equal(compactTokens(3200), '3.2k')
 assert.equal(compactTokens(20), '20')
 
-console.log('41 assertions passed')
+// What tools return is in the next request, before any reply has measured it.
+const read = (seq: number, chars: number) => event(seq, { type: 'tool.result', callId: 'c', ok: true, denied: false, summary: '', chars })
+result = codingContext([start, oldRound, read(3, 6000), read(4, 301)])
+assert.equal(result.added, 2101)
+assert.equal(result.latest!.promptTokens, 30_000, 'the measured number stays what it was')
+assert.equal(codingContext([start, oldRound, read(3, 6000), round(5, 32_000, 50)]).added, 0, 'a reply measures it')
+assert.equal(codingContext([start, oldRound, read(3, 6000), missing]).added, 2000, 'a reply without usage measures nothing')
+assert.equal(codingContext([start, read(2, 6000)]).added, 0, 'nothing to add it to')
+assert.equal(codingContext([start, oldRound, read(3, 6000), event(4, { type: 'snapshot', accepted: true, reason: null }), read(5, 300)]).added, 100)
+assert.equal(codingContext([start, oldRound, read(3, 6000), event(4, { type: 'snapshot', accepted: false, reason: 'no' })]).added, 2000)
+
+console.log('48 assertions passed')
