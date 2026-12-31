@@ -474,10 +474,11 @@ async function chat(session, check, web) {
   })
   const saved = () => page.call('chat.get', id).then((c) => c.messages)
   /** Send a message and wait for its own reply: the one before it is still the last for a moment. */
-  const reply = async (text, button = 'Send') => {
+  const reply = async (text, search = false) => {
     const before = (await saved()).length
     await page.type(text)
-    await page.click(button)
+    if (search) await page.click('Search')
+    await page.click('Send')
     return waitFor('the reply', async () => {
       const messages = await saved()
       return messages.length === before + 2 && messages.at(-1).content && messages.at(-1)
@@ -628,7 +629,7 @@ async function chat(session, check, web) {
     must(!(await page.call('chat.get', id)).tools.includes('web_search'), 'web search was left on')
   })
   await check('searches for a model that answers without searching', async () => {
-    const last = await reply('[stubborn] what is new', 'Search')
+    const last = await reply('[stubborn] what is new', true)
     must(last.toolCalls?.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].argumentsJson.includes('[stubborn] what is new'), last)
   })
   await check('searches on Auto when a message needs it, and only then', async () => {
@@ -663,6 +664,7 @@ async function chat(session, check, web) {
     const before = (await saved()).length
     await page.type('what is new')
     await page.click('Search')
+    await page.click('Send')
     await page.shows('Search the web', 'This chat has passages from your documents', 'from the model')
     await page.click('Don’t run')
     const last = await waitFor('the reply', async () => {
@@ -1161,6 +1163,15 @@ async function setUpAgain({ page, opened, root }, check) {
     await page.type('hello')
     await page.click('Send')
     await page.shows('Hello from mock')
+  })
+  await check('stops and starts a model from the message box', async () => {
+    const phase = (wanted) => waitFor(`the model to be ${wanted}`, async () => (await page.call('server.status')).phase === wanted)
+    await page.click('Lowerbeam test model')
+    await page.click('Stop the model')
+    await phase('stopped')
+    await page.click('Choose a model')
+    await page.click('Lowerbeam test model')
+    await phase('ready')
     await page.call('server.stop')
   })
   await check('starts a model as someone with a computer like this one does', async () => {

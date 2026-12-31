@@ -10,6 +10,10 @@ import { renderMarkdown } from '../api/markdown.js'
 import { ApprovalCard } from '../components/ApprovalCard.js'
 import { copyCode } from '../components/copyCode.js'
 import { DictateButton, DictateNote } from '../components/Dictate.js'
+import { Icon, type IconName } from '../components/Icon.js'
+import { BOX_TEXT, MessageBox, SendButton } from '../components/MessageBox.js'
+import { ModelChip, ModelTrouble } from '../components/ModelChip.js'
+import { useAutoSize } from '../components/useAutoSize.js'
 import { useDictation } from '../components/useDictation.js'
 import { ReportAnswer } from '../components/ReportAnswer.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
@@ -18,7 +22,7 @@ import { RunCompactions } from '../components/RunCompactions.js'
 import { fileName, shortPath } from '@shared/paths.js'
 
 /** A project conversation is a sequence of independent, journalled runs. */
-export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Element {
+export function Coding({ onHelp, onOpenServer, onOpenModels }: { onHelp?: () => void; onOpenServer: () => void; onOpenModels: () => void }): React.JSX.Element {
   const init = useCodingStore((s) => s.init)
   const project = useCodingStore((s) => s.project)
   const runs = useCodingStore((s) => s.runs)
@@ -72,7 +76,6 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
             {active ? <span className="font-normal text-muted"> / {active.title}</span> : null}
           </h2>
           <CopyNote />
-          <CodingContextMeter key={latest?.id ?? 'new'} run={latest} currentLimit={window_} />
           <button type="button" aria-expanded={showSettings} onClick={() => setShowSettings(!showSettings)}
             className="rounded border border-edge px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-accent">
             {showSettings ? 'Hide settings' : 'Settings'}
@@ -86,13 +89,13 @@ export function Coding({ onHelp }: { onHelp?: () => void } = {}): React.JSX.Elem
         }} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
           {active ? active.runs.map((run) => <Run key={run.id} run={run} newest={run.id === latest?.id} />) : <Empty hasProject={Boolean(project)} hasModel={Boolean(modelName)} />}
         </div>
-        <Composer disabled={!project || !modelName} modelName={modelName ?? null} />
+        <Composer disabled={!project || !modelName} onServer={onOpenServer} onModels={onOpenModels} context={<CodingContextMeter key={latest?.id ?? 'new'} run={latest} currentLimit={window_} />} />
       </section>
     </div>
   )
 }
 
-function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean; modelName: string | null }): React.JSX.Element {
+function Composer({ disabled: noProjectOrModel, context, onServer, onModels }: { disabled: boolean; context: React.ReactNode; onServer: () => void; onModels: () => void }): React.JSX.Element {
   const task = useCodingStore((s) => s.task)
   const setTask = useCodingStore((s) => s.setTask)
   const start = useCodingStore((s) => s.start)
@@ -103,6 +106,7 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
   const measuring = useCodingStore((s) => s.measure?.state === 'running')
   const disabled = noProjectOrModel || measuring || starting
   const box = useRef<HTMLTextAreaElement>(null)
+  useAutoSize(box, task, 220)
   const dictation = useDictation('work', box, setTask)
   /** Sending while talking: the last words belong to the task. */
   const send = async (): Promise<void> => {
@@ -111,9 +115,26 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
   }
 
   return (
-    <div className="border-t border-edge px-4 py-3">
+    <div className="px-4 pb-4 pt-2">
       <DictateNote box="work" />
-      <div className="flex gap-2">
+      <ModelTrouble onServer={onServer} />
+      <MessageBox
+        left={
+          <>
+            <ModeToggle disabled={running || starting || measuring} />
+            <ActiveGrants />
+            <MeasurementStatus />
+          </>
+        }
+        right={
+          <>
+            {context}
+            <ModelChip onModels={onModels} />
+            <DictateButton box="work" disabled={disabled || running} />
+            <SendButton busy={running} disabled={disabled || (!task.trim() && !dictation.active)} onSend={() => void send()} onStop={() => void cancel()} />
+          </>
+        }
+      >
         <textarea
           ref={box}
           aria-label="Task"
@@ -122,46 +143,16 @@ function Composer({ disabled: noProjectOrModel, modelName }: { disabled: boolean
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
-              void send()
+              if (!disabled) void send()
             }
             if (e.key === 'Escape' && dictation.active) useDictationStore.getState().cancel()
           }}
           disabled={disabled || running}
-          placeholder={
-            dictation.active
-              ? 'Listening…'
-              : modelName
-              ? 'Describe a task'
-              : 'Start a model first'
-          }
-          rows={2}
-          className="min-h-0 flex-1 resize-none rounded-md border border-field bg-ink px-3 py-2 text-sm outline-none focus:border-accent disabled:opacity-50"
+          placeholder={dictation.active ? 'Listening…' : 'Describe a task'}
+          rows={1}
+          className={BOX_TEXT}
         />
-        <DictateButton box="work" disabled={disabled || running} />
-        {running ? (
-          <button
-            type="button"
-            onClick={() => void cancel()}
-            className="rounded-md border border-edge px-4 text-sm text-amber-200 hover:border-amber-300"
-          >
-            Stop
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void send()}
-            disabled={disabled || (!task.trim() && !dictation.active)}
-            className="rounded-md bg-accent px-4 text-sm font-medium text-ink disabled:opacity-40"
-          >
-            {starting ? 'Starting…' : 'Send'}
-          </button>
-        )}
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <ModeToggle disabled={running || starting || measuring} />
-        <ActiveGrants />
-        <MeasurementStatus />
-      </div>
+      </MessageBox>
       <RunOff />
     </div>
   )
@@ -389,7 +380,7 @@ function RunOff(): React.JSX.Element | null {
   const why = useRunOff()
   if (why === null) return null
   return (
-    <details className="mt-1.5 text-[11px] text-muted">
+    <details className="mx-auto mt-1.5 max-w-3xl px-1 text-[11px] text-muted">
       <summary className="cursor-pointer hover:text-slate-200">Build is off. Why?</summary>
       <p className="mt-1 select-text break-words">
         {why.split(/(https:\/\/\S+)/).map((part, i) => (i % 2 ? <a key={i} href={part} data-external="true" className="text-accent hover:underline">{part}</a> : part))}
@@ -399,10 +390,10 @@ function RunOff(): React.JSX.Element | null {
 }
 
 const MODES = [
-  ['inspect', 'Ask', 'Reads and answers'],
-  ['edit', 'Edit', 'Changes a copy'],
-  ['run', 'Build', 'Edits, runs commands and tests in the sandbox']
-] as const
+  ['inspect', 'Ask', 'Reads and answers', 'eye'],
+  ['edit', 'Edit', 'Changes a copy', 'pen'],
+  ['run', 'Build', 'Edits, runs commands and tests in the sandbox', 'play']
+] as const satisfies readonly (readonly [string, string, string, IconName])[]
 
 function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
   const mode = useCodingStore((s) => s.mode)
@@ -415,8 +406,8 @@ function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
     return v.verdict === 'refused' ? v.evidence : null
   }
   return (
-    <div role="group" aria-label="Mode" className="flex shrink-0 rounded-md border border-edge p-0.5">
-      {MODES.map(([value, label, tip]) => {
+    <div role="group" aria-label="Mode" className="flex shrink-0 gap-0.5 rounded-lg bg-hover p-0.75">
+      {MODES.map(([value, label, tip, icon]) => {
         const why = refused(value)
         return (
           <button
@@ -427,8 +418,9 @@ function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
             disabled={disabled || why !== null}
             title={why ?? tip}
             onClick={() => setMode(value)}
-            className={`rounded px-2 py-0.5 text-xs disabled:opacity-40 ${mode === value ? 'bg-raised font-semibold text-text' : 'text-muted hover:text-text'}`}
+            className={`flex items-center gap-1.5 rounded-md py-1 pl-2 pr-2.5 text-[13px] disabled:opacity-40 ${mode === value ? 'bg-raised font-semibold text-text ring-1 ring-edge' : 'text-muted hover:text-text'}`}
           >
+            <Icon name={icon} className={mode === value ? 'size-3.5 text-accent' : 'size-3.5'} />
             {label}
           </button>
         )

@@ -9,6 +9,9 @@ import { Attachments } from '../components/Attachments.js'
 import { useAutoSize } from '../components/useAutoSize.js'
 import { useDictation } from '../components/useDictation.js'
 import { DictateButton, DictateNote } from '../components/Dictate.js'
+import { Icon } from '../components/Icon.js'
+import { BOX_ICON, BOX_TEXT, MessageBox, SendButton } from '../components/MessageBox.js'
+import { ModelChip, ModelTrouble } from '../components/ModelChip.js'
 import { useDictationStore } from '../state/dictationStore.js'
 import { SlotMeter } from '../components/SlotMeter.js'
 import { StreamScrollFollow } from '../components/streamScrollFollow.js'
@@ -16,7 +19,7 @@ import { servedModel } from '@shared/served.js'
 import { WEB_SEARCH } from '@shared/searchBudget.js'
 import { transcriptThrough } from '@context/verify.js'
 
-export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () => void; onOpenServer: () => void }): React.JSX.Element {
+export function Chat({ onConfigureTools, onOpenServer, onOpenModels }: { onConfigureTools: () => void; onOpenServer: () => void; onOpenModels: () => void }): React.JSX.Element {
   const active = useChatStore(activeConversation)
   const streaming = useChatStore((s) => (s.activeId ? isStreaming(s, s.activeId) : false))
   const streamingMessageId = useChatStore((s) =>
@@ -37,11 +40,15 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
 
   const serverPhase = useServerStore((s) => s.status?.phase ?? 'stopped')
   const ready = serverPhase === 'ready'
+  // A message can be written while its model loads.
+  const comes = ready || serverPhase === 'starting' || serverPhase === 'loading'
   // Vision comes from the running model's own /props, not from whether a
   // projector was passed — passing one is no guarantee it took effect.
   const canSeeImages = useServerStore((s) => servedModel(s.status, s.activeModel)?.modalities?.vision ?? false)
 
   const [input, setInput] = useState('')
+  // For the next message only: what a chat always does is in its settings.
+  const [search, setSearch] = useState(false)
   const [images, setImages] = useState<string[]>([])
   const [attachError, setAttachError] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -95,7 +102,8 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
     setFollowing(follower.current.following)
   }
 
-  const submit = async (search = false): Promise<void> => {
+  const submit = async (): Promise<void> => {
+    if (!ready) return
     // Sending while talking: the last words belong to the message.
     if (dictation.active) await useDictationStore.getState().finish()
     const text = latest.current
@@ -103,6 +111,7 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
     const attached = images
     setInput('')
     setImages([])
+    setSearch(false)
     jumpToLatest()
     void send(text, attached.length ? attached : undefined, search)
   }
@@ -154,7 +163,6 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
           <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
             {active?.title ?? 'New chat'}
           </h2>
-          <ContextMeter />
           <SlotMeter />
           <button
             type="button"
@@ -171,12 +179,6 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
           <p className="border-b border-edge bg-ink/40 px-4 py-1.5 text-[11px] text-muted">
             {busyElsewhere} other conversation{busyElsewhere === 1 ? ' is' : 's are'} still
             generating in the background.
-          </p>
-        )}
-
-        {!ready && (
-          <p className="border-b border-amber-900/60 bg-amber-950/30 px-4 py-2 text-xs text-amber-200">
-            No model is running. <button type="button" onClick={onOpenServer} className="font-medium underline-offset-2 hover:underline">Start one</button>
           </p>
         )}
 
@@ -239,9 +241,9 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
           </p>
         )}
 
-        <footer className="border-t border-edge p-3">
+        <footer className="px-4 pb-4 pt-2">
           <DictateNote box="chat" />
-          <Attachments images={images} onRemove={(i) => setImages(images.filter((_, n) => n !== i))} />
+          <ModelTrouble onServer={onOpenServer} />
           {attachError && (
             <p role="alert"
               onClick={() => setAttachError(null)}
@@ -250,32 +252,59 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
               {attachError} <button type="button" className="font-medium underline-offset-2 hover:underline">Dismiss</button>
             </p>
           )}
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
-            {canSeeImages && (
+          <MessageBox
+            left={
               <>
-                <input
-                  ref={fileRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  hidden
-                  onChange={(e) => {
-                    void addFiles([...(e.target.files ?? [])])
-                    e.target.value = ''
-                  }}
-                />
+                {canSeeImages && (
+                  <>
+                    <input
+                      ref={fileRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      hidden
+                      onChange={(e) => {
+                        void addFiles([...(e.target.files ?? [])])
+                        e.target.value = ''
+                      }}
+                    />
+                    <button type="button" title="Add an image" aria-label="Add an image" onClick={() => fileRef.current?.click()} disabled={!ready || streaming} className={`${BOX_ICON} text-muted hover:text-text`}>
+                      <Icon name="plus" className="size-4.5" />
+                    </button>
+                  </>
+                )}
                 <button
                   type="button"
-                  title="Attach an image"
-                  onClick={() => fileRef.current?.click()}
-                  disabled={!ready || streaming}
-                  className="rounded-md border border-edge px-3 py-2 text-sm text-muted
-                             hover:border-accent hover:text-accent disabled:opacity-40"
+                  aria-pressed={search}
+                  title={streaming ? 'Stop this reply and search the web first' : 'Search the web for this message'}
+                  onClick={() => {
+                    if (!streaming) return setSearch(!search)
+                    jumpToLatest()
+                    void searchAndAnswer()
+                  }}
+                  disabled={!comes || alreadySearching}
+                  className={`${BOX_ICON} ${search ? 'bg-hover text-accent' : 'text-muted hover:text-text'}`}
                 >
-                  Image
+                  <Icon name="search" className="size-4.5" />
+                  <span className="sr-only">Search</span>
                 </button>
               </>
-            )}
+            }
+            right={
+              <>
+                <ContextMeter />
+                <ModelChip onModels={onOpenModels} />
+                <DictateButton box="chat" disabled={!ready} />
+                <SendButton
+                  busy={streaming}
+                  disabled={!ready || (!input.trim() && images.length === 0 && !dictation.active)}
+                  onSend={() => void submit()}
+                  onStop={() => stop()}
+                />
+              </>
+            }
+          >
+            <Attachments images={images} onRemove={(i) => setImages(images.filter((_, n) => n !== i))} />
             <textarea
               aria-label="Message"
               ref={composerRef}
@@ -304,54 +333,11 @@ export function Chat({ onConfigureTools, onOpenServer }: { onConfigureTools: () 
                 }
                 if (e.key === 'Escape' && dictation.active) useDictationStore.getState().cancel()
               }}
-              placeholder={
-                dictation.active
-                  ? 'Listening…'
-                  : ready
-                  ? canSeeImages
-                    ? 'Ask anything, or paste an image'
-                    : 'Ask anything'
-                  : 'Start a model to chat'
-              }
-              disabled={!ready}
-              className="flex-1 resize-none rounded-md border border-field bg-ink px-3 py-2
-                         text-sm outline-none focus:border-accent disabled:opacity-50"
+              placeholder={dictation.active ? 'Listening…' : canSeeImages ? 'Ask anything, or paste an image' : 'Ask anything'}
+              disabled={!comes}
+              className={BOX_TEXT}
             />
-            <button
-              type="button"
-              title={streaming ? 'Stop this reply, search the web, and answer from what it finds' : 'Send, and search the web before answering'}
-              onClick={() => {
-                if (!streaming) return void submit(true)
-                jumpToLatest()
-                void searchAndAnswer()
-              }}
-              disabled={!ready || alreadySearching || (!streaming && !input.trim() && !dictation.active)}
-              className="rounded-md border border-edge px-3 py-2 text-sm text-muted
-                         hover:border-accent hover:text-accent disabled:opacity-40"
-            >
-              Search
-            </button>
-            <DictateButton box="chat" disabled={!ready} />
-            {streaming ? (
-              <button
-                type="button"
-                onClick={() => stop()}
-                className="rounded-md border border-edge px-4 py-2 text-sm hover:border-rose-500 hover:text-rose-200"
-              >
-                Stop
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void submit()}
-                disabled={!ready || (!input.trim() && images.length === 0 && !dictation.active)}
-                className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-ink
-                           hover:brightness-110 disabled:opacity-40"
-              >
-                Send
-              </button>
-            )}
-          </div>
+          </MessageBox>
         </footer>
       </section>
     </div>

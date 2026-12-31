@@ -13,7 +13,7 @@ export function Attachments({
 }): React.JSX.Element | null {
   if (images.length === 0) return null
   return (
-    <div className="mx-auto flex max-w-3xl flex-wrap gap-2 pb-2">
+    <div className="flex flex-wrap gap-2 px-1">
       {images.map((src, i) => (
         <div key={i} className="group relative">
           <img

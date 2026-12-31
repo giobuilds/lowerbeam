@@ -161,7 +161,7 @@ export default function App(): React.JSX.Element {
       <main className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1">
         {tab === 'chat' ? (
-          <Chat onConfigureTools={() => setTab('tools')} onOpenServer={() => setTab('server')} />
+          <Chat onConfigureTools={() => setTab('tools')} onOpenServer={() => setTab('server')} onOpenModels={() => setTab('models')} />
         ) : tab === 'models' ? (
           <div className="flex h-full min-h-0 flex-col">
             <header className="border-b border-edge px-5 py-3">
@@ -181,7 +181,7 @@ export default function App(): React.JSX.Element {
         ) : tab === 'tuning' ? (
           <Tuning />
         ) : tab === 'coding' ? (
-          <Coding onHelp={() => setShowCodingHelp(true)} />
+          <Coding onHelp={() => setShowCodingHelp(true)} onOpenServer={() => setTab('server')} onOpenModels={() => setTab('models')} />
         ) : tab === 'tools' ? (
           <ToolSettings onMemory={() => setTab('settings')} />
         ) : tab === 'settings' ? (

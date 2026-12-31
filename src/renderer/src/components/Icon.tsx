@@ -11,6 +11,12 @@ const LINES = {
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
   folder: 'M3 6h6l2 2h10v11H3z',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+  mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3',
+  send: 'M12 19V5M6 11l6-6 6 6',
+  stop: 'M7 7h10v10H7z',
+  check: 'M5 12l5 5 9-10',
+  eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6',
+  play: 'M7 5l12 7-12 7z',
   back: 'M15 5l-7 7 7 7',
   open: 'M6 9l6 6 6-6',
   closed: 'M9 6l6 6-6 6'

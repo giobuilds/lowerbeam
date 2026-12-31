@@ -1,16 +1,11 @@
-import type { ServerPhase } from '@shared/types.js'
-import { fileName } from '@shared/paths.js'
-import { servedModel } from '@shared/served.js'
 import { waitingFor } from '@shared/coding.js'
 import { useCodingStore } from '../state/codingStore.js'
 import { useDownloadStore } from '../state/downloadStore.js'
-import { useServerStore } from '../state/serverStore.js'
 import { ChatList } from './ChatList.js'
 import { Icon, type IconName } from './Icon.js'
 import { NetworkBadge } from './NetworkBadge.js'
 import { ProjectList } from './ProjectList.js'
 import { ICON_BUTTON, LABEL, ROW, row } from './sidebarRow.js'
-import { PHASES } from './StatusBadge.js'
 
 export type Tab = 'chat' | 'server' | 'models' | 'tuning' | 'coding' | 'tools' | 'settings'
 
@@ -67,11 +62,6 @@ export function Sidebar({ tab, back, onOpen }: { tab: Tab; back: 'chat' | 'codin
         </div>
       )}
 
-      <ModelPicker />
-      <div className="flex items-center gap-1 pt-1">
-        <Running onOpen={() => onOpen('server')} />
-        <NetworkBadge />
-      </div>
       <div className="flex items-center gap-1">
         <button type="button" onClick={() => onOpen('models')} title="Models" aria-label={downloads ? `Models, ${downloads} downloading` : 'Models'} className={`${ICON_BUTTON} relative`}>
           <Icon name="models" className="size-4.5" />
@@ -80,53 +70,8 @@ export function Sidebar({ tab, back, onOpen }: { tab: Tab; back: 'chat' | 'codin
         <button type="button" onClick={() => onOpen('settings')} title="Settings" aria-label="Settings" className={ICON_BUTTON}>
           <Icon name="settings" className="size-4.5" />
         </button>
+        <span className="ml-auto min-w-0"><NetworkBadge /></span>
       </div>
     </nav>
-  )
-}
-
-/** Which model answers, or that none does. */
-function Running({ onOpen }: { onOpen: () => void }): React.JSX.Element {
-  const phase = useServerStore((s): ServerPhase => s.status?.phase ?? 'stopped')
-  const path = useServerStore((s) => (s.status?.phase === 'ready' ? s.status.config?.modelPath : null))
-  const sees = useServerStore((s) => servedModel(s.status, s.activeModel)?.modalities?.vision ?? false)
-  const { label, dot } = PHASES[phase]
-  return (
-    <button type="button" onClick={onOpen} title={[path, sees && 'Reads images'].filter(Boolean).join('\n') || 'Server'} className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 text-left text-xs text-muted hover:bg-hover hover:text-text">
-      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${dot}`} />
-      <span role="status" className={path ? 'sr-only' : ''}><span className="sr-only">Server: </span>{label}</span>
-      {path && <span className="truncate">{fileName(path)}</span>}
-    </button>
-  )
-}
-
-/**
- * In router mode, which model chat and coding send their requests to. Each
- * is listed with what the router is doing with it; picking one that is not
- * loaded loads it on the next request, and may unload another.
- */
-function ModelPicker(): React.JSX.Element | null {
-  const models = useServerStore((s) => (s.status?.phase === 'ready' ? (s.status.router?.models ?? null) : null))
-  const active = useServerStore((s) => servedModel(s.status, s.activeModel)?.id ?? '')
-  const setActiveModel = useServerStore((s) => s.setActiveModel)
-  const generation = models?.filter((m) => !m.embed) ?? null
-  if (!generation || generation.length === 0) return null
-  const label = (state: string): string => (state === 'loaded' ? '' : state === 'loading' ? ' (loading)' : state === 'failed' ? ' (failed)' : ' (not loaded)')
-  const shown = generation.some((m) => m.id === active) ? active : (generation.find((m) => m.state === 'loaded')?.id ?? generation[0]?.id ?? '')
-  return (
-    <select
-      aria-label="Model to send requests to"
-      value={shown}
-      onChange={(e) => setActiveModel(e.target.value)}
-      title="The model Chat and Work use. One that is not loaded is loaded on the next request."
-      className="w-full min-w-0 rounded-md border border-field bg-ink px-2 py-1 text-xs text-text"
-    >
-      {generation.map((m) => (
-        <option key={m.id} value={m.id}>
-          {m.id}
-          {label(m.state)}
-        </option>
-      ))}
-    </select>
   )
 }
