@@ -73,7 +73,12 @@ const bodyText = {
 }
 for (const [name, theme, text] of [['dark', dark, bodyText.dark], ['light', light, bodyText.light]] as const) {
   for (const page of [theme.ink!, theme.panel!]) {
-    for (const [what, colour, least] of [['body text', text, 4.5], ['muted', theme.muted!, 4.5], ['accent', theme.accent!, 4.5], ['field border', theme.field!, 3]] as const) {
+    for (const [what, colour, least] of [['body text', text, 4.5], ['text', theme.text!, 4.5], ['muted', theme.muted!, 4.5], ['accent', theme.accent!, 4.5], ['field border', theme.field!, 3]] as const) {
+      if (what !== 'field border') {
+        for (const surface of [theme.raised!, theme.hover!]) {
+          assert.ok(contrast(colour, surface) >= least, `${name}: ${what} ${colour} on ${surface} is ${contrast(colour, surface).toFixed(2)}:1`)
+        }
+      }
       assert.ok(contrast(colour, page) >= least, `${name}: ${what} ${colour} on ${page} is ${contrast(colour, page).toFixed(2)}:1`)
     }
   }

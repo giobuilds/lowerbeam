@@ -532,7 +532,8 @@ async function chat(session, check, web) {
     must(last.toolCalls?.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].argumentsJson.includes('[stubborn] what is new'), last)
   })
   await check('searches on Auto when a message needs it, and only then', async () => {
-    await page.click('Settings')
+    // The frame has Settings of its own; this is the conversation's.
+    await page.run(() => [...document.querySelectorAll('header button')].find((b) => b.textContent.trim() === 'Settings').click())
     await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === 'Auto').click())
     await waitFor('Auto', async () => (await page.call('chat.get', id)).tools.includes('web_search:auto'))
     await page.click('Hide settings')
