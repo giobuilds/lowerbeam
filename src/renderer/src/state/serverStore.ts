@@ -19,16 +19,32 @@ import type {
   VramPlanView
 } from '@shared/types.js'
 import { DEFAULT_LAUNCH_CONFIG } from '@shared/types.js'
-import { draftFromOffer, type SharedProfileOffer } from '@shared/sharedProfile.js'
+import { launchFromShared, type SharedProfile } from '@shared/sharedProfile.js'
 import { embeddingLaunch } from '@shared/embed.js'
 import { addLogLines } from '@shared/serverLog.js'
 import { servedModel } from '@shared/served.js'
 import { chooseNextQuant, nextQuantUp, repoOf, type QuantStep } from '@shared/nextQuant.js'
 
-/** Bumps when the selected model changes, so a slow shared-profile lookup cannot land on the next one. */
+/** Bumps when the selected model changes, so that a slow answer about one cannot land on the next. */
 let selectSeq = 0
 
 const MAX_RENDERED_LOGS = 2000
+
+let measuring: Promise<number | null> | null = null
+
+/**
+ * How fast the running model answers, in tokens a second. Whoever asks while it
+ * is being measured gets the same answer: two replies at once slow each other.
+ */
+export function measureSpeed(): Promise<number | null> {
+  measuring ??= window.llama.profiles
+    .confirm()
+    .catch(() => null)
+    .finally(() => {
+      measuring = null
+    })
+  return measuring
+}
 
 interface ServerState {
   status: ServerStatus | null
@@ -50,9 +66,9 @@ interface ServerState {
   profile: LaunchProfileView | null
   /** True while the draft still matches the profile that was applied. */
   profileApplied: boolean
-  /** A shared catalog row for this model, when this machine has no measurement of its own. */
-  shared: SharedProfileOffer | null
-  /** True while the draft is still the exact or close shared starting point. */
+  /** The shared profile the draft was taken from. */
+  shared: SharedProfile | null
+  /** True while the draft is still what that profile says. */
   sharedApplied: boolean
   /** Speed the shared profile published, and what a short run on this machine got. */
   sharedCheck: { said: number; got: number } | null
@@ -93,6 +109,8 @@ interface ServerState {
   runHealthCheck: () => Promise<void>
   selectModel: (modelPath: string) => Promise<void>
   forgetProfile: () => Promise<void>
+  /** Puts what a shared profile says in the draft, for the model that is chosen. */
+  takeShared: (profile: SharedProfile) => void
   pullLogs: () => Promise<void>
   setDraft: (patch: Partial<LaunchConfig>) => void
   start: () => Promise<void>
@@ -375,24 +393,15 @@ export const useServerStore = create<ServerState>((set, get) => ({
       return
     }
 
-    // The shared lookup can hash a large file. The projector decision runs with it.
-    const placementPromise = projector ? projectorPlacement(modelPath, projector, get().draft) : Promise.resolve(null)
-    const sharedPromise = window.llama.profiles.shared(modelPath).catch(() => null)
-    const [placement, shared] = await Promise.all([placementPromise, sharedPromise])
-    if (seq !== selectSeq) return
-    const launch = draftFromOffer(shared, modelPath, projector)
-    if (launch) {
-      set({ draft: launch, projectorChoice: null, shared, sharedApplied: true })
-    } else {
-      // Where the projector goes, when no profile says: on the GPU only if the
-      // model still has room there for the context coding runs need (#147).
-      set((s) => ({
-        draft: { ...s.draft, modelPath, mmprojPath: projector, mmprojOffload: placement?.onGpu ?? true, speculative: 'auto' },
-        projectorChoice: placement?.why ?? null,
-        shared,
-        sharedApplied: false
-      }))
-    }
+    // Where the projector goes, when no profile says: on the GPU only if the
+    // model still has room there for the context coding runs need (#147).
+    const placement = projector ? await projectorPlacement(modelPath, projector, get().draft) : null
+    // A shared profile picked while that was worked out says it itself.
+    if (seq !== selectSeq || get().shared) return
+    set((s) => ({
+      draft: { ...s.draft, modelPath, mmprojPath: projector, mmprojOffload: placement?.onGpu ?? true, speculative: 'auto' },
+      projectorChoice: placement?.why ?? null
+    }))
     void get().refreshPlan()
     void get().refreshFit()
   },
@@ -407,29 +416,15 @@ export const useServerStore = create<ServerState>((set, get) => ({
       return
     }
     if (get().draft.modelPath !== modelPath) return
-    // Forgetting the measurement lets a shared starting point come back.
+    set({ profile: null, profileApplied: false, shared: null, sharedApplied: false, sharedCheck: null })
+  },
+
+  takeShared(shared) {
+    const { modelPath } = get().draft
     const projector = get().models.find((m) => m.path === modelPath)?.projectorPath ?? null
-    let shared: SharedProfileOffer | null = null
-    try {
-      shared = await window.llama.profiles.shared(modelPath)
-    } catch {
-      shared = null
-    }
-    if (get().draft.modelPath !== modelPath) return
-    const launch = draftFromOffer(shared, modelPath, projector)
-    set((s) => ({
-      profile: null,
-      profileApplied: false,
-      shared,
-      sharedApplied: Boolean(launch),
-      sharedCheck: null,
-      projectorChoice: launch ? null : s.projectorChoice,
-      draft: launch ?? s.draft
-    }))
-    if (launch) {
-      void get().refreshPlan()
-      void get().refreshFit()
-    }
+    set({ draft: launchFromShared(shared, modelPath, projector), shared, sharedApplied: true, profileApplied: false, projectorChoice: null })
+    void get().refreshPlan()
+    void get().refreshFit()
   },
 
   setDraft(patch) {
@@ -702,20 +697,10 @@ export function subscribeToMain(): () => void {
     }
     if (nowReady && !wasReady && modelPath && !status.router) {
       const snap = store.getState()
-      // Only the launch that started from an exact or close shared profile is checked.
-      const said =
-        !status.adopted && snap.sharedApplied && snap.shared?.genTokPerSec != null
-          ? snap.shared.genTokPerSec
-          : null
+      // Only a launch as a shared profile has it is compared with what that says.
+      const said = !status.adopted && snap.sharedApplied && snap.shared ? snap.shared.speed : null
       void (async () => {
-        let got: number | null = null
-        if (said != null) {
-          try {
-            got = await window.llama.profiles.confirm()
-          } catch {
-            got = null
-          }
-        }
+        const got = said != null ? await measureSpeed() : null
         try {
           // The profile is written after /props returns, so give that write a moment.
           let profile = await window.llama.profiles.get(modelPath)

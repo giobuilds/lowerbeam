@@ -37,7 +37,7 @@ This page shows what we're working on and roughly in what order. Releases come o
 - When there's a match for your GPU and model, Lowerbeam uses it as a starting point, then confirms it with a quick run on your machine.
 - Your own measured settings always win over the shared ones.
 - Share your numbers through a pre-filled issue form. Nothing is sent automatically.
-- The shared database and the matching are not in the app since the move to Tauri. See *Shared GPU profiles* under Later.
+- The shared database and the matching were not in the app after the move to Tauri. See *Shared GPU profiles* under Later.
 - **GPU readout.** Live power, temperature and clock speed for AMD and NVIDIA cards, so you can see when a small card is throttling and why a run got slower.
 - **Network badge and offline switch.** A badge shows when Lowerbeam is reaching the internet and why, and one switch turns all of it off. Running locally should be easy to check, not just a claim.
 
@@ -59,7 +59,7 @@ This page shows what we're working on and roughly in what order. Releases come o
 
 ## Later
 
-- **Shared GPU profiles.** Publish the catalog planned for 0.19, and have Lowerbeam match your card and model against it. The app does not look anything up yet.
+- **Shared GPU profiles (landed on `main`).** A public list on GitHub of how models run on people's computers: processor, graphics card, memory, model, settings and speed, without names. *Use a matching profile* finds the computers most like yours, and *Share* adds yours after you have seen what is in it.
 - **Windows support.** First a trial run to check what works, then a proper port. *Edit and run* works in the trial, in a sandbox that is part of Windows 11.
 - **A simpler, more polished look.** A redesign of the whole app: fewer words and explanations on screen, icons where they say it better, and an easier switch between Chat and Coding. This comes before the app goes into any store.
 - **First-run setup (landed on `main`).** The first start opens a few short screens instead of an empty chat. They look at your graphics card, processor and memory and suggest a model that fits, which you can take or skip. Then they try the model and start it, so the last button opens a chat that is ready to answer.

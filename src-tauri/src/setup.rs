@@ -19,6 +19,8 @@ pub struct View {
     /// None where the system does not say.
     pub processor: Option<String>,
     pub ram_bytes: u64,
+    /// What a shared launch profile calls it.
+    pub system: &'static str,
 }
 
 /// `has_models` is asked only when it matters, and once: finding them reads the
@@ -35,6 +37,7 @@ pub fn view(settings: &SettingsStore, has_models: impl FnOnce() -> bool) -> View
         due,
         processor: crate::platform::processor::name().map(|name| tidy(&name)).filter(|name| !name.is_empty()),
         ram_bytes: crate::memory::total_ram_bytes(),
+        system: crate::platform::NAME,
     }
 }
 

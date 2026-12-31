@@ -26,3 +26,6 @@ pub mod shell;
 pub mod signals;
 #[cfg(test)]
 pub mod testing;
+
+/// What people call this system, for a launch profile they share.
+pub const NAME: &str = "Linux";

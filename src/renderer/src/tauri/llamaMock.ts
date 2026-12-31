@@ -45,7 +45,6 @@ import { DEFAULT_LOCAL_API } from '@shared/types.js'
 import type { ThemeChoice } from '@shared/theme.js'
 import { EMPTY_MEMORY_NOTES, normalizeMemoryNotes, type MemoryNotes } from '@shared/memoryNote.js'
 import type { NetworkView } from '@shared/network.js'
-import type { SharedProfileOffer } from '@shared/sharedProfile.js'
 import type {
   ApplyResult,
   ChangeSet,
@@ -91,7 +90,7 @@ const MISSING_BINARY: BinaryInfo = {
 
 const GRAPHICS: GraphicsView = { devices: [], shared: false, uses: 'graphics', test: null, testing: false }
 
-const SETUP: SetupView = { due: false, processor: null, ramBytes: 0 }
+const SETUP: SetupView = { due: false, processor: null, ramBytes: 0, system: 'Linux' }
 
 const DOCUMENTS: DocumentsView = { folder: null, documents: 0, reading: false, waiting: 0, missing: false, full: false, problems: [], moreProblems: 0 }
 
@@ -417,7 +416,7 @@ export function createLlamaMock(): LlamaGuiApi {
       get: async (_modelPath: string): Promise<LaunchProfileView | null> => canned(null),
       list: async (): Promise<LaunchProfileView[]> => canned([]),
       forget: async (_modelPath: string) => canned(null),
-      shared: async (_modelPath: string): Promise<SharedProfileOffer | null> => canned(null),
+      shared: async (): Promise<unknown> => canned({ profiles: [] }),
       confirm: async (): Promise<number | null> => canned(null)
     },
     app: {

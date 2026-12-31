@@ -180,18 +180,6 @@ pub fn parse_version(text: &str) -> String {
     "unknown".into()
 }
 
-/// The llama.cpp build number in a version string. Shared-profile matching
-/// compares it, and that is not ported yet (`profiles_shared` is a stub), so
-/// nothing calls it until then.
-#[allow(dead_code)]
-pub fn parse_build_number(version: &str) -> Option<i64> {
-    let lower = version.to_ascii_lowercase();
-    let idx = lower.find("build ")?;
-    let rest = &version[idx + 6..];
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    digits.parse().ok()
-}
-
 pub fn parse_flash_attn_style(help: &str) -> String {
     let lower = help.to_ascii_lowercase();
     if lower.contains("--flash-attn") && (lower.contains("on|off") || lower.contains("on | off") || lower.contains("[on|off")) {
@@ -373,7 +361,6 @@ mod tests {
         assert_eq!(devices[0].id, "ROCm0");
         assert_eq!(devices[0].total_mi_b, 8176.0);
         assert_eq!(parse_version("version: 0.6.0-dev (build 11429, commit d81235049)\n"), "0.6.0-dev (build 11429, commit d81235049)");
-        assert_eq!(parse_build_number("0.6.0-dev (build 11429, commit d81235049)"), Some(11429));
         let flags = parse_flags("  -c, --ctx-size N\n  --flash-attn [on|off|auto]\n");
         assert!(flags.iter().any(|f| f == "--ctx-size"));
         assert_eq!(parse_flash_attn_style("--flash-attn [on|off|auto]"), "value");

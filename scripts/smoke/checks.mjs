@@ -96,7 +96,14 @@ export function tone() {
   return sound
 }
 
-/** Stands in for the update feed, a SearXNG instance and an HTTP MCP server. */
+/** Someone with less memory than any computer that runs this has shared the test model. */
+const SHARED = {
+  processor: 'AMD Ryzen 5 5600', graphics: 'Test GPU', graphicsGb: null, memoryGb: 1, system: 'Linux', file: 'tiny.gguf', bytes: tinyModel().length, repo: 'someone/tiny-GGUF',
+  build: 11429, backend: 'Vulkan', gpuLayers: 3, context: 512, cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', flashAttn: true, parallel: 2, cpuMoeLayers: 0, images: null,
+  speculative: 'off', extraFlags: [], speed: 41.2
+}
+
+/** Stands in for the update feed, the shared profiles, a SearXNG instance and an HTTP MCP server. */
 export async function startWeb() {
   const web = { served: 0, called: 0 }
   const answer = (request) => {
@@ -109,6 +116,7 @@ export async function startWeb() {
     for await (const chunk of req) raw += chunk
     let body = {}
     if (req.url.startsWith('/feed')) body = { tag_name: 'v999.0.0' }
+    if (req.url.startsWith('/profiles')) body = { schema: 1, profiles: [SHARED, { file: '../not/a/profile' }] }
     if (req.url.includes('/search')) body = { results: [{ url: 'https://example.com/a', title: 'A', content: 'found it' }] }
     if (req.url.startsWith('/mcp')) {
       const request = JSON.parse(raw || '{}')
@@ -457,27 +465,15 @@ async function chat(session, check, web) {
       return messages.length === before + 2 && messages.at(-1).content && messages.at(-1)
     })
   }
-  if (session.opened) await check('fills in the form when a launch profile is shared', async () => {
-    // The window takes up the running model when it opens.
-    await page.run(() => void setTimeout(() => location.reload(), 0))
-    await delay(500)
-    await page.click('Server')
-    await page.shows('Share')
-    await page.click('Share')
-    const [url] = await waitFor('the browser', () => existsSync(session.opened) && readFileSync(session.opened, 'utf8').trim().split('\n'))
-    const form = new URL(url).searchParams
-    must(form.get('template') === 'measurement.yml' && form.get('model') === 'model' && /^tg [\d.]+ t\/s$/.test(form.get('speed')), url)
-    must(!url.includes('fake%2F'), `a folder is in it: ${url}`)
-    await page.click('Chat')
-  })
   if (session.opened) await check('fills in the form when an answer is reported', async () => {
+    const sent = () => (existsSync(session.opened) ? readFileSync(session.opened, 'utf8') : '')
     const report = async (include) => {
-      const before = readFileSync(session.opened, 'utf8').length
+      const before = sent().length
       await page.click('Report')
       await page.shows('Report this answer', 'Include the answer')
       if (include) await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.startsWith('Include the answer')).click())
       await page.click('Continue on GitHub')
-      const url = await waitFor('the browser', () => readFileSync(session.opened, 'utf8').slice(before).trim())
+      const url = await waitFor('the browser', () => sent().slice(before).trim())
       await waitFor('the window to close', () => page.run(() => !document.querySelector('[role="dialog"]')))
       return new URL(url).searchParams
     }
@@ -1117,7 +1113,7 @@ async function deleteEverything(session, check) {
 }
 
 /** From a model on this computer to a chat with it, on one whose graphics are part of its processor. */
-async function setUpAgain({ page }, check) {
+async function setUpAgain({ page, opened, root }, check) {
   const picked = (name) => waitFor(`${name} in the list`, () => page.run((wanted) => {
     const label = [...document.querySelectorAll('label')].find((one) => one.textContent.includes(wanted))
     label?.querySelector('input').click()
@@ -1149,6 +1145,35 @@ async function setUpAgain({ page }, check) {
     await page.shows('Hello from mock')
     await page.call('server.stop')
   })
+  await check('starts a model as someone with a computer like this one does', async () => {
+    const [model] = await page.call('models.list')
+    await page.call('profiles.forget', model.path)
+    await page.call('graphics.use', 'graphics')
+    await page.run(() => void setTimeout(() => location.reload(), 0))
+    await delay(500)
+    await page.click('Server')
+    await page.click('Use a matching profile')
+    await page.shows('Ryzen 5 5600', '41 tokens a second')
+    await picked('Ryzen 5 5600')
+    await page.shows('From a shared profile.')
+    await page.click('Launch')
+    await page.shows('30 tokens a second. The shared profile got 41.')
+    const { config } = await page.call('server.status')
+    must(config.parallel === 2 && config.cacheTypeK === 'q8_0' && config.contextSize === 512, JSON.stringify(config))
+  })
+  await check('shows what is shared of a launch profile, and fills in the form with it', async () => {
+    await page.click('Share')
+    await page.shows('Share this profile', 'This is all that is shared. It is posted on GitHub under your name there.', 'tiny.gguf', `${SHARED.bytes} bytes`, '30 tokens a second')
+    if (!opened) return page.click('Cancel')
+    must(!existsSync(opened), 'the browser opened before that was seen')
+    await page.click('Continue on GitHub')
+    const url = await waitFor('the browser', () => existsSync(opened) && readFileSync(opened, 'utf8').trim())
+    const form = new URL(url).searchParams
+    must(url.startsWith('https://github.com/giobuilds/lowerbeam-profiles/issues/new?') && form.get('template') === 'profile.yml', url)
+    must(/^Model: tiny\.gguf$/m.test(form.get('profile')) && /^Speed: 30 tokens a second$/m.test(form.get('profile')), url)
+    must(!form.get('profile').includes(root), `a folder is in it: ${url}`)
+  })
+  await page.call('server.stop')
 }
 
 /** Everything, in a data folder each. `moreChat` is what one system alone checks with a chat open. */

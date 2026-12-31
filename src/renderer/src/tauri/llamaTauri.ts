@@ -193,7 +193,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       get: (modelPath) => cmd('profiles', 'get', { modelPath }),
       list: () => cmd('profiles', 'list', {}),
       forget: (modelPath) => cmd('profiles', 'forget', { modelPath }),
-      shared: (modelPath) => cmd('profiles', 'shared', { modelPath }),
+      shared: () => cmd('profiles', 'shared', {}),
       confirm: () => cmd('profiles', 'confirm', {})
     },
     app: {

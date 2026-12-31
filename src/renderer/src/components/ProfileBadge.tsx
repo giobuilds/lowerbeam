@@ -1,6 +1,6 @@
-import { measurementUrl } from '@shared/measurement.js'
 import { comparisonLine } from '@shared/sharedProfile.js'
 import { useServerStore } from '../state/serverStore.js'
+import { ShareProfile } from './ShareProfile.js'
 
 const ago = (ts: number): string => {
   const mins = Math.floor((Date.now() - ts) / 60000)
@@ -24,17 +24,6 @@ export function ProfileBadge({ disabled }: { disabled: boolean }): React.JSX.Ele
   const forget = useServerStore((s) => s.forgetProfile)
   if (!profile) return null
 
-  const share = (): void => {
-    void (async () => {
-      // The speed is asked for when it is not known: only the model running now has one.
-      const { sharedCheck: check, status, binary, devices } = useServerStore.getState()
-      const running = status?.phase === 'ready' && status.config?.modelPath === profile.modelPath
-      const got = check?.got ?? (running ? await window.llama.profiles.confirm() : null)
-      const { version } = await window.llama.app.about()
-      await window.llama.reader.openExternal(measurementUrl(profile, got, { version, binary, device: devices[0] ?? null }))
-    })().catch((err: Error) => useServerStore.setState({ error: err.message }))
-  }
-
   return (
     <div className="rounded-md border border-emerald-900/70 bg-emerald-950/25 p-2.5">
       <div className="flex items-baseline justify-between gap-2">
@@ -42,14 +31,7 @@ export function ProfileBadge({ disabled }: { disabled: boolean }): React.JSX.Ele
           {applied ? 'Using settings that worked before' : 'Saved settings available'}
         </span>
         <span className="flex shrink-0 items-baseline gap-2">
-          <button
-            type="button"
-            onClick={share}
-            title="Opens a GitHub issue with these numbers filled in. Nothing is sent until you submit it."
-            className="text-[11px] text-muted hover:text-slate-200"
-          >
-            Share
-          </button>
+          <ShareProfile launch={profile} />
           <button
             type="button"
             onClick={() => void forget()}
