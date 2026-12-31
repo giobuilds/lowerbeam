@@ -1,7 +1,6 @@
 import type { ThemeChoice } from './theme.js'
 import type { MemoryNotes } from './memoryNote.js'
 import type { NetworkView } from './network.js'
-import type { SharedProfileOffer } from './sharedProfile.js'
 import type {
   ApplyOptions,
   ApplyResult,
@@ -227,7 +226,8 @@ export interface LlamaGuiApi {
     get: (modelPath: string) => Promise<LaunchProfileView | null>
     list: () => Promise<LaunchProfileView[]>
     forget: (modelPath: string) => Promise<null>
-    shared: (modelPath: string) => Promise<SharedProfileOffer | null>
+    /** The public list as GitHub has it. `readList` takes what this version knows from it. */
+    shared: () => Promise<unknown>
     confirm: () => Promise<number | null>
   }
   app: {

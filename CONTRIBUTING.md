@@ -16,11 +16,15 @@ a pull request.
   - the model and its quantisation;
   - the steps to reproduce it, what you expected and what happened instead;
   - the server log, if the problem involves the server.
-- **Share a measurement.** Real speed and VRAM figures from GPUs and models we
-  have not tested are especially valuable, because Lowerbeam's estimates are
-  calibrated against measured launches. Open an issue with your GPU and VRAM,
-  the model and quant, the context size, your launch settings, the tokens per
-  second you got and your Lowerbeam version.
+- **Share a profile.** Start a model and press *Share* on its launch profile, on
+  the Server panel. That adds how it runs on your computer to
+  [the public list](https://github.com/giobuilds/lowerbeam-profiles), which
+  Lowerbeam shows to people with a computer like yours.
+- **Share a measurement.** Figures from other programs, such as `llama-bench`,
+  and how much VRAM a launch really took help too, because Lowerbeam's estimates
+  are calibrated against them. Open an issue with your GPU and VRAM, the model
+  and quant, the context size, your launch settings, what you measured and your
+  Lowerbeam version.
 - **Improve the docs.** If something in the README was unclear or wrong for
   you, a fix is a great first pull request.
 - **Write code.** For anything bigger than a small fix, please open an issue

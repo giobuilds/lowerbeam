@@ -81,7 +81,7 @@ export function LaunchPanel(): React.JSX.Element {
       <ModelPicker disabled={live} />
 
       <ProfileBadge disabled={live} />
-      <SharedProfileNote />
+      <SharedProfileNote disabled={live} />
 
       {draft.mmprojPath && <ProjectorPlacement disabled={live} projectorMiB={plan?.projectorMiB ?? 0} />}
 

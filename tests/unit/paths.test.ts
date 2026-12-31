@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { fileName, folderOf, parentName, shortPath } from '@shared/paths.js'
 import { savedNote } from '@shared/chatFiles.js'
 import { modelIdOf } from '@shared/served.js'
-import { urlHidesPath } from '@shared/sharedProfile.js'
 
 let pass = 0
 const t = (name: string, fn: () => void) => { fn(); pass++; console.log('  ok', name) }
@@ -26,8 +25,6 @@ t('a backslash is part of a name on Linux', () => {
 t('what is shown of a path follows', () => {
   assert.equal(modelIdOf('C:\\models\\Qwen-Q4.gguf'), 'Qwen-Q4')
   assert.equal(savedNote('C:\\Users\\me\\Documents\\notes.md'), 'Saved to Documents')
-  assert.equal(urlHidesPath('https://example.com/?model=a.gguf', 'C:\\Users\\me\\a.gguf'), true)
-  assert.equal(urlHidesPath('https://example.com/?model=C:\\Users\\me\\a.gguf', 'C:\\Users\\me\\a.gguf'), false)
 })
 
 console.log(`\n${pass} assertions passed`)

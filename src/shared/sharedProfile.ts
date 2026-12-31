@@ -1,452 +1,247 @@
-import { z } from 'zod'
-import { folderOf } from './paths.js'
-import { KV_CACHE_TYPES, DEFAULT_LAUNCH_CONFIG, type KvCacheType, type LaunchConfig } from './types.js'
-
 /**
- * A public launch profile is only a starting point.
+ * Launch settings and speeds people share, kept in a public GitHub repository.
  *
- * The catalog is a signed list of JSON files. A match fills the launch form.
- * It is not saved as this machine's profile until a launch here reaches ready,
- * and a profile this machine already measured is never replaced by one.
+ * What *Share* sends is `profileText`, line by line what its window shows. A
+ * job in that repository reads those lines, once the maintainer has approved
+ * them, and adds them to the list without a name. The app reads the list back
+ * when someone asks for a matching profile, and takes nothing from it that is
+ * not one of the values below: no flags, no paths, no addresses.
  */
+import { z } from 'zod'
+import { fileName } from './paths.js'
+import { alreadyHere, STARTERS } from './starterModels.js'
+import { DEFAULT_LAUNCH_CONFIG, KV_CACHE_TYPES, type BinaryInfo, type GpuDevice, type GraphicsView, type LaunchConfig, type LaunchProfileView, type SetupView } from './types.js'
 
-export const SHARED_PROFILE_SCHEMA = 1
+const REPOSITORY = 'https://github.com/giobuilds/lowerbeam-profiles'
+export const PROFILES_PAGE = `${REPOSITORY}/blob/main/PROFILES.md`
 
-/** How far a llama.cpp build can be from the measured one before the form says so. */
-export const BUILD_DISTANCE = 500
+// The repository's own check, scripts/profile.mjs there, has the same limits.
+const NAME = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 .,+/@_-]{0,79}$/)
+const FILE = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9 ._+()-]{0,150}\.gguf$/i)
+const REPO = z.string().regex(/^[A-Za-z0-9][\w.-]{0,95}\/[A-Za-z0-9][\w.-]{0,95}$/)
+const FLAG = z.string().regex(/^--?[a-z][a-z0-9-]{0,39}$/i)
+const GB = z.number().int().min(1).max(4096)
 
-/** VRAM gap that still counts as the same class of card. */
-export const CLOSE_VRAM_MIB = 256
-
-const SHA256 = /^[a-f0-9]{64}$/
-const PCI_ID = /^0x[0-9a-f]{4}$/
-const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/
-
-/** A catalog file name: one path segment, never `..`. */
-export function safeProfileFileName(name: string): boolean {
-  return FILE_NAME.test(name) && !name.includes('..')
-}
-
-const sha256Schema = z.string().regex(SHA256)
-const fileNameSchema = z.string().regex(FILE_NAME).refine((name) => !name.includes('..'))
-
-export const sharedProfileSchema = z
-  .object({
-    schema: z.literal(SHARED_PROFILE_SCHEMA),
-    gpu: z
-      .object({
-        vendorId: z.string().regex(PCI_ID),
-        deviceId: z.string().regex(PCI_ID),
-        name: z.string().min(1).max(200),
-        vramMiB: z.number().int().min(0).max(1_000_000),
-        backend: z.enum(['vulkan', 'cpu']),
-        driver: z.string().max(200).optional()
-      })
-      .strict(),
-    model: z
-      .object({
-        sha256: sha256Schema,
-        file: z.string().min(1).max(300),
-        arch: z.string().min(1).max(80),
-        paramsB: z.number().positive().max(10_000),
-        quant: z.string().min(1).max(40),
-        bytes: z.number().int().nonnegative()
-      })
-      .strict(),
-    llamacpp: z
-      .object({
-        build: z.number().int().nonnegative(),
-        minBuild: z.number().int().nonnegative()
-      })
-      .strict(),
-    launch: z
-      .object({
-        fit: z.boolean(),
-        ctx: z.number().int().min(0).max(1 << 22).nullable(),
-        gpuLayers: z.number().int().min(0).max(9999).nullable(),
-        parallel: z.number().int().min(1).max(64).nullable(),
-        kvType: z.enum(KV_CACHE_TYPES).nullable(),
-        flashAttn: z.enum(['on', 'off']),
-        mmproj: z.enum(['gpu', 'cpu', 'off']),
-        spec: z.enum(['off', 'mtp', 'ngram', 'draft'])
-      })
-      .strict(),
-    measured: z
-      .object({
-        genTokPerSec: z.number().positive().nullable(),
-        promptTokPerSec: z.number().positive().nullable(),
-        peakVramMiB: z.number().int().nonnegative().nullable(),
-        contextGot: z.number().int().nonnegative().nullable(),
-        on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-        runs: z.number().int().positive()
-      })
-      .strict(),
-    source: z
-      .object({
-        kind: z.string().min(1).max(40),
-        ref: z.string().max(200),
-        reports: z.number().int().nonnegative(),
-        days: z.number().int().nonnegative()
-      })
-      .strict()
-  })
-  .strict()
+export const sharedProfileSchema = z.object({
+  processor: NAME.nullable(),
+  graphics: NAME.nullable(),
+  /** Null without a graphics card of its own: integrated graphics use the computer's memory. */
+  graphicsGb: GB.nullable(),
+  memoryGb: GB,
+  system: z.enum(['Windows', 'Linux']),
+  file: FILE,
+  bytes: z.number().int().positive().max(1e13),
+  /** Where it is on Hugging Face, when that is known. */
+  repo: REPO.nullable(),
+  /** The number of the llama.cpp build. */
+  build: z.number().int().positive().max(1e9).nullable(),
+  /** What it ran on: `CPU`, or how llama.cpp reached the graphics. */
+  backend: z.string().regex(/^[A-Za-z]{2,12}$/),
+  /** Null where llama.cpp chose them. */
+  gpuLayers: z.number().int().min(0).max(9999).nullable(),
+  context: z.number().int().positive().max(1 << 24).nullable(),
+  cacheTypeK: z.enum(KV_CACHE_TYPES),
+  cacheTypeV: z.enum(KV_CACHE_TYPES),
+  flashAttn: z.boolean(),
+  parallel: z.number().int().min(1).max(64),
+  /** Layers with their experts in ordinary memory. -1 is all of them. */
+  cpuMoeLayers: z.number().int().min(-1).max(9999),
+  /** Where images are read, when the model can read them. */
+  images: z.enum(['graphics', 'processor']).nullable(),
+  speculative: z.enum(['auto', 'off', 'mtp', 'ngram', 'draft']),
+  /** Only their names. */
+  extraFlags: z.array(FLAG).max(10),
+  /** Tokens a second. */
+  speed: z.number().positive().max(1e5)
+})
 
 export type SharedProfile = z.infer<typeof sharedProfileSchema>
 
-export const catalogIndexSchema = z
-  .object({
-    schema: z.literal(SHARED_PROFILE_SCHEMA),
-    files: z
-      .array(
-        z
-          .object({
-            name: fileNameSchema,
-            sha256: sha256Schema
-          })
-          .strict()
-      )
-      .max(200)
+/** A computer, as far as a profile says. */
+export type Computer = Pick<SharedProfile, 'processor' | 'graphics' | 'graphicsGb' | 'memoryGb' | 'system'>
+
+const MIB_A_GB = 1024
+
+/** A name without what drivers add: "AMD Radeon RX 6600 (RADV NAVI23)" is an RX 6600 on Windows too. */
+function tidy(name: string): string {
+  const plain = name.replace(/\([^)]*\)/g, ' ').replace(/[^A-Za-z0-9 .,+/@_-]/g, ' ').replace(/\s+/g, ' ').trim()
+  return plain.replace(/^[^A-Za-z0-9]+/, '').slice(0, 80).trim()
+}
+
+/** This computer. A card of its own counts over graphics that are part of the processor. */
+export function thisComputer(setup: SetupView, graphics: GraphicsView | null, devices: readonly GpuDevice[]): Computer {
+  const found = graphics?.devices ?? []
+  const partOfProcessor = (name: string): boolean => found.some((one) => one.name === name && one.integrated === true)
+  const cards = graphics?.shared ? [] : devices.filter((device) => !partOfProcessor(device.name))
+  const names = cards.length > 0 ? cards.map((card) => card.name) : found.map((one) => one.name)
+  const cardMiB = cards.reduce((sum, card) => sum + card.totalMiB, 0)
+  return {
+    processor: (setup.processor && tidy(setup.processor)) || null,
+    graphics: tidy(names.map(tidy).join(' + ')) || null,
+    graphicsGb: Math.round(cardMiB / MIB_A_GB) || null,
+    // A little less than what is installed is what a system reports.
+    memoryGb: Math.ceil(setup.ramBytes / MIB_A_GB ** 3),
+    system: setup.system
+  }
+}
+
+/** What *Share* would send of a launch that worked, or why it cannot be sent. */
+export function profileToShare(
+  launch: LaunchProfileView,
+  about: { computer: Computer; bytes: number; repo: string | null; binary: BinaryInfo; device: GpuDevice | null; speed: number }
+): { profile: SharedProfile } | { problem: string } {
+  const { config } = launch
+  const { binary, device } = about
+  const onProcessor = !device || (!config.autoFit && config.gpuLayers === 0)
+  const file = fileName(launch.modelPath)
+  const context = config.autoFit || config.contextSize <= 0 ? launch.actualContext : config.contextSize
+  const parsed = sharedProfileSchema.safeParse({
+    ...about.computer,
+    file,
+    bytes: about.bytes,
+    repo: about.repo ?? alreadyHere({ file, bytes: about.bytes }, STARTERS.map((one) => ({ fileName: one.file, fileSize: one.bytes, repo: one.repo })))?.repo ?? null,
+    build: Number(/\bbuild:? (\d+)/i.exec(binary.version)?.[1] ?? /\bb(\d{3,})\b/.exec(binary.version)?.[1]) || null,
+    backend: onProcessor ? 'CPU' : (/^[a-z]+/i.exec(device.id)?.[0] ?? 'GPU'),
+    gpuLayers: config.autoFit ? null : onProcessor ? 0 : config.gpuLayers,
+    context: context || null,
+    cacheTypeK: config.cacheTypeK,
+    cacheTypeV: config.cacheTypeV,
+    flashAttn: config.flashAttn,
+    parallel: config.parallel,
+    cpuMoeLayers: config.cpuMoeLayers,
+    images: config.mmprojPath ? (config.mmprojOffload === false || onProcessor ? 'processor' : 'graphics') : null,
+    speculative: config.speculative ?? 'auto',
+    extraFlags: flagNames(config.extraArgs, binary),
+    speed: Number(about.speed.toFixed(1))
   })
-  .strict()
-
-export type CatalogIndex = z.infer<typeof catalogIndexSchema>
-
-export const CATALOG_INDEX_URL = 'https://raw.githubusercontent.com/giobuilds/lowerbeam-profiles/main/index.json'
-
-const CATALOG_PREFIX = '/giobuilds/lowerbeam-profiles/main/'
-
-/** The only host a catalog fetch may use. File names from the index are appended, not trusted as URLs. */
-export function catalogUrlAllowed(url: string): boolean {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    return false
-  }
-  if (parsed.protocol !== 'https:') return false
-  if (parsed.hostname !== 'raw.githubusercontent.com') return false
-  if (parsed.username !== '' || parsed.password !== '' || parsed.port !== '') return false
-  if (parsed.search !== '' || parsed.hash !== '') return false
-  if (!parsed.pathname.startsWith(CATALOG_PREFIX)) return false
-  if (parsed.pathname.includes('..') || parsed.pathname.includes('//') || parsed.pathname.includes('\\')) return false
-  const rest = parsed.pathname.slice(CATALOG_PREFIX.length)
-  return safeProfileFileName(rest)
+  if (parsed.success) return { profile: parsed.data }
+  const where = parsed.error.issues[0]?.path[0]
+  return { problem: where === 'file' ? 'The name of this model file has characters the list does not take.' : `The list does not take this one (${String(where)}).` }
 }
 
-export function catalogFileUrl(name: string): string | null {
-  if (!safeProfileFileName(name)) return null
-  const url = `https://raw.githubusercontent.com${CATALOG_PREFIX}${name}`
-  return catalogUrlAllowed(url) ? url : null
+/** A value can start with a dash as well, so only what llama.cpp itself lists counts as a flag. */
+function flagNames(args: string, binary: BinaryInfo): string[] {
+  const known = new Set([...binary.flags, ...binary.flagDocs.flatMap((doc) => doc.names.split(/[,\s]+/))])
+  const names = args.split(/\s+/).map((arg) => arg.split('=')[0]!)
+  return [...new Set(names)].filter((name) => FLAG.safeParse(name).success && known.has(name)).slice(0, 10)
 }
 
-export function parseCatalogIndex(body: Uint8Array): CatalogIndex | null {
-  try {
-    const json: unknown = JSON.parse(new TextDecoder().decode(body))
-    const parsed = catalogIndexSchema.safeParse(json)
-    return parsed.success ? parsed.data : null
-  } catch {
-    return null
-  }
+/** What a profile says, as *Share* shows and sends it. */
+export function profileLines(profile: SharedProfile): [string, string][] {
+  const lines: [string, string | null][] = [
+    ['Processor', profile.processor],
+    ['Graphics', profile.graphics ?? 'none'],
+    ['Graphics memory', profile.graphicsGb ? `${profile.graphicsGb} GB` : null],
+    ['Memory', `${profile.memoryGb} GB`],
+    ['System', profile.system],
+    ['Model', profile.file],
+    ['Model size', `${profile.bytes} bytes`],
+    ['From', profile.repo],
+    ['llama.cpp build', profile.build ? String(profile.build) : null],
+    ['Runs on', profile.backend],
+    ['GPU layers', profile.gpuLayers === null ? 'chosen by llama.cpp' : String(profile.gpuLayers)],
+    ['Context', profile.context ? `${profile.context} tokens` : null],
+    ['KV cache', `${profile.cacheTypeK} / ${profile.cacheTypeV}`],
+    ['Flash attention', profile.flashAttn ? 'on' : 'off'],
+    ['Parallel chats', String(profile.parallel)],
+    ['MoE layers on the CPU', profile.cpuMoeLayers ? (profile.cpuMoeLayers === -1 ? 'all' : String(profile.cpuMoeLayers)) : null],
+    ['Images read by', profile.images],
+    ['Speculative decoding', profile.speculative],
+    ['Extra flags', profile.extraFlags.join(' ') || null],
+    ['Speed', `${profile.speed} tokens a second`]
+  ]
+  return lines.filter((line): line is [string, string] => line[1] !== null)
 }
 
-export interface MatchMachine {
-  vendorId: string | null
-  deviceId: string | null
-  vramMiB: number
-  /** Null when this binary is CUDA, ROCm, or anything the catalog does not describe. */
-  backend: 'vulkan' | 'cpu' | null
-  build: number | null
-  driver: string | null
+/** The form in the public repository, filled in. Its field ids are those of `profile.yml` there. */
+export function shareUrl(profile: SharedProfile): string {
+  const text = profileLines(profile).map(([name, value]) => `${name}: ${value}`).join('\n')
+  return `${REPOSITORY}/issues/new?${new URLSearchParams({ template: 'profile.yml', title: modelTitle(profile.file), profile: text })}`
 }
 
-export interface MatchModel {
-  sha256: string | null
-  arch: string | null
-  quant: string | null
-  paramsB: number | null
-}
-
-export interface SharedMatch {
-  kind: 'exact' | 'close' | 'loose'
-  profile: SharedProfile
-  buildWarning: string | null
-  driverNote: string | null
-}
-
-/** What the Server panel shows, and the profile it may turn into a launch. */
-export interface SharedProfileOffer {
-  kind: SharedMatch['kind']
-  summary: string
-  buildWarning: string | null
-  driverNote: string | null
-  profile: SharedProfile
-  genTokPerSec: number | null
+/** What the list holds that this version can read. The rest may be from a newer one. */
+export function readList(body: unknown): SharedProfile[] {
+  const rows = (body as { profiles?: unknown } | null)?.profiles
+  if (!Array.isArray(rows)) return []
+  return rows.flatMap((row) => {
+    const parsed = sharedProfileSchema.safeParse(row)
+    return parsed.success ? [parsed.data] : []
+  })
 }
 
 /**
- * Backend the catalog can name.
- * The managed build's own label wins when that binary is selected. Otherwise
- * a Vulkan device id is vulkan, no device is cpu, and CUDA or ROCm is no match.
+ * The profiles that can be expected to work here, from the computer most like
+ * this one: for one model file, or the best of each. Newer ones are at the end
+ * of the list, and go first among equals.
  */
-export function matchBackend(input: {
-  managedBackend: 'vulkan' | 'cpu' | null
-  deviceIds: readonly string[]
-}): 'vulkan' | 'cpu' | null {
-  if (input.managedBackend === 'vulkan' || input.managedBackend === 'cpu') return input.managedBackend
-  if (input.deviceIds.length === 0) return 'cpu'
-  const id = input.deviceIds[0] ?? ''
-  if (/^vulkan/i.test(id)) return 'vulkan'
-  return null
+export function matching(list: readonly SharedProfile[], here: Computer, model?: { fileName: string; fileSize: number }, most = 3): SharedProfile[] {
+  const near = list
+    .filter((one) => (model ? alreadyHere(one, [model]) : one.repo) && worksOn(one, here))
+    .reverse()
+    .sort((a, b) => distance(a, here) - distance(b, here))
+  const best = model ? near : near.filter((one, i) => near.findIndex((other) => other.file === one.file && other.bytes === one.bytes) === i)
+  return best.slice(0, most)
 }
 
-/** The sensor's VRAM when it has one, else the llama.cpp device, else nothing to compare. */
-export function matchVram(sensorMiB: number | null, deviceMiB: number | null): number {
-  if (sensorMiB !== null && sensorMiB > 0) return sensorMiB
-  if (deviceMiB !== null && deviceMiB > 0) return deviceMiB
-  return 0
-}
-
-export function vramBucket(vramMiB: number): number {
-  return Math.round(vramMiB / 2048)
-}
-
-/**
- * Hash a model file only when some catalog row claims this name and size.
- * The sha256 is what an exact or close match needs, and a full read of a
- * multi-gigabyte GGUF is not worth doing for a file the catalog never named.
- */
-export function shouldHashModel(rows: readonly SharedProfile[], fileName: string, bytes: number): boolean {
-  return rows.some((row) => row.model.file === fileName && row.model.bytes === bytes)
-}
-
-function sameCard(profile: SharedProfile, machine: MatchMachine): boolean {
-  return (
-    machine.vendorId !== null &&
-    machine.deviceId !== null &&
-    profile.gpu.vendorId === machine.vendorId &&
-    profile.gpu.deviceId === machine.deviceId
-  )
-}
-
-function sameFile(profile: SharedProfile, model: MatchModel): boolean {
-  return model.sha256 !== null && profile.model.sha256 === model.sha256
-}
-
-function paramsNear(profileB: number, modelB: number): boolean {
-  const scale = Math.max(Math.abs(profileB), Math.abs(modelB))
-  if (scale === 0) return false
-  return Math.abs(profileB - modelB) / scale <= 0.1
-}
-
-function looseRow(profile: SharedProfile, machine: MatchMachine, model: MatchModel): boolean {
-  if (vramBucket(profile.gpu.vramMiB) !== vramBucket(machine.vramMiB)) return false
-  if (!model.arch || profile.model.arch !== model.arch) return false
-  if (!model.quant || profile.model.quant !== model.quant) return false
-  if (model.paramsB === null) return false
-  return paramsNear(profile.model.paramsB, model.paramsB)
-}
-
-function driverMajor(driver: string | null | undefined): string | null {
-  if (!driver) return null
-  return /(\d+)/.exec(driver)?.[1] ?? null
-}
-
-function buildWarning(profile: SharedProfile, machineBuild: number | null): string | null {
-  if (machineBuild === null) return null
-  if (Math.abs(machineBuild - profile.llamacpp.build) > BUILD_DISTANCE) {
-    return `This profile was measured on llama.cpp build ${profile.llamacpp.build}. This machine is build ${machineBuild}.`
+/** Settings that fit a computer with less memory than this one fit here. A far larger card would be wasted on them. */
+function worksOn(one: SharedProfile, here: Computer): boolean {
+  if (here.graphicsGb === null) {
+    const without = one.backend === 'CPU' || (one.graphicsGb === null && here.graphics !== null)
+    return without && one.memoryGb <= here.memoryGb
   }
-  if (machineBuild < profile.llamacpp.minBuild) {
-    return `This profile asks for llama.cpp build ${profile.llamacpp.minBuild} or newer. This machine is build ${machineBuild}.`
-  }
-  return null
+  if (one.backend === 'CPU' || one.graphicsGb === null) return false
+  if (one.graphicsGb > here.graphicsGb || one.graphicsGb * 2 < here.graphicsGb) return false
+  const allOnCard = one.cpuMoeLayers === 0 && one.bytes / 1024 ** 3 + 1 < one.graphicsGb
+  return allOnCard || one.memoryGb <= here.memoryGb
 }
 
-function driverNote(profileDriver: string | undefined, machineDriver: string | null): string | null {
-  const published = driverMajor(profileDriver)
-  const here = driverMajor(machineDriver)
-  if (!published || !here || published === here || !profileDriver || !machineDriver) return null
-  return `Measured with driver ${profileDriver}. This machine reports ${machineDriver}.`
+const same = (a: string | null, b: string | null): boolean => a !== null && a.toLowerCase() === b?.toLowerCase()
+
+/** The graphics decide most, then the processor, then the memory. */
+function distance(one: SharedProfile, here: Computer): number {
+  // Some cards are sold with more than one size of memory.
+  const graphics = (same(one.graphics, here.graphics) ? 0 : 1000) + 10 * Math.abs((one.graphicsGb ?? 0) - (here.graphicsGb ?? 0))
+  const processor = same(one.processor, here.processor) ? 0 : 100
+  return graphics + processor + Math.min(99, Math.abs(one.memoryGb - here.memoryGb))
 }
 
-function summaryFor(kind: SharedMatch['kind']): string {
-  if (kind === 'exact') return 'Starting from a shared profile for this GPU and model.'
-  if (kind === 'close') return 'Close match: a shared profile for a card with similar VRAM. It is only a starting point.'
-  return 'A suggestion only. A shared profile for this kind of card and model is not applied.'
+/** Whether the speed someone else got says much about this computer. */
+export const sameGraphics = (one: SharedProfile, here: Computer): boolean => same(one.graphics, here.graphics)
+
+/** "Ryzen 7 5700X · RX 6600 8 GB · 32 GB" */
+export function computerTitle(one: Computer): string {
+  const short = (name: string): string => name.replace(/^\d+th Gen /, '').replace(/\b(AMD|Intel|NVIDIA|GeForce|Radeon(?= RX)) /g, '')
+  const graphics = one.graphics && [short(one.graphics), one.graphicsGb && `${one.graphicsGb} GB`].filter(Boolean).join(' ')
+  return [one.processor && short(one.processor), graphics, `${one.memoryGb} GB`].filter(Boolean).join(' · ')
 }
 
-/**
- * Strictest match in the catalog, first row winning inside a tier.
- * Exact and close need the model sha256. Loose is a label, not a launch.
- */
-export function matchShared(
-  rows: readonly SharedProfile[],
-  machine: MatchMachine,
-  model: MatchModel
-): SharedMatch | null {
-  if (machine.backend === null) return null
-  const sameBackend = rows.filter((row) => row.gpu.backend === machine.backend)
-  const exact = sameBackend.find((row) => sameCard(row, machine) && sameFile(row, model))
-  const close = exact
-    ? undefined
-    : sameBackend.find(
-        (row) => Math.abs(row.gpu.vramMiB - machine.vramMiB) <= CLOSE_VRAM_MIB && sameFile(row, model)
-      )
-  const loose = exact || close ? undefined : sameBackend.find((row) => looseRow(row, machine, model))
-  const hit = exact ?? close ?? loose
-  if (!hit) return null
-  const kind: SharedMatch['kind'] = exact ? 'exact' : close ? 'close' : 'loose'
+/** The name the setup gives a model, or that of its file. */
+export function modelTitle(file: string): string {
+  return STARTERS.find((one) => one.file === file)?.name ?? file.replace(/\.gguf$/i, '')
+}
+
+/** "41 tokens a second" */
+export const tokensASecond = (speed: number): string => `${speed < 10 ? Number(speed.toFixed(1)) : Math.round(speed)} tokens a second`
+
+/** The launch a profile describes, for a file here. What it does not say stays as the app has it. */
+export function launchFromShared(one: SharedProfile, modelPath: string, projectorPath: string | null): LaunchConfig {
   return {
-    kind,
-    profile: hit,
-    buildWarning: buildWarning(hit, machine.build),
-    driverNote: driverNote(hit.gpu.driver, machine.driver)
-  }
-}
-
-/** A measured profile on this machine hides the shared one completely. */
-export function sharedOffer(hasLocal: boolean, match: SharedMatch | null): SharedProfileOffer | null {
-  if (hasLocal || !match) return null
-  return {
-    kind: match.kind,
-    summary: summaryFor(match.kind),
-    buildWarning: match.buildWarning,
-    driverNote: match.driverNote,
-    profile: match.profile,
-    genTokPerSec: match.profile.measured.genTokPerSec
-  }
-}
-
-function clampInt(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, Math.trunc(value)))
-}
-
-/**
- * Launch settings from a shared profile.
- * `--fit` only adjusts flags that were left unset, so a fit profile does not
- * also write a context or a layer count. A loose match must not call this.
- */
-export function launchFromShared(
-  profile: SharedProfile,
-  modelPath: string,
-  projectorPath: string | null
-): LaunchConfig {
-  const launch = profile.launch
-  const config: LaunchConfig = {
     ...DEFAULT_LAUNCH_CONFIG,
     modelPath,
+    autoFit: one.gpuLayers === null,
+    ...(one.gpuLayers !== null && { gpuLayers: one.gpuLayers, contextSize: one.context ?? DEFAULT_LAUNCH_CONFIG.contextSize }),
+    cacheTypeK: one.cacheTypeK,
+    cacheTypeV: one.cacheTypeV,
+    flashAttn: one.flashAttn,
+    parallel: one.parallel,
+    cpuMoeLayers: one.cpuMoeLayers,
     mmprojPath: projectorPath,
-    flashAttn: launch.flashAttn === 'on',
-    speculative: launch.spec
+    mmprojOffload: one.images !== 'processor',
+    // A draft model is a second file, and which one is not in a profile.
+    speculative: one.speculative === 'draft' ? 'auto' : one.speculative
   }
-  if (launch.fit) {
-    config.autoFit = true
-  } else {
-    config.autoFit = false
-    if (launch.ctx !== null) config.contextSize = clampInt(launch.ctx, 0, 1 << 22)
-    if (launch.gpuLayers !== null) config.gpuLayers = clampInt(launch.gpuLayers, 0, 9999)
-  }
-  if (launch.parallel !== null) config.parallel = clampInt(launch.parallel, 1, 64)
-  if (launch.kvType !== null) {
-    const kv: KvCacheType = launch.kvType
-    config.cacheTypeK = kv
-    config.cacheTypeV = kv
-  }
-  if (launch.mmproj === 'off') {
-    config.mmprojPath = null
-    config.mmprojOffload = false
-  } else if (launch.mmproj === 'cpu') {
-    config.mmprojOffload = false
-  } else {
-    config.mmprojOffload = true
-  }
-  return config
-}
-
-/** Exact and close fill the form. A suggestion does not. */
-export function draftFromOffer(
-  offer: SharedProfileOffer | null,
-  modelPath: string,
-  projectorPath: string | null
-): LaunchConfig | null {
-  if (!offer || offer.kind === 'loose') return null
-  return launchFromShared(offer.profile, modelPath, projectorPath)
-}
-
-export function formatTokPerSec(value: number): string {
-  if (!Number.isFinite(value)) return '0'
-  const rounded = Math.round(value * 10) / 10
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
 }
 
 export function comparisonLine(said: number, got: number): string {
-  return `Shared profile says ${formatTokPerSec(said)} tok/s. This machine got ${formatTokPerSec(got)}.`
-}
-
-const ISSUE_FORM = 'https://github.com/giobuilds/lowerbeam/issues/new'
-const FIELD_MAX = 500
-
-function clip(value: string): string {
-  return Array.from(value.replace(/\u0000/g, '')).slice(0, FIELD_MAX).join('')
-}
-
-/** The measurement issue, with the form fields filled in. The caller reviews it before submitting. */
-export function measurementIssueUrl(fields: {
-  version: string
-  gpu: string
-  llamacpp: string
-  model: string
-  context: string
-  settings: string
-  speed: string
-  vram: string
-  notes: string
-}): string {
-  const params = new URLSearchParams()
-  params.set('template', 'measurement.yml')
-  const keys = ['version', 'gpu', 'llamacpp', 'model', 'context', 'settings', 'speed', 'vram', 'notes'] as const
-  for (const key of keys) params.set(key, clip(fields[key]))
-  return `${ISSUE_FORM}?${params.toString()}`
-}
-
-/** True when the directory of a model path is not in the URL. The file name may be. */
-export function urlHidesPath(url: string, modelPath: string): boolean {
-  const folder = folderOf(modelPath)
-  return folder === '' || !url.includes(folder)
-}
-
-export function describeGpu(input: {
-  name: string | null
-  vramMiB: number
-  vendorId: string | null
-  deviceId: string | null
-}): string {
-  const name = input.name && input.name.trim() !== '' ? input.name.trim() : 'GPU'
-  const ids = input.vendorId && input.deviceId ? `, ${input.vendorId}:${input.deviceId}` : ''
-  return `${name}, ${input.vramMiB} MiB${ids}`
-}
-
-export function describeLlama(version: string, backend: 'vulkan' | 'cpu' | null): string {
-  const where = backend === 'vulkan' ? 'Vulkan' : backend === 'cpu' ? 'CPU' : 'this build'
-  return `${version} (${where})`
-}
-
-export function describeSpeed(tokPerSec: number | null): string {
-  if (tokPerSec === null || !Number.isFinite(tokPerSec) || tokPerSec <= 0) return 'Measured in Lowerbeam'
-  return `${formatTokPerSec(tokPerSec)} tok/s generation`
-}
-
-/** Launch knobs for the form. Paths are left out: a projector is only where it ran. */
-export function describeLaunch(config: Omit<LaunchConfig, 'modelPath'>): string {
-  const parts = [
-    config.autoFit ? 'fit on' : `${config.gpuLayers} GPU layers`,
-    `context ${config.contextSize}`,
-    `KV ${config.cacheTypeK}/${config.cacheTypeV}`,
-    config.flashAttn ? 'flash attention on' : 'flash attention off',
-    `parallel ${config.parallel}`
-  ]
-  if (config.mmprojPath) parts.push(config.mmprojOffload === false ? 'projector on CPU' : 'projector on GPU')
-  if (config.speculative && config.speculative !== 'off') parts.push(`speculative ${config.speculative}`)
-  return parts.join(', ')
+  return `${tokensASecond(got)}. The shared profile got ${tokensASecond(said).replace(/ tokens.*/, '')}.`
 }

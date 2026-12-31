@@ -331,6 +331,7 @@ class Session extends shared.Session {
       PATH: `${dirname(process.execPath)};${process.env.PATH}`,
       LOWERBEAM_DATA_DIR: session.data,
       LOWERBEAM_UPDATE_URL: `${web.url}/feed`,
+      LOWERBEAM_PROFILES_URL: `${web.url}/profiles`,
       LOWERBEAM_TEST_MICROPHONE: join(session.root, 'said.raw'),
       FAKE_LOAD_MS: '200'
     }

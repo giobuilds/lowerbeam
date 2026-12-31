@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import type { DownloadJob, GraphicsView, HfFile, ModelEntryView, ServerStatus } from '../../src/shared/types.js'
+import type { SharedProfile } from '../../src/shared/sharedProfile.js'
+import type { DownloadJob, GraphicsView, HfFile, LaunchProfileView, ModelEntryView, ServerStatus } from '../../src/shared/types.js'
 import { starters } from '../../src/shared/starterModels.js'
 import { createLlamaMock } from '../../src/renderer/src/tauri/llamaMock.js'
 
@@ -13,7 +14,7 @@ const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 5))
 // ---- an app with nothing behind it: what it is asked is written down
 const llama = createLlamaMock()
 Object.assign(globalThis, { window: { llama } })
-const { useSetupStore, computerOf, modelsHere } = await import('../../src/renderer/src/state/setupStore.js')
+const { useSetupStore, choiceOf, computerOf, modelsHere } = await import('../../src/renderer/src/state/setupStore.js')
 const { useDownloadStore } = await import('../../src/renderer/src/state/downloadStore.js')
 const { useServerStore } = await import('../../src/renderer/src/state/serverStore.js')
 
@@ -155,6 +156,32 @@ assert.deepEqual([setup().stage, setup().error, asked.includes('done')], ['start
 ok('a model that does not start says why')
 
 begin()
+const shared = {
+  processor: null, graphics: null, graphicsGb: null, memoryGb: 8, system: 'Linux', file: 'Other-7B-Q4_0.gguf', bytes: 9, repo: 'someone/Other-GGUF', build: 1, backend: 'CPU',
+  gpuLayers: 0, context: 8192, cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', flashAttn: true, parallel: 1, cpuMoeLayers: 0, images: null, speculative: 'auto', extraFlags: [], speed: 5
+} as const satisfies SharedProfile
+llama.downloads.files = async () => [{ path: `Q4_0/${shared.file}`, size: shared.bytes }] as HfFile[]
+setup().choose(choiceOf(shared))
+run = setup().run()
+await settle()
+assert.deepEqual(asked, [`download Q4_0/${shared.file}`])
+library = [model(shared.file, shared.bytes)]
+job(jobs[0]!.id, { state: 'done', modelPath: library[0]!.path })
+job(jobs[1]!.id, { state: 'done' })
+await run
+assert.equal(setup().stage, 'passed')
+const { draft } = useServerStore.getState()
+assert.deepEqual([draft.modelPath, draft.autoFit, draft.gpuLayers, draft.contextSize, draft.cacheTypeK, draft.parallel], [library[0]!.path, false, 0, 8192, 'q8_0', 1])
+ok('a shared profile is downloaded from where it says, also out of a folder, and started with its settings')
+
+llama.profiles.get = async (modelPath) => ({ modelPath, config: { ...draft, contextSize: 2048 } }) as unknown as LaunchProfileView
+useServerStore.setState((s) => ({ draft: { ...s.draft, modelPath: '' } }))
+await setup().run()
+assert.deepEqual([setup().stage, useServerStore.getState().draft.contextSize], ['passed', 2048])
+ok('settings that worked on this computer go before shared ones')
+llama.profiles.get = async () => null
+
+begin()
 llama.downloads.files = async () => []
 await setup().run()
 assert.match(setup().error ?? '', /no longer on Hugging Face/)
@@ -162,7 +189,7 @@ ok('so does one that is gone from Hugging Face')
 
 console.log('the computer, and the models it has')
 const GIB = 1024 ** 3
-const view = { due: true, processor: null, ramBytes: 16 * GIB }
+const view = { due: true, processor: null, ramBytes: 16 * GIB, system: 'Linux' as const }
 assert.deepEqual(computerOf(view, false, [{ totalMiB: 2048 }, { totalMiB: 8176 }]), { cardMiB: 8176, ramMiB: 16384 })
 assert.deepEqual(computerOf(view, true, [{ totalMiB: 8000 }]), { cardMiB: null, ramMiB: 16384 })
 ok('memory that integrated graphics share is not counted twice')

@@ -1,9 +1,10 @@
 import { create, type StoreApi } from 'zustand'
 import type { DownloadJob, ModelEntryView, RunsOn, SetupView } from '@shared/types.js'
+import { modelTitle, type SharedProfile } from '@shared/sharedProfile.js'
 import { alreadyHere, canHold, starters, type Computer, type Offer } from '@shared/starterModels.js'
 import { useDownloadStore } from './downloadStore.js'
 import { useGraphicsStore } from './graphicsStore.js'
-import { useServerStore } from './serverStore.js'
+import { measureSpeed, useServerStore } from './serverStore.js'
 
 export const STEPS = ['welcome', 'computer', 'model', 'test', 'ready'] as const
 export type Step = (typeof STEPS)[number]
@@ -11,10 +12,17 @@ export type Step = (typeof STEPS)[number]
 /** What the test page is doing. `compare` only happens where graphics are part of the processor. */
 export type Stage = 'idle' | 'download' | 'compare' | 'start' | 'passed'
 
-/** One to download, or a file that is already on this computer. */
-export type Choice = { kind: 'offer'; offer: Offer } | { kind: 'mine'; model: ModelEntryView }
+/** One to download, also as someone else runs it, or a file that is already on this computer. */
+export type Choice = { kind: 'offer'; offer: Offer; shared?: SharedProfile } | { kind: 'mine'; model: ModelEntryView }
 
-export const pickId = (pick: Choice): string => (pick.kind === 'offer' ? pick.offer.file : pick.model.path)
+/** The model of a shared profile, as something to download. */
+export const choiceOf = (shared: SharedProfile): Choice => ({
+  kind: 'offer',
+  offer: { name: modelTitle(shared.file), repo: shared.repo ?? '', file: shared.file, bytes: shared.bytes, imageBytes: 0, why: '' },
+  shared
+})
+
+export const pickId = (pick: Choice): string => (pick.kind === 'mine' ? pick.model.path : pick.shared ? `shared ${JSON.stringify(pick.shared)}` : pick.offer.file)
 export const pickName = (pick: Choice): string => (pick.kind === 'offer' ? pick.offer.name : pick.model.name || pick.model.fileName)
 
 interface SetupState {
@@ -100,9 +108,11 @@ export const useSetupStore = create<SetupState>((set, get) => ({
       go({})
       await useServerStore.getState().selectModel(path)
       const runsOn = await compared(path, () => go({ stage: 'compare' }))
+      // What worked on this computer before counts more than what worked on another.
+      if (pick.kind === 'offer' && pick.shared && !useServerStore.getState().profile) useServerStore.getState().takeShared(pick.shared)
       go({ stage: 'start', runsOn })
       await started()
-      const speed = await window.llama.profiles.confirm().catch(() => null)
+      const speed = await measureSpeed()
       go({ stage: 'passed', speed })
       void window.llama.setup.done().catch(() => {})
     } catch (err) {
@@ -157,9 +167,12 @@ function found<S, T>(store: Watched<S>, look: (state: S) => T | null | undefined
 }
 type Watched<S> = { getState: StoreApi<S>['getState']; subscribe: (listener: (state: S) => void) => () => void }
 
+/** A repository can keep its files in folders. */
+const isFile = (path: string, offer: Offer): boolean => path === offer.file || path.endsWith(`/${offer.file}`)
+
 /** The latest job for each file of an offer: its model, and what reads images for it. The list has the newest first. */
 export function jobsOf(offer: Offer, jobs: DownloadJob[]): DownloadJob[] {
-  const its = jobs.filter((job) => job.repo === offer.repo && (job.file === offer.file || /mmproj/i.test(job.file)))
+  const its = jobs.filter((job) => job.repo === offer.repo && (isFile(job.file, offer) || /mmproj/i.test(job.file)))
   return its.filter((job, i) => its.findIndex((other) => other.file === job.file) === i)
 }
 
@@ -167,9 +180,9 @@ export function jobsOf(offer: Offer, jobs: DownloadJob[]): DownloadJob[] {
 async function fetched(offer: Offer, wanted: () => boolean): Promise<string> {
   const here = alreadyHere(offer, useServerStore.getState().models)
   if (here) return here.path
-  const going = useDownloadStore.getState().jobs.some((job) => job.repo === offer.repo && job.file === offer.file && isGoing(job))
+  const going = useDownloadStore.getState().jobs.some((job) => job.repo === offer.repo && isFile(job.file, offer) && isGoing(job))
   if (!going) {
-    const file = (await window.llama.downloads.files(offer.repo)).find((one) => one.path === offer.file)
+    const file = (await window.llama.downloads.files(offer.repo)).find((one) => isFile(one.path, offer))
     if (!file) throw new Error(`${offer.name} is no longer on Hugging Face under that name. Pick another one, or search for it under Models.`)
     if (!wanted()) throw new Stopped()
     const since = Date.now()
@@ -185,7 +198,7 @@ function downloaded(offer: Offer, since: number, wanted: () => boolean): Promise
   return found(useDownloadStore, ({ jobs }) => {
     if (!wanted()) throw new Stopped()
     const mine = jobsOf(offer, jobs).filter((job) => job.startedAt >= since || isGoing(job))
-    const model = mine.find((job) => job.file === offer.file)
+    const model = mine.find((job) => isFile(job.file, offer))
     if (model?.state === 'failed') throw new Error(model.error ?? 'The download stopped.')
     if (model?.state === 'cancelled') throw new Stopped()
     // It works without the file for images, so that one may fail.
