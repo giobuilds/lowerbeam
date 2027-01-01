@@ -9,7 +9,14 @@ export function useFrame(): Frame | null {
   const [frame, setFrame] = useState<Frame | null>(null)
   useEffect(() => {
     let later = 0
-    const ask = (): void => void window.llama.frame.state().then(setFrame).catch(() => {})
+    const ask = (): void =>
+      void window.llama.frame
+        .state()
+        .then((now) => {
+          document.documentElement.toggleAttribute('data-mica', now.mica)
+          setFrame(now)
+        })
+        .catch(() => {})
     const resized = (): void => {
       window.clearTimeout(later)
       later = window.setTimeout(ask, 60)
@@ -46,7 +53,7 @@ export function TitleBar({ maximized, setup, onAct }: { maximized: boolean; setu
     </button>
   )
   return (
-    <div role="banner" className="relative z-60 flex h-10 shrink-0 select-none items-center gap-2 bg-ink pl-3.5 [app-region:drag]">
+    <div role="banner" className="relative z-60 flex h-10 shrink-0 select-none items-center gap-2 pl-3.5 [app-region:drag]">
       <Logo className="h-5 text-text [&>path]:stroke-1" />
       <span className="text-xs text-muted">Lowerbeam</span>
       <div className="ml-auto flex h-full items-center gap-1.5 [app-region:no-drag]">

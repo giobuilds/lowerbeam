@@ -99,6 +99,7 @@ use quit::QuitHooks;
 use runtime::Runtime;
 use settings::SettingsStore;
 use tauri::webview::{NewWindowResponse, WebviewWindowBuilder};
+use tauri::window::{Effect, EffectsBuilder};
 use tauri::{Emitter, Manager, RunEvent};
 
 pub struct AppState {
@@ -350,8 +351,11 @@ pub fn run() {
                 .cloned()
                 .ok_or("tauri.conf.json is missing the main window")?;
 
-            let window = WebviewWindowBuilder::from_config(app.handle(), &config)?
-                .decorations(!platform::desktop::OWN_TITLE_BAR)
+            let mut builder = WebviewWindowBuilder::from_config(app.handle(), &config)?.decorations(!platform::desktop::OWN_TITLE_BAR);
+            if platform::desktop::mica() {
+                builder = builder.transparent(true).effects(EffectsBuilder::new().effect(Effect::Mica).build());
+            }
+            let window = builder
                 .on_navigation(|url| allow_navigation(url))
                 .on_new_window(|url, _features| {
                     // window.open and target=_blank must not spawn a second

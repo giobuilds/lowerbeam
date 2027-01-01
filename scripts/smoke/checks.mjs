@@ -439,6 +439,9 @@ async function firstRun(session, check) {
     const frame = await page.call('frame.state')
     must(frame.own === session.ownTitleBar, frame)
     must((await page.run(() => Boolean(document.querySelector('[role=banner]')))) === session.ownTitleBar, 'not the bar that was expected')
+    // Mica is there from Windows 11 on, and the page lets it through only there.
+    const shown = await page.run(() => ({ mica: document.documentElement.hasAttribute('data-mica'), paint: getComputedStyle(document.body).backgroundColor }))
+    must(shown.mica === frame.mica && (frame.mica || !shown.paint.includes('/')), { frame, shown })
     if (!session.ownTitleBar) return
     for (const [label, maximized] of [['Maximise', true], ['Restore', false]]) {
       await waitFor(`the ${label} button`, () => page.run((name) => {
@@ -1218,8 +1221,9 @@ async function setUpAgain({ page, opened, root }, check) {
     const [model] = await page.call('models.list')
     await page.call('profiles.forget', model.path)
     await page.call('graphics.use', 'graphics')
-    await page.run(() => void setTimeout(() => location.reload(), 0))
-    await delay(500)
+    // Not `run`: it comes back for its answer, and the page that has it is gone by then.
+    await page.evaluate('window.smokeOld = true, setTimeout(() => location.reload(), 0), true')
+    await waitFor('the page again', () => page.evaluate('!window.smokeOld && Boolean(document.querySelector("nav[aria-label=Main]"))'))
     await page.goTo('Server')
     await page.click('Use a matching profile')
     await page.shows('Ryzen 5 5600', '41 tokens a second')

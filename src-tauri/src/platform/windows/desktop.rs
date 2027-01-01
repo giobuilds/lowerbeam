@@ -6,6 +6,12 @@ pub const WEBVIEW: &str = "WebView2";
 /// The page draws the title bar, with the menu in it.
 pub const OWN_TITLE_BAR: bool = true;
 
+/// Windows paints Mica behind the page: the desktop picture, blurred until
+/// only its colours are left. It came with Windows 11.
+pub fn mica() -> bool {
+    windows_version::OsVersion::current().build >= 22000
+}
+
 /// Open a web address or a folder with whatever the desktop has for it. It
 /// opens anything, programs too, so callers hand it nothing else.
 pub fn open_in_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {

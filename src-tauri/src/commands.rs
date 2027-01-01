@@ -179,7 +179,10 @@ pub fn apply_theme(window: &WebviewWindow, choice: &str) {
         "dark" => true,
         _ => window.theme().map(|theme| theme == Theme::Dark).unwrap_or(true),
     };
-    let color = if dark {
+    // Mica is behind the page, and follows the theme by itself.
+    let color = if crate::platform::desktop::mica() {
+        tauri::window::Color(0, 0, 0, 0)
+    } else if dark {
         tauri::window::Color(0x0b, 0x0d, 0x12, 0xff)
     } else {
         tauri::window::Color(0xf4, 0xf6, 0xf8, 0xff)
