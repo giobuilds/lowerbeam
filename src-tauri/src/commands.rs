@@ -155,6 +155,17 @@ pub fn app_about() -> Value {
     }))
 }
 
+/// What the title bar shows of the window.
+#[tauri::command(async)]
+pub fn frame_state(window: WebviewWindow) -> Value {
+    from_result(crate::frame::state(&window).map_err(|e| e.to_string()))
+}
+
+#[tauri::command(async)]
+pub fn frame_act(app: AppHandle, window: WebviewWindow, action: String) -> Value {
+    from_result(crate::frame::act(&app, &window, &action))
+}
+
 /// Apply a saved theme choice to the window. `system` follows the desktop.
 pub fn apply_theme(window: &WebviewWindow, choice: &str) {
     let theme = match choice {

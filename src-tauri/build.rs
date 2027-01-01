@@ -18,6 +18,8 @@ fn main() {
             "profiles_forget",
             "profiles_forget_key",
             "app_about",
+            "frame_state",
+            "frame_act",
             "server_status",
             "server_start",
             "server_start_router",

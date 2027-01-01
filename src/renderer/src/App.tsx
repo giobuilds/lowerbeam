@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { LaunchPanel } from './views/LaunchPanel.js'
 import { LogPane } from './views/LogPane.js'
 import { Chat } from './views/Chat.js'
@@ -23,7 +23,11 @@ import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
 import { subscribeToCoding } from './state/codingStore.js'
 import { isWebUrl } from '@shared/url.js'
+import { shortcut, type Act } from '@shared/shortcuts.js'
+import { AppMenu } from './components/AppMenu.js'
+import { NetworkBadge } from './components/NetworkBadge.js'
 import { Sidebar, type Tab } from './components/Sidebar.js'
+import { TitleBar, useFrame } from './components/TitleBar.js'
 import { InstalledModels } from './components/InstalledModels.js'
 
 export default function App(): React.JSX.Element {
@@ -37,6 +41,7 @@ export default function App(): React.JSX.Element {
   const [showAbout, setShowAbout] = useState(false)
   const [showCodingHelp, setShowCodingHelp] = useState(false)
   const [heldLink, setHeldLink] = useState<HeldLink | null>(null)
+  const frame = useFrame()
 
   useEffect(() => {
     void init()
@@ -47,46 +52,51 @@ export default function App(): React.JSX.Element {
     const offCoding = subscribeToCoding()
     const offDocuments = subscribeToDocuments(() => void useChatStore.getState().loadTools(), () => import('./state/pdfReader.js'))
 
-    // The menu does not act on the app directly; it asks the UI to do the same
-    // things its buttons do, so there is one path to every action.
-    const offMenu = window.llama.menu.onAction((action) => {
-      // What it asks for is behind the setup. The help opens over it.
-      if (useSetupStore.getState().open && !action.startsWith('help:')) useSetupStore.getState().leave()
-      switch (action) {
-        case 'tab:chat': setTab('chat'); break
-        case 'tab:server': setTab('server'); break
-        case 'tab:models': setTab('models'); break
-        case 'tab:tuning': setTab('tuning'); break
-        case 'tab:coding': setTab('coding'); break
-        case 'help:flags': setShowFlags(true); break
-        case 'help:coding': setShowCodingHelp(true); break
-        case 'tools:configure': setTab('tools'); break
-        case 'settings:open': setTab('settings'); break
-        case 'help:about': setShowAbout(true); break
-        case 'chat:new':
-          setTab('chat')
-          void useChatStore.getState().create()
-          break
-        case 'server:start': void useServerStore.getState().start(); break
-        case 'server:stop': void useServerStore.getState().stop(); break
-        case 'server:verify':
-          setTab('server')
-          void useServerStore.getState().runHealthCheck()
-          break
-        case 'models:rescan': void useServerStore.getState().loadModels(true); break
-        case 'models:add-folder': void useServerStore.getState().addModelDir(); break
-      }
-    })
-
     return () => {
       offServer()
       offDownloads()
       offBench()
       offCoding()
       offDocuments()
-      offMenu()
     }
   }, [init])
+
+  // The menu and the keyboard ask here, for the same things the buttons do.
+  const act = useCallback((action: Act): void => {
+    // What the page does is behind the setup. The help opens over it.
+    if (/^(chat|tab|server|models):/.test(action) && useSetupStore.getState().open) useSetupStore.getState().leave()
+    switch (action) {
+      case 'tab:chat': setTab('chat'); break
+      case 'tab:server': setTab('server'); break
+      case 'tab:models': setTab('models'); break
+      case 'tab:tuning': setTab('tuning'); break
+      case 'tab:coding': setTab('coding'); break
+      case 'tab:settings': setTab('settings'); break
+      case 'help:flags': setShowFlags(true); break
+      case 'help:about': setShowAbout(true); break
+      case 'setup:again': void useSetupStore.getState().again(); break
+      case 'chat:new':
+        setTab('chat')
+        void useChatStore.getState().create()
+        break
+      case 'server:start': void useServerStore.getState().start(); break
+      case 'server:stop': void useServerStore.getState().stop(); break
+      case 'models:rescan': void useServerStore.getState().loadModels(true); break
+      default: void window.llama.frame.act(action).catch((err: Error) => useServerStore.setState({ error: err.message }))
+    }
+  }, [])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      // Something nearer to the cursor has already used it.
+      const action = event.defaultPrevented ? null : shortcut(event)
+      if (!action) return
+      event.preventDefault()
+      if (!event.repeat || action.startsWith('view:zoom')) act(action)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [act])
 
   // Every link in the app goes to the reading pane. The main process refuses a
   // remote navigation anyway; this is what makes the refusal useful rather than
@@ -138,11 +148,14 @@ export default function App(): React.JSX.Element {
     </>
   )
 
+  const ownBar = frame?.own === true && !frame.fullscreen
+  const bar = ownBar && <TitleBar maximized={frame.maximized} setup={setup === true} onAct={act} />
   // Neither the app nor the setup, for the moment it takes to know which.
-  if (setup === null) return <div className="h-full" />
+  if (setup === null) return <div className="h-full">{bar}</div>
   if (setup) {
     return (
       <div className="flex h-full flex-col">
+        {bar}
         <ErasedBanner />
         <Setup onLeave={setTab} />
         {dialogs}
@@ -151,8 +164,10 @@ export default function App(): React.JSX.Element {
   }
 
   return (
-    <div className="flex h-full">
-      <Sidebar tab={tab} back={back} onOpen={setTab} />
+    <div className="flex h-full flex-col">
+      {bar}
+      <div className="flex min-h-0 flex-1">
+      <Sidebar tab={tab} back={back} foot={frame && !ownBar && <><NetworkBadge /><AppMenu onAct={act} /></>} onOpen={setTab} />
 
       <div className="flex min-w-0 flex-1 flex-col">
       <ErasedBanner />
@@ -188,7 +203,7 @@ export default function App(): React.JSX.Element {
           <AppSettings />
         ) : (
           <div className="flex h-full">
-            <LaunchPanel />
+            <LaunchPanel onFlags={() => setShowFlags(true)} />
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex items-center gap-4 border-b border-edge px-4 py-2 text-xs text-muted">
                 {status?.loadStage && <span className="text-amber-200">{status.loadStage}…</span>}
@@ -207,6 +222,7 @@ export default function App(): React.JSX.Element {
       </main>
 
       {dialogs}
+      </div>
       </div>
     </div>
   )

@@ -380,8 +380,9 @@ export function createLlamaMock(): LlamaGuiApi {
       list: async (): Promise<DownloadJob[]> => canned([]),
       onChanged: (_cb) => unsubscribe()
     },
-    menu: {
-      onAction: (_cb) => unsubscribe()
+    frame: {
+      state: async () => canned({ own: true, maximized: false, fullscreen: false }),
+      act: async () => canned(null)
     },
     machine: {
       profile: async () => canned(MACHINE)

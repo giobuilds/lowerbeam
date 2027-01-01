@@ -22,6 +22,8 @@
     "allow-profiles-forget",
     "allow-profiles-forget-key",
     "allow-app-about",
+    "allow-frame-state",
+    "allow-frame-act",
     "allow-server-status",
     "allow-server-start",
     "allow-server-start-router",

@@ -1,6 +1,7 @@
 import type { ThemeChoice } from './theme.js'
 import type { MemoryNotes } from './memoryNote.js'
 import type { NetworkView } from './network.js'
+import type { Frame, WindowAct } from './shortcuts.js'
 import type {
   ApplyOptions,
   ApplyResult,
@@ -210,8 +211,10 @@ export interface LlamaGuiApi {
     list: () => Promise<DownloadJob[]>
     onChanged: (cb: (job: DownloadJob) => void) => Unsubscribe
   }
-  menu: {
-    onAction: (cb: (action: string) => void) => Unsubscribe
+  /** The window around the page. */
+  frame: {
+    state: () => Promise<Frame>
+    act: (action: WindowAct) => Promise<null>
   }
   machine: {
     profile: () => Promise<MachineProfileView>

@@ -219,7 +219,7 @@ export function Message({
               <>
                 {canRegenerate && <Action icon="retry" label="Retry" onClick={onRegenerate} />}
                 <ReportAnswer answer={message.content} model={message.model} />
-                <Popover kind="menu" label="More" title="More" below buttonClass={ACTION} className="w-48 p-1" button={<Icon name="more" className="size-4 stroke-3" />}>
+                <Popover kind="menu" label="More" title="More" below="left" buttonClass={ACTION} className="w-48 p-1" button={<Icon name="more" className="size-4 stroke-3" />}>
                   {(close) => items.map(([icon, label, run]) => (
                     <button key={label} type="button" role="menuitem" onClick={() => { close(); run() }} className={ITEM}>
                       <Icon name={icon} className="size-4 text-muted" />

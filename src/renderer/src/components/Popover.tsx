@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 
 /**
  * Something small that opens for its button: above the message box, so that it
- * never covers what is being written, or below the button. What it is placed in
+ * never covers what is being written, or below the button from one of its sides. What it is placed in
  * is the nearest positioned parent. Escape, a click elsewhere and leaving it
  * with the keyboard close it. In a menu the arrow keys go up and down.
  */
@@ -14,7 +14,7 @@ export function Popover({ kind, label, title, button, buttonClass, className, di
   buttonClass: string
   className: string
   disabled?: boolean
-  below?: boolean
+  below?: 'left' | 'right'
   children: (close: () => void) => ReactNode
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
@@ -37,7 +37,7 @@ export function Popover({ kind, label, title, button, buttonClass, className, di
   const toggle = (): void => {
     const button = trigger.current
     const box = button?.offsetParent
-    if (button && box) setPlace(below ? { left: button.offsetLeft } : { right: box.clientWidth - button.offsetLeft - button.offsetWidth })
+    if (button && box) setPlace(below === 'left' ? { left: button.offsetLeft } : { right: box.clientWidth - button.offsetLeft - button.offsetWidth })
     setOpen(!open)
   }
   const close = (): void => {

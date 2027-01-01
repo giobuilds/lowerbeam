@@ -420,6 +420,35 @@ async function firstRun(session, check) {
       await page.shows(text)
     }
   })
+  await check('has its menu in the window', async () => {
+    await page.run(() => document.querySelector('button[aria-label="Menu"]').click())
+    const items = await page.run(() => [...document.querySelectorAll('[role=menu] button')].map((b) => b.textContent.trim()).join())
+    must(items === 'New chat,Models,Settings,Run setup again,About Lowerbeam', items)
+    await page.click('About Lowerbeam')
+    await page.shows('Report an issue')
+    await page.click('Close')
+  })
+  await check('goes where the keyboard says', async () => {
+    const press = (key, code) => page.run((init) => document.body.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, bubbles: true, cancelable: true, ...init })), { key, code })
+    await press('2', 'Digit2')
+    await page.shows('Open folder')
+    await press('1', 'Digit1')
+    await page.shows('New chat')
+  })
+  await check(session.ownTitleBar ? 'draws its title bar, and fills the screen from it' : 'leaves the title bar to the desktop', async () => {
+    const frame = await page.call('frame.state')
+    must(frame.own === session.ownTitleBar, frame)
+    must((await page.run(() => Boolean(document.querySelector('[role=banner]')))) === session.ownTitleBar, 'not the bar that was expected')
+    if (!session.ownTitleBar) return
+    for (const [label, maximized] of [['Maximise', true], ['Restore', false]]) {
+      await waitFor(`the ${label} button`, () => page.run((name) => {
+        const button = document.querySelector(`[role=banner] [aria-label="${name}"]`)
+        button?.click()
+        return Boolean(button)
+      }, label))
+      await waitFor(`${label} to do it`, async () => (await page.call('frame.state')).maximized === maximized)
+    }
+  })
   // Linux is made to refuse it here. On Windows it is off where the version has no sandbox.
   const box = await page.call('coding.sandbox')
   if (!box.ok || session.refuseTheSandbox) await check('says why Build is off', async () => {
@@ -810,7 +839,7 @@ async function commands(session, check, web, { run, git, original, note }) {
   await check('adds an MCP server from the window, in the sandbox where there is one', async () => {
     const box = await page.call('coding.sandbox')
     const { configs } = await page.call('mcp.list')
-    await page.run(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'menu:action', payload: 'tools:configure' }))
+    await page.goTo('Tools')
     await page.click('Add server')
     await page.run((values) => {
       const inputs = [...document.querySelectorAll('[aria-labelledby="toolsettings-title"] input')]
@@ -844,7 +873,7 @@ async function commands(session, check, web, { run, git, original, note }) {
       const offered = (await page.call('tools.list')).some((tool) => tool.name === 'mock__echo')
       return right(states.find((s) => s.id === 'mock').status, configs.find((c) => c.id === 'mock').enabled, offered)
     })
-    await page.run(() => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'menu:action', payload: 'tools:configure' }))
+    await page.goTo('Tools')
     await press('Enabled')
     await until('the server to stop', (status, enabled) => status === 'stopped' && !enabled)
     await press('Enabled')
