@@ -47,6 +47,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Settings is a page of its own, not a window over the app. It has everything about the app itself: the theme and style, dictation, Offline, the Local API, the memory notes, your data, and the version with its updates, which was in the window *About*.
+- Tools is a short page. Each MCP server has a page of its own, with its state, what it can reach and its tools. *Restart* starts it again, and *Remove* asks first.
 - You can give Lowerbeam the style of another desktop: Windows, GNOME, KDE or a minimal one, under *Settings*. *Automatic* is the one of your own desktop.
 - Models is one page, with what was under Server and Tuning. It has the models on this machine and the downloads side by side, then the search for more, then llama.cpp and your graphics card. *Use* starts a model. Several models at once and the log are under *Advanced*.
 - Each model has a page of its own, with its settings, a test and the comparison of speeds. Click its name to open it. A model you have not used yet starts from the defaults, not from the settings of the one before it.
