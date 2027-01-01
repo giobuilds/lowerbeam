@@ -1243,11 +1243,8 @@ async function setUpAgain({ page, opened, root }, check) {
     const [model] = await page.call('models.list')
     await page.call('profiles.forget', model.path)
     await page.call('graphics.use', 'graphics')
-    await page.run(() => {
-      window.smokeOld = true
-      setTimeout(() => location.reload(), 0)
-    })
-    // An answer asked of the old page would never come.
+    // Not `run`: it comes back for its answer, and the page that has it is gone by then.
+    await page.evaluate('window.smokeOld = true, setTimeout(() => location.reload(), 0), true')
     await waitFor('the page again', () => page.evaluate('!window.smokeOld && Boolean(document.querySelector("nav[aria-label=Main]"))'))
     await page.goTo('Models')
     await page.click('Lowerbeam test model')
