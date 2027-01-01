@@ -51,7 +51,7 @@ export function ContextRing({ share, warn, label, reading, busy, children }: {
 /** The last line behind the ring: what happens when it is full, and doing it now. */
 export function CompactLine({ says, disabled, title, onCompact }: { says: string; disabled: boolean; title: string; onCompact: () => void }): React.JSX.Element {
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-edge pt-2.5">
+    <div className="flex items-center justify-between gap-2">
       <span>{says}</span>
       <button type="button" disabled={disabled} title={title} onClick={onCompact} className="shrink-0 rounded-md border border-field px-2 py-1 text-text hover:border-accent disabled:border-edge disabled:text-muted">
         Compact now

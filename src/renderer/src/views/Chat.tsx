@@ -3,6 +3,7 @@ import { activeConversation, isStreaming, useChatStore } from '../state/chatStor
 import { useServerStore } from '../state/serverStore.js'
 import { Message } from '../components/Message.js'
 import { SettingsAction } from '../components/MessageActions.js'
+import { ChatMenu } from '../components/ChatMenu.js'
 import { ChatSettings } from '../components/ChatSettings.js'
 import { ContextMeter } from '../components/ContextMeter.js'
 import { CompactionMark } from '../components/CompactionMark.js'
@@ -159,7 +160,7 @@ export function Chat({ onConfigureTools, onOpenLog, onOpenModels }: { onConfigur
     <div className="flex h-full min-h-0">
 
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className={`flex h-11 shrink-0 items-center gap-3 px-4 ${messages.length ? 'border-b border-edge' : ''}`}>
+        <header className={`relative flex h-11 shrink-0 items-center gap-1 px-4 ${messages.length ? 'border-b border-edge' : ''}`}>
           <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{messages.length > 0 && active?.title}</h2>
           <SlotMeter />
           <SettingsAction open={showSettings} onToggle={() => {
@@ -167,6 +168,7 @@ export function Chat({ onConfigureTools, onOpenLog, onOpenModels }: { onConfigur
             if (!active) void useChatStore.getState().create()
             setShowSettings(!showSettings)
           }} />
+          {active && messages.length > 0 && <ChatMenu key={active.id} id={active.id} />}
         </header>
 
         {showSettings && <ChatSettings onConfigureTools={onConfigureTools} />}
@@ -187,7 +189,7 @@ export function Chat({ onConfigureTools, onOpenLog, onOpenModels }: { onConfigur
               if (['ArrowDown', 'PageDown', 'End'].includes(event.key) || (event.key === ' ' && !event.shiftKey)) scrollIntent(1)
             }}
             aria-label="Chat transcript" role="region" tabIndex={0}
-            className="min-h-0 flex-1 overflow-y-auto py-2" style={{ overflowAnchor: 'none' }}>
+            className="min-h-0 flex-1 overflow-y-auto py-2 [scrollbar-gutter:stable_both-edges]" style={{ overflowAnchor: 'none' }}>
             {messages.map((m) => (
                 <div key={m.id}>
                   {m.id === active?.compaction?.throughMessageId && (
