@@ -4,6 +4,7 @@ import { COMPACT_AT, projectedPromptTokens } from '@context/compact.js'
 import { compactTokens } from '@shared/codingContext.js'
 import { servedModel } from '@shared/served.js'
 import { CompactLine, ContextRing } from './ContextRing.js'
+import { Toggle } from './page.js'
 
 /**
  * How much of this chat's window is spoken for.
@@ -15,7 +16,7 @@ import { CompactLine, ContextRing } from './ContextRing.js'
 export function ContextMeter(): React.JSX.Element | null {
   const conversation = useChatStore(activeConversation)
   const compacting = useChatStore((s) => (conversation ? Boolean(s.compacting[conversation.id]) : false))
-  const compact = useChatStore((s) => s.compact)
+  const { compact, setAutoCompact } = useChatStore.getState()
   const notes = useChatStore((s) => s.memoryNotes)
   const limit = useServerStore((s) => servedModel(s.status, s.activeModel)?.contextPerSlot ?? null)
 
@@ -25,12 +26,18 @@ export function ContextMeter(): React.JSX.Element | null {
   const reading = `${compactTokens(used)} of ${compactTokens(limit)} tokens`
   return (
     <ContextRing share={Math.min(1, used / limit)} warn={used / limit >= COMPACT_AT} label={`Context: ${reading}`} reading={reading} busy={compacting ? 'Compacting…' : null}>
-      <CompactLine
-        says={conversation.autoCompact ? `Compacts at ${COMPACT_AT * 100}%` : 'Does not compact itself'}
-        disabled={compacting || conversation.messages.length <= 4}
-        title="Replace the earlier messages with a summary"
-        onCompact={() => void compact()}
-      />
+      <div className="space-y-2 border-t border-edge pt-2.5">
+        <div title="Without it, a reply stops in the middle when this is full" className="flex items-center justify-between gap-2 text-text">
+          Compact by itself
+          <Toggle on={conversation.autoCompact} label="Compact by itself" onChange={(on) => void setAutoCompact(on)} />
+        </div>
+        <CompactLine
+          says={conversation.autoCompact ? `At ${COMPACT_AT * 100}%` : ''}
+          disabled={compacting || conversation.messages.length <= 4}
+          title="Replace the earlier messages with a summary"
+          onCompact={() => void compact()}
+        />
+      </div>
     </ContextRing>
   )
 }

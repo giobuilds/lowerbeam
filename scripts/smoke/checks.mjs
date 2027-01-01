@@ -531,7 +531,7 @@ async function chat(session, check, web) {
   let id
   await check('opens the settings of a chat before its first message', async () => {
     await page.click('Settings')
-    await page.shows('Summarise older messages')
+    await page.shows('Tools', 'Web search', 'System prompt', 'Advanced')
     await page.click('Hide settings')
   })
   await check('streams a reply and saves it', async () => {
@@ -654,6 +654,29 @@ async function chat(session, check, web) {
     await page.run(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     await waitFor('Escape to close it', () => page.run(() => !document.querySelector('[role=menu]')), 3000)
   })
+  await check('exports the chat from its menu', async () => {
+    const { title } = await page.call('chat.get', id)
+    const name = `${title}.md`
+    await page.click('More about this chat')
+    await session.saving(name, () => page.click('Export as Markdown'))
+    // A file saved earlier says so too, further down.
+    await waitFor('it to say where', () => page.run((said) => document.querySelector('header [role=status]')?.textContent === said, `Saved to ${basename(session.saved)}`))
+    must(readFileSync(join(session.saved, name), 'utf8').includes('Hello from mock'), 'the reply is not in it')
+  })
+  await check('compacts a chat by itself unless that is switched off', async () => {
+    const flip = () => waitFor('the switch', () => page.run(() => {
+      const button = document.querySelector('[role=dialog] [aria-label="Compact by itself"]')
+      if (!button) document.querySelector('button[aria-label^="Context:"]').click()
+      else button.click()
+      return Boolean(button)
+    }))
+    for (const on of [false, true]) {
+      await flip()
+      await waitFor('it to be kept', async () => (await page.call('chat.get', id)).autoCompact === on)
+    }
+    await page.run(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await waitFor('Escape to close it', () => page.run(() => !document.querySelector('[role=dialog]')), 3000)
+  })
   await check('saves a PDF, loading nothing from the network', async () => {
     web.served = 0
     const rows = Array.from({ length: 200 }, (_, i) => `<p>Line ${i}</p>`).join('')
@@ -717,7 +740,7 @@ async function chat(session, check, web) {
   await check('searches on Auto when a message needs it, and only then', async () => {
     // The frame has Settings of its own; this is the conversation's.
     await page.run(() => [...document.querySelectorAll('header button')].find((b) => b.textContent.trim() === 'Settings').click())
-    await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.trim() === 'Auto').click())
+    await page.run(() => document.querySelector('[role=group][aria-label="Web search"] button:nth-child(2)').click())
     await waitFor('Auto', async () => (await page.call('chat.get', id)).tools.includes('web_search:auto'))
     await page.click('Hide settings')
     const needed = await reply('[needs search] what is new')
@@ -734,7 +757,7 @@ async function chat(session, check, web) {
     await page.shows('broken.pdf: it is damaged')
     await page.goTo('Chat')
     await page.run(() => [...document.querySelectorAll('header button')].find((b) => b.textContent.trim() === 'Settings').click())
-    await page.run(() => [...document.querySelectorAll('label')].find((l) => l.textContent.startsWith('Search documents')).click())
+    await page.run(() => [...document.querySelectorAll('button[aria-pressed]')].find((b) => b.textContent.trim() === 'Search documents').click())
     await waitFor('the tool to be on', async () => (await page.call('chat.get', id)).tools.includes('search_documents'))
     await page.click('Hide settings')
     const last = await reply('[my documents] total amount')

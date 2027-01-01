@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { answerReportUrl } from '@shared/answerReport.js'
 import { Action } from './MessageActions.js'
+import { BUTTON, PRIMARY } from './page.js'
 import { useDialog } from './useDialog.js'
 
 /** The button that reports an answer to Lowerbeam's developer, and the window it opens. */
@@ -34,33 +35,23 @@ function ReportDialog({ answer, model, onClose }: { answer: string; model?: stri
         ref={panel}
         role="dialog"
         aria-modal="true"
-        aria-labelledby="report-title"
+        aria-label="Report this answer"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-lg border border-edge bg-panel p-4 text-xs text-slate-300"
+        className="w-full max-w-md rounded-lg border border-edge bg-panel p-5 text-[13px]"
       >
-        <h2 id="report-title" className="text-sm font-semibold text-slate-100">Report this answer</h2>
-        <p className="mt-2 leading-relaxed">
-          For an answer that is harmful, offensive or otherwise should not have been given. The report is a public
-          GitHub issue, so you need an account there. You see it before you post it.
-        </p>
+        <h2 className="text-base font-semibold">Report this answer</h2>
+        <p className="mt-2 text-muted">A public post on GitHub, for a harmful or offensive answer.</p>
         {answer.trim() && (
-          <label className="mt-3 flex cursor-pointer items-start gap-2">
-            <input type="checkbox" className="mt-0.5" checked={include} onChange={(e) => setInclude(e.target.checked)} />
-            <span>
-              <span className="block text-slate-100">Include the answer</span>
-              <span className="block text-[11px] text-muted">GitHub gets it when the form opens. Leave it out if it holds anything private.</span>
-            </span>
+          <label title="GitHub gets it as soon as the form opens" className="mt-4 flex items-center gap-2">
+            <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} className="size-3.5 accent-accent" />
+            Include the answer
           </label>
         )}
-        {error && <p role="alert" className="mt-2 text-[11px] text-rose-200">{error}</p>}
-        <div className="mt-4 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="rounded border border-edge px-3 py-1 text-muted hover:text-slate-200">
-            Cancel
-          </button>
-          <button type="button" onClick={next} className="rounded bg-accent px-3 py-1 font-medium text-ink">
-            Continue on GitHub
-          </button>
+        {error && <p role="alert" className="mt-3 text-rose-300">{error}</p>}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className={BUTTON}>Cancel</button>
+          <button type="button" onClick={next} className={PRIMARY}>Continue on GitHub</button>
         </div>
       </div>
     </div>

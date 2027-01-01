@@ -107,18 +107,19 @@ export function Toggle({ on, label, disabled, onChange }: { on: boolean; label: 
   )
 }
 
-/** One of a few, with all of them in view. */
-export function Choice<T extends string>({ label, value, options, disabled, onChange }: { label: string; value: T; options: [T, string][]; disabled?: boolean; onChange: (value: T) => void }): React.JSX.Element {
+/** One of a few, with all of them in view. An option can say what it does, to whoever points at it. */
+export function Choice<T extends string>({ label, value, options, disabled, onChange }: { label: string; value: T; options: readonly (readonly [T, string, string?])[]; disabled?: boolean; onChange: (value: T) => void }): React.JSX.Element {
   return (
     <div role="group" aria-label={label} className="flex shrink-0 gap-0.5 rounded-seg bg-hover p-0.75">
-      {options.map(([id, name]) => (
+      {options.map(([id, name, does]) => (
         <button
           key={id}
           type="button"
           aria-pressed={id === value}
           disabled={disabled}
+          title={does}
           onClick={() => onChange(id)}
-          className={`rounded-md px-3 py-1 text-[13px] ${id === value ? 'bg-raised font-semibold text-text ring-1 ring-edge' : 'text-muted hover:text-text'}`}
+          className={`rounded-md px-3 py-1 text-[13px] disabled:opacity-40 ${id === value ? 'bg-raised font-semibold text-text ring-1 ring-edge' : 'text-muted hover:text-text'}`}
         >
           {name}
         </button>

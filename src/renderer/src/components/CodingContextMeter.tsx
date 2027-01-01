@@ -54,12 +54,14 @@ export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSumma
       )}
       {context.lastSnapshot === 'refused' && <p className="break-words text-rose-300">{context.lastSnapshotReason ?? 'Compaction refused'}</p>}
       {live ? (
-        <CompactLine
-          says={context.snapshotEnabled ? 'Compacts when full' : 'Does not compact itself'}
-          disabled={waits || context.compacting}
-          title="Replace the older messages with a summary, before the model’s next step"
-          onCompact={() => void compact(run.id)}
-        />
+        <div className="border-t border-edge pt-2.5">
+          <CompactLine
+            says={context.snapshotEnabled ? 'Compacts when full' : 'Does not compact itself'}
+            disabled={waits || context.compacting}
+            title="Replace the older messages with a summary, before the model’s next step"
+            onCompact={() => void compact(run.id)}
+          />
+        </div>
       ) : <Automatic />}
     </ContextRing>
   )
