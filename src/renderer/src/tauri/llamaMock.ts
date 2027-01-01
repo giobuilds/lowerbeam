@@ -280,6 +280,7 @@ export function createLlamaMock(): LlamaGuiApi {
           modalities: null
         }),
       stop: async () => canned(STOPPED),
+      lastDue: async () => canned(false),
       onStatus: (_cb) => unsubscribe()
     },
     logs: {
@@ -616,7 +617,9 @@ export function createLlamaMock(): LlamaGuiApi {
       setMemory: async (notes: MemoryNotes) => {
         memory = normalizeMemoryNotes(notes)
         return canned({ ...memory })
-      }
+      },
+      startLast: async () => canned(true),
+      setStartLast: async (on: boolean) => canned(on)
     },
     network: {
       get: async () => canned(network),

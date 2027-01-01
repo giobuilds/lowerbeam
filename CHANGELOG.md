@@ -26,6 +26,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Lowerbeam starts the model you used last when it opens, with the settings it last worked with. If the computer went down while a model was loading, it leaves that out once. *Start last model on launch*, in Settings, switches it off.
 - You can use what works for others. *Use a matching profile*, in the setup and on the page of a model, shows which models people run on a computer like yours, with which settings and how fast, from [a public list on GitHub](https://github.com/giobuilds/lowerbeam-profiles). Pick one and Lowerbeam starts the model that way, then compares the speed with yours. The list is only fetched when you press that button, and settings that already worked on your computer are kept.
 - *Share* on a launch profile adds yours to that list. It now also says which processor, memory and system you have, and a window shows everything that is shared before the browser opens. You post it on GitHub under your GitHub name; the list itself has no names. The model has to be running, so that its speed can be measured.
 - Work can look up the libraries your project uses, in the versions you have installed. The model gets the passages that fit from their readme, types and comments, so it does not have to remember how another version worked. It covers npm, Python environments, Rust and Go, and nothing is downloaded for it.

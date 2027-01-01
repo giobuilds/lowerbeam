@@ -43,8 +43,10 @@ export default function App(): React.JSX.Element {
   const frame = useFrame()
 
   useEffect(() => {
-    void init()
-    void useSetupStore.getState().load()
+    // The setup starts a model itself.
+    void Promise.all([init(), useSetupStore.getState().load()]).then(() => {
+      if (!useSetupStore.getState().open) void useServerStore.getState().startLast()
+    })
     const offServer = subscribeToMain()
     const offDownloads = subscribeToDownloads()
     const offBench = subscribeToBench()

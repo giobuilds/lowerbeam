@@ -118,6 +118,8 @@ export interface LlamaGuiApi {
     startRouter: (launch: RouterLaunch) => Promise<ServerStatus>
     ensureModel: (id: string | null) => Promise<ServedModel>
     stop: () => Promise<ServerStatus>
+    /** Whether to start the model used last, now that the app has opened. True once. */
+    lastDue: () => Promise<boolean>
     onStatus: (cb: (status: ServerStatus) => void) => Unsubscribe
   }
   logs: {
@@ -339,6 +341,8 @@ export interface LlamaGuiApi {
     setTheme: (theme: ThemeChoice) => Promise<ThemeChoice>
     memory: () => Promise<MemoryNotes>
     setMemory: (notes: MemoryNotes) => Promise<MemoryNotes>
+    startLast: () => Promise<boolean>
+    setStartLast: (on: boolean) => Promise<boolean>
   }
   network: {
     get: () => Promise<NetworkView>

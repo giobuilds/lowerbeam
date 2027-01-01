@@ -116,6 +116,8 @@ interface ServerState {
   start: () => Promise<void>
   /** Starts this model in place of the one that is running, with the settings known for it. */
   runModel: (path: string) => Promise<void>
+  /** As the app opens: starts the model that was used last, if that is wanted. */
+  startLast: () => Promise<void>
   setLaunchMode: (mode: 'single' | 'router') => void
   toggleRouterModel: (path: string) => void
   toggleEmbed: (path: string) => void
@@ -499,6 +501,14 @@ export const useServerStore = create<ServerState>((set, get) => ({
     // The page of another model was opened meanwhile. What is chosen now is not what was asked for.
     if (get().draft.modelPath !== path) return set({ busy: false })
     await get().start()
+  },
+
+  async startLast() {
+    const last = chatModels(get().models).find((m) => m.lastUsedAt)
+    if (!last || !get().binary?.path || !(await window.llama.server.lastDue())) return
+    // A model that runs, or that someone has chosen by now, is not replaced.
+    const { status, busy, draft } = get()
+    if (!status?.pid && !busy && !draft.modelPath) await get().runModel(last.path)
   },
 
   setLaunchMode(launchMode) {
