@@ -1421,12 +1421,14 @@ mod windows_tests {
     fn a_script_on_path_is_started_and_talked_to() {
         let dir = std::env::temp_dir().join(format!("lb mcp {}", crate::conversations::uuid_v4()));
         std::fs::create_dir_all(&dir).unwrap();
-        // Answers the greeting, then the question of which tools it has.
+        // Answers the greeting, then the question of which tools it has. It reads the
+        // number of a message itself: for `ConvertFrom-Json`, PowerShell looks through
+        // every module there is, which took up to a minute on GitHub's computers.
         std::fs::write(dir.join("notes.cmd"), "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0notes.ps1\" %1\r\n").unwrap();
         let script = r#"
             $name = $args[0]
             while ($line = [Console]::In.ReadLine()) {
-                $id = ($line | ConvertFrom-Json).id
+                $id = if ($line -match '"id":(\d+)') { $Matches[1] }
                 if ($id -eq 1) { "{`"jsonrpc`":`"2.0`",`"id`":1,`"result`":{`"protocolVersion`":`"2025-06-18`",`"capabilities`":{`"tools`":{}},`"serverInfo`":{`"name`":`"$name`",`"version`":`"1`"}}}" }
                 elseif ($id) { "{`"jsonrpc`":`"2.0`",`"id`":$id,`"result`":{`"tools`":[]}}" }
             }
