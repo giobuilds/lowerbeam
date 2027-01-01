@@ -23,11 +23,11 @@ export function CompactionMark({
   const flagged = new Set(missing)
   return (
     <div className="my-3">
-      <Mark title={<>{compaction.messageCount} earlier messages kept as a record for the model{missing.length > 0 && <span className="text-rose-300"> · {missing.length} not in the transcript</span>}</>}>
+      <Mark title={<>Earlier messages summarised{missing.length > 0 && <span className="text-rose-300"> · {missing.length} to check</span>}</>}>
         {compaction.summary.split('\n').map((line, index) => {
           const bad = flagged.has(line.trim())
           return (
-            <span key={index} className={bad ? 'block text-rose-300' : 'block'} title={bad ? 'Not in the transcript' : undefined}>
+            <span key={index} className={bad ? 'block text-rose-300' : 'block'} title={bad ? 'Not in the messages it stands for' : undefined}>
               {line.trim() === '' ? '\u00a0' : line}
             </span>
           )

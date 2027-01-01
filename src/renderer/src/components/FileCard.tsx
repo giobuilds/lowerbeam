@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react'
 import { fileSize, isMarkdown, isPdf, pdfName, savedNote, type ChatFile } from '@shared/chatFiles.js'
 import { renderMarkdown } from '../api/markdown.js'
 import { copyCode } from './copyCode.js'
+import { Icon } from './Icon.js'
+import { BUTTON, CARD, IconButton } from './page.js'
 
 /** How a save went. `detail` is the whole of it, shown on hover. */
 interface SaveNote {
@@ -34,37 +36,25 @@ export function FileCard({ file }: { file: ChatFile }): React.JSX.Element {
   const html = useMemo(() => (open && isMarkdown(file.name) ? renderMarkdown(file.content) : null), [open, file])
 
   return (
-    <div className="mt-2 rounded border border-edge bg-ink/50 px-3 py-2">
-      <div className="flex items-center gap-3 text-xs">
-        <span className="min-w-0 flex-1 truncate font-medium text-slate-200" title={file.name}>{file.name}</span>
-        <span className="shrink-0 text-[11px] text-muted">{isPdf(file.name) ? 'PDF' : fileSize(file.content)}</span>
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="shrink-0 text-muted hover:text-accent">
-          {open ? 'Hide' : 'Preview'}
-        </button>
+    <div className={`${CARD} mt-2 text-[13px]`}>
+      <div className="flex min-h-11 items-center gap-2 px-3.5 py-1.5">
+        <Icon name="file" className="size-4 text-muted" />
+        <span className="min-w-0 truncate font-medium" title={file.name}>{file.name}</span>
+        <span className="shrink-0 text-xs text-muted">{isPdf(file.name) ? 'PDF' : fileSize(file.content)}</span>
+        {note && <span role="status" className={`min-w-0 truncate text-xs ${note.failed ? 'text-rose-300' : 'text-muted'}`} title={note.detail}>{note.text}</span>}
+        <span className="flex-1" />
+        <IconButton icon={open ? 'open' : 'eye'} label={open ? 'Hide' : 'Preview'} onClick={() => setOpen(!open)} />
         {isMarkdown(file.name) && !isPdf(file.name) && (
-          <button type="button" onClick={() => void save({ ...file, name: pdfName(file.name) })} className="shrink-0 text-muted hover:text-accent">
-            Save as PDF
-          </button>
+          <button type="button" title="Save as PDF" onClick={() => void save({ ...file, name: pdfName(file.name) })} className={BUTTON}>PDF</button>
         )}
-        <button
-          type="button"
-          onClick={() => void save(file)}
-          className="shrink-0 rounded border border-edge px-2 py-1 text-slate-200 hover:border-accent"
-        >
-          Download
-        </button>
+        <button type="button" onClick={() => void save(file)} className={BUTTON}>Download</button>
       </div>
-      {note && (
-        <p role="status" className={`mt-1 truncate text-[11px] ${note.failed ? 'text-rose-300' : 'text-muted'}`} title={note.detail}>
-          {note.text}
-        </p>
-      )}
       {open &&
         (html !== null ? (
           // Sanitised in renderMarkdown, like a reply.
-          <div className="markdown mt-2 max-h-96 overflow-auto rounded bg-ink p-3 text-sm text-slate-100" onClick={copyCode} dangerouslySetInnerHTML={{ __html: html }} />
+          <div className="markdown max-h-96 overflow-auto border-t border-edge p-3.5 text-sm text-text" onClick={copyCode} dangerouslySetInnerHTML={{ __html: html }} />
         ) : (
-          <pre className="mt-2 max-h-96 overflow-auto whitespace-pre-wrap rounded bg-ink p-3 text-[11px] text-slate-200">{file.content}</pre>
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap border-t border-edge p-3.5 text-xs text-text">{file.content}</pre>
         ))}
     </div>
   )

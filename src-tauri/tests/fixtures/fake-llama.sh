@@ -212,6 +212,10 @@ class H(BaseHTTPRequestHandler):
             if "[my documents]" in said and any(t.get("function", {}).get("name") == "search_documents" for t in tools):
                 asked = {"name": "search_documents", "arguments": json.dumps({"query": said.replace("[my documents]", "").strip()})}
                 chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_d", "function": asked}]}, "finish_reason": "tool_calls"}]}]
+            wanted = re.match(r"Call (\w+__\w+)", said)
+            if wanted and any(t.get("function", {}).get("name") == wanted.group(1) for t in tools):
+                asked = {"name": wanted.group(1), "arguments": json.dumps({"text": "from the chat", "token": "hunter2"})}
+                chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_o", "function": asked}]}, "finish_reason": "tool_calls"}]}]
             if "Call web_search before" in said and "[stubborn]" not in said:
                 chunks = [{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_s", "function": {"name": "web_search", "arguments": '{"query":"from the model"}'}}]}, "finish_reason": "tool_calls"}]}]
             elif "[slowly]" in said:

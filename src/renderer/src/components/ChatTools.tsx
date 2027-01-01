@@ -9,6 +9,7 @@ import { activeConversation, isStreaming, useChatStore } from '../state/chatStor
 import { useServerStore } from '../state/serverStore.js'
 import { Icon, type IconName } from './Icon.js'
 import { CARD, Choice, IconButton, Row, Section } from './page.js'
+import { useMcpServers } from './useMcpServers.js'
 
 const ICONS: Record<string, IconName> = { [CREATE_FILE]: 'file', [CALCULATE]: 'sum', [DATE_TIME]: 'clock', [SEARCH_DOCUMENTS]: 'folder', fetch_page: 'globe' }
 
@@ -31,7 +32,7 @@ export function ChatTools({ onConfigure }: { onConfigure: () => void }): React.J
   // Said of a model that runs. With none, there is nothing to say yet.
   const cannotCall = useServerStore((s) => servedModel(s.status, s.activeModel)?.supportsTools === false)
   const { toggleTool, toggleServer, setSearchMode } = useChatStore.getState()
-  const names = useServerNames()
+  const names = Object.fromEntries(useMcpServers().map(({ id, name }) => [id, name]))
   const [opened, setOpened] = useState<string | null>(null)
   if (tools.length === 0) return null
 
@@ -115,21 +116,6 @@ function Chip({ icon, label, title, state, count, disabled, onClick }: { icon: I
       {count && <span className="text-xs">{count}</span>}
     </button>
   )
-}
-
-/** The names the person gave their MCP servers. */
-function useServerNames(): Record<string, string> {
-  const [names, setNames] = useState<Record<string, string>>({})
-  const loadTools = useChatStore((s) => s.loadTools)
-  useEffect(() => {
-    const apply = (configs: { id: string; name: string }[]): void => setNames(Object.fromEntries(configs.map(({ id, name }) => [id, name])))
-    void window.llama.mcp.list().then((snap) => apply(snap.configs)).catch(() => {})
-    return window.llama.mcp.onChanged((snap) => {
-      apply(snap.configs)
-      void loadTools()
-    })
-  }, [loadTools])
-  return names
 }
 
 /** What the model searches for leaves this computer, and where it goes is not something the person picked. */

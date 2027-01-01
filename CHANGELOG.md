@@ -47,6 +47,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Settings is a page of its own, not a window over the app. It has everything about the app itself: the theme and style, dictation, Offline, the Local API, the memory notes, your data, and the version with its updates, which was in the window *About*.
+- What a model did before it answered in Chat is a line for each step, such as *Searched the web for “ferry times”*, that opens to what it found. The pages and documents it used are one row of buttons under that. A file it wrote, a question before a tool runs and a note about a full context are shorter too.
 - A chat's settings are shorter. Each tool is a button, an MCP server is one button with its tools behind it, and what few people change is under *Advanced*. *Compact by itself* is behind the ring that shows the context, and *Export* is in the menu at the top of the chat. *Report* asks in one line.
 - Work is a shorter page. What the model did is one line, *12 steps*, that opens into plain words. The changes are one card with *Apply*, the files and the last test, and a click on a file shows its changes beside the conversation. *Access*, in the message box, has the network, package installs and other folders. Compacting is behind the ring, the project map under *Tools*, and both stay as you set them. *Measure this model* is now *Test*, under *Work* on the page of a model. The settings and the guide of Work are gone.
 - Tools is a short page. Each MCP server has a page of its own, with its state, what it can reach and its tools. *Restart* starts it again, and *Remove* asks first.
@@ -69,6 +70,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The tools of an MCP server could be missing from a chat until Lowerbeam was opened again, if the server became ready just as it opened.
+- A tool switched on, or a message sent, right after *New chat* could go to the chat that was open before.
 - Memory notes stay after you leave Settings. Leaving could save the boxes again after their text was gone.
 - A model is told everything it needs to call an MCP tool: which values are allowed, what a list holds, and the fields inside an object. Before, it only saw the name, type and description of each top-level argument, and had to guess the rest.
 - A long answer from an MCP tool no longer fills the model's context in Chat. The model gets the first 6,000 characters, as with a web page, and is told how much was left out.

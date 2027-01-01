@@ -22,7 +22,7 @@ import { servedModel } from '@shared/served.js'
  * asterisks means asterisks.
  */
 /**
- * Why a reply stops mid-sentence, said in full.
+ * Why a reply stops mid-sentence.
  *
  * The window a chat gets is the server's context divided by the number of
  * concurrent chats, which is the part nobody guesses — and a thinking model
@@ -37,17 +37,15 @@ function RanOutOfContext({
   const limit = useServerStore((s) => servedModel(s.status, s.activeModel)?.contextPerSlot ?? null)
   const slots = useServerStore((s) => s.status?.config?.parallel ?? null)
   const used = usage ? (usage.cacheTokens ?? 0) + usage.promptTokens + usage.predictedTokens : null
+  const title = [
+    used && limit && `${used.toLocaleString()} of ${limit.toLocaleString()} tokens, the model’s thinking included`,
+    slots && slots > 1 && `${slots} chats at once share the context`
+  ].filter(Boolean).join('\n')
 
   return (
-    <p className="mt-2 rounded border border-amber-800 bg-amber-950/40 p-2 text-xs leading-relaxed text-amber-100">
-      This reply stopped because it filled the context window
-      {used && limit ? ` — ${used.toLocaleString()} of ${limit.toLocaleString()} tokens` : ''}, not
-      because the model had finished.{' '}
-      {slots && slots > 1 && limit
-        ? `This chat gets ${limit.toLocaleString()} tokens because the server's context is shared between ${slots} concurrent chats; running fewer slots, or a larger context, gives each chat more room. `
-        : 'A longer context gives it more room: open the model under Models. '}
-      Reasoning counts towards the same budget, so a model that thinks at length
-      can use it up before writing an answer.
+    <p title={title || undefined} className="mt-2 flex items-center gap-2 text-[13px] text-amber-200">
+      <Icon name="flag" className="size-3.5" />
+      Cut off: the context is full. A longer one is under Models.
     </p>
   )
 }
@@ -164,7 +162,7 @@ export function Message({
             </div>
           )}
 
-          {otherCalls.length > 0 && <ToolCalls calls={otherCalls} />}
+          {otherCalls.length > 0 && <ToolCalls calls={otherCalls} streaming={streaming} />}
 
           {message.images && message.images.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
