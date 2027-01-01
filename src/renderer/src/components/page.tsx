@@ -54,9 +54,10 @@ export function Section({ title, aside, children }: { title: string; aside?: Rea
   )
 }
 
-export function Row({ label, hint, title, children }: { label: ReactNode; hint?: ReactNode; title?: string; children?: ReactNode }): React.JSX.Element {
+export function Row({ icon, label, hint, title, children }: { icon?: IconName; label: ReactNode; hint?: ReactNode; title?: string; children?: ReactNode }): React.JSX.Element {
   return (
     <div title={title} className="flex min-h-11 items-center gap-3 px-3.5 py-1.5 text-[13px]">
+      {icon && <Icon name={icon} className="size-4 text-muted" />}
       <div className="min-w-0 flex-1">
         <div className="truncate font-medium">{label}</div>
         {hint && <div className="text-xs text-muted">{hint}</div>}
@@ -107,7 +108,7 @@ export function Toggle({ on, label, disabled, onChange }: { on: boolean; label: 
 }
 
 /** One of a few, with all of them in view. */
-export function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }): React.JSX.Element {
+export function Choice<T extends string>({ label, value, options, disabled, onChange }: { label: string; value: T; options: [T, string][]; disabled?: boolean; onChange: (value: T) => void }): React.JSX.Element {
   return (
     <div role="group" aria-label={label} className="flex shrink-0 gap-0.5 rounded-seg bg-hover p-0.75">
       {options.map(([id, name]) => (
@@ -115,6 +116,7 @@ export function Choice<T extends string>({ label, value, options, onChange }: { 
           key={id}
           type="button"
           aria-pressed={id === value}
+          disabled={disabled}
           onClick={() => onChange(id)}
           className={`rounded-md px-3 py-1 text-[13px] ${id === value ? 'bg-raised font-semibold text-text ring-1 ring-edge' : 'text-muted hover:text-text'}`}
         >

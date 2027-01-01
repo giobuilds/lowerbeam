@@ -108,6 +108,14 @@ export function withServerTool(config: McpServerConfig, name: string, on: boolea
   return { ...config, toolsOff: on ? others : [...others, name] }
 }
 
+/** Whether the person is asked before a call in Work, and why. `reaches_out` in mcp.rs is what decides. Chat always asks. */
+export function serverAsks({ offeredIn = ['chat'], sandbox }: McpServerConfig): { first: boolean; why: string } {
+  if (!offeredIn.some((place) => place !== 'chat')) return { first: true, why: 'You are asked before each call' }
+  if (!sandbox) return { first: true, why: 'You are asked before each call, since it runs outside the sandbox' }
+  if (sandbox.internet || sandbox.folders.some((folder) => folder.write)) return { first: true, why: 'You are asked before each call, since it has internet or a folder it can change' }
+  return { first: false, why: 'Chat asks before each call. Work does not: without internet and with folders it only reads, nothing can leave the sandbox.' }
+}
+
 /**
  * The tools a reply will declare. A constrained reply gets none: llama.cpp
  * does not decode under a grammar and offer tools in one request. Some tools are

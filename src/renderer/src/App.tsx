@@ -4,6 +4,7 @@ import { Models } from './views/Models.js'
 import { Coding } from './views/Coding.js'
 import { Settings, type SettingsPart } from './views/Settings.js'
 import { Setup } from './views/Setup.js'
+import { Tools } from './views/Tools.js'
 import { subscribeToMain, useServerStore } from './state/serverStore.js'
 import { useChatStore } from './state/chatStore.js'
 import { subscribeToDownloads } from './state/downloadStore.js'
@@ -14,7 +15,6 @@ import { useSetupStore } from './state/setupStore.js'
 import { FlagReference } from './components/FlagReference.js'
 import type { HeldLink } from '@shared/types.js'
 import { HeldLinkDialog } from './components/HeldLinkDialog.js'
-import { ToolSettings } from './components/ToolSettings.js'
 import { CodingHelp } from './components/CodingHelp.js'
 import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
@@ -184,7 +184,7 @@ export default function App(): React.JSX.Element {
         ) : tab === 'coding' ? (
           <Coding onHelp={() => setShowCodingHelp(true)} onOpenLog={() => open('models', 'log')} onOpenModels={() => open('models')} />
         ) : tab === 'tools' ? (
-          <ToolSettings onMemory={() => open('settings', 'memory')} />
+          <Tools key={visit.count} onMemory={() => open('settings', 'memory')} />
         ) : (
           <Settings key={visit.count} at={visit.at === 'log' ? null : visit.at} />
         )}

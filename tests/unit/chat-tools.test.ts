@@ -10,7 +10,8 @@ import {
   toggleToolName,
   toolTokenCost,
   withServerPlace,
-  withServerTool
+  withServerTool,
+  serverAsks
 } from '../../src/shared/chatTools.js'
 
 let n = 0
@@ -126,6 +127,18 @@ console.log('A server is offered in Chat until something else is chosen')
   assert.deepEqual(withServerPlace(server, 'chat', false).offeredIn, [])
   assert.deepEqual(withServerPlace(withServerPlace(server, 'ask', true), 'ask', true).offeredIn, ['chat', 'ask'])
   ok('a place is added to Chat, and Chat can be taken away')
+}
+
+console.log('The page of a server says when Work asks before a call, as mcp.rs decides it')
+{
+  const server = (more: Partial<McpServerConfig>): McpServerConfig => ({ id: 'notes', name: 'Notes', command: 'notes', args: [], enabled: true, offeredIn: ['ask'], ...more })
+  const box = (internet: boolean, ...write: boolean[]): Partial<McpServerConfig> => ({ sandbox: { internet, folders: write.map((may, i) => ({ path: `/${i}`, write: may })) } })
+  for (const more of [{}, box(true), box(false, true), box(false, false, true)]) assert.equal(serverAsks(server(more)).first, true)
+  ok('it asks outside the sandbox, with internet, or with a folder it can change')
+  for (const more of [box(false), box(false, false)]) assert.equal(serverAsks(server(more)).first, false)
+  ok('it does not ask when nothing can leave the sandbox')
+  assert.equal(serverAsks(server({ ...box(false), offeredIn: undefined })).first, true)
+  ok('Chat always asks')
 }
 
 console.log(`\n${n} assertions passed`)

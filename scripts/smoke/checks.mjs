@@ -411,7 +411,7 @@ async function firstRun(session, check) {
   })
   await check('paints the Tools page', async () => {
     await page.goTo('Tools')
-    await page.shows('Tools and MCP servers', 'Search documents', 'Choose folder', 'Library docs', 'Memory notes')
+    await page.shows('Search documents', 'Choose folder', 'Library docs', 'Memory notes', 'MCP servers', 'SearXNG')
   })
   await check('paints the Settings page', async () => {
     await page.goTo('Settings')
@@ -729,7 +729,7 @@ async function chat(session, check, web) {
   })
   await check('finds a passage in a PDF, and says on which page', async () => {
     await page.goTo('Tools')
-    await page.shows('2 documents.', '1 document cannot be searched')
+    await page.shows('2 documents', '1 document cannot be searched')
     await page.run(() => [...document.querySelectorAll('summary')].find((one) => one.textContent.includes('cannot be searched')).click())
     await page.shows('broken.pdf: it is damaged')
     await page.goTo('Chat')
@@ -884,7 +884,7 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.goTo('Tools')
     await page.click('Add server')
     await page.run((values) => {
-      const inputs = [...document.querySelectorAll('[aria-labelledby="toolsettings-title"] input')]
+      const inputs = [...document.querySelectorAll('main input')]
       for (const [placeholder, value] of values) {
         const input = inputs.find((one) => one.placeholder.startsWith(placeholder))
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value)
@@ -892,23 +892,29 @@ async function commands(session, check, web, { run, git, original, note }) {
       }
     }, [['notes', 'Added'], ['npx -y', `"${session.mcp.replaceAll('\\', '/')}" /usr/share`]])
     if (box.servers) {
-      await page.shows('The command names /usr/share')
+      await page.shows('It cannot see /usr/share')
       await page.click('Let it read this folder')
     }
     await page.click('Add and start')
     const added = await waitFor('the server to be added', async () => (await page.call('mcp.list')).configs.find((c) => c.id === 'added'))
     const wanted = box.servers ? { folders: [{ path: '/usr/share', write: false }], internet: false } : undefined
     must(JSON.stringify(added.sandbox) === JSON.stringify(wanted), added)
+    // Its own page opens, from which it goes again once that is confirmed.
+    await page.shows('Offered in', 'Environment variables')
+    await page.click('Remove')
+    await page.shows('Remove Added?')
+    await page.run(() => [...document.querySelectorAll('[role=dialog] button')].at(-1).click())
+    await waitFor('the server to be gone', async () => !(await page.call('mcp.list')).configs.some((c) => c.id === 'added'))
+    await page.shows('MCP servers')
     await page.goTo('Chat')
     await page.call('mcp.save', configs)
   })
 
   await check('switches an MCP server and one of its tools off and on in the window', async () => {
-    const press = (label) => waitFor(`the “${label}” switch of the server`, () => page.run((wanted) => {
-      const row = [...document.querySelectorAll('[aria-labelledby="toolsettings-title"] li')].find((li) => li.textContent.startsWith('Mock'))
-      const box = [...(row?.querySelectorAll('label') ?? [])].find((one) => one.textContent.startsWith(wanted))?.querySelector('input:enabled')
-      box?.click()
-      return Boolean(box)
+    const press = (label) => waitFor(`the “${label}” switch`, () => page.run((wanted) => {
+      const one = document.querySelector(`[role=switch][aria-label="${wanted}"]:enabled`)
+      one?.click()
+      return Boolean(one)
     }, label))
     const until = (what, right) => waitFor(what, async () => {
       const { configs, states } = await page.call('mcp.list')
@@ -916,14 +922,11 @@ async function commands(session, check, web, { run, git, original, note }) {
       return right(states.find((s) => s.id === 'mock').status, configs.find((c) => c.id === 'mock').enabled, offered)
     })
     await page.goTo('Tools')
-    await press('Enabled')
+    await press('Use Mock')
     await until('the server to stop', (status, enabled) => status === 'stopped' && !enabled)
-    await press('Enabled')
+    await press('Use Mock')
     await until('the server to start again', (status, enabled, offered) => status === 'ready' && enabled && offered)
-    await page.run(() => {
-      const row = [...document.querySelectorAll('[aria-labelledby="toolsettings-title"] li')].find((li) => li.textContent.startsWith('Mock'))
-      ;[...row.querySelectorAll('button')].find((button) => button.textContent === 'Show tools').click()
-    })
+    await page.click('Mock')
     await press('echo')
     await until('the tool to be switched off', (status, _, offered) => status === 'ready' && !offered)
     must(!(await page.call('tools.run', 'mock__echo', { text: 'off' }, true)).ok, 'it ran')
