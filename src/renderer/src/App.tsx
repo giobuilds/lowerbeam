@@ -41,6 +41,7 @@ export default function App(): React.JSX.Element {
   const [showAbout, setShowAbout] = useState(false)
   const [showCodingHelp, setShowCodingHelp] = useState(false)
   const [heldLink, setHeldLink] = useState<HeldLink | null>(null)
+  const [column, setColumn] = useState(true)
   const frame = useFrame()
 
   useEffect(() => {
@@ -148,9 +149,11 @@ export default function App(): React.JSX.Element {
     </>
   )
 
-  const ownBar = frame?.own === true && !frame.fullscreen
-  const bar = ownBar && <TitleBar maximized={frame.maximized} setup={setup === true} onAct={act} />
-  // Neither the app nor the setup, for the moment it takes to know which.
+  // Nothing yet, for the moment it takes to know which desktop this is, and whether the setup comes first.
+  if (!frame) return <div className="h-full" />
+  const bar = !frame.fullscreen && (
+    <TitleBar frame={frame} setup={setup !== false} tab={tab} back={back} column={column} onColumn={setColumn} onOpen={setTab} onAct={act} />
+  )
   if (setup === null) return <div className="h-full">{bar}</div>
   if (setup) {
     return (
@@ -167,7 +170,8 @@ export default function App(): React.JSX.Element {
     <div className="flex h-full flex-col">
       {bar}
       <div className="flex min-h-0 flex-1">
-      <Sidebar tab={tab} back={back} foot={frame && !ownBar && <><NetworkBadge /><AppMenu onAct={act} /></>} onOpen={setTab} />
+      {/* In full screen there is no bar to bring it back from. */}
+      {(column || !bar) && <Sidebar tab={tab} back={back} modes={!bar || frame.look !== 'gnome'} foot={!bar && <><NetworkBadge /><AppMenu icon="more" onAct={act} /></>} onOpen={setTab} />}
 
       <div className="flex min-w-0 flex-1 flex-col">
       <ErasedBanner />

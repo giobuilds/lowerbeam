@@ -1,10 +1,14 @@
 //! What the desktop does for the app.
 
+use crate::frame::Look;
+
 /// What draws the window.
 pub const WEBVIEW: &str = "WebView2";
 
-/// The page draws the title bar, with the menu in it.
-pub const OWN_TITLE_BAR: bool = true;
+/// There is only one desktop.
+pub fn look() -> Look {
+    Look::Windows
+}
 
 /// Windows paints Mica behind the page: the desktop picture, blurred until
 /// only its colours are left. It came with Windows 11.

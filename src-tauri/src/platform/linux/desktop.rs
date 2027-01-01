@@ -1,10 +1,27 @@
 //! What the desktop does for the app.
 
+use crate::frame::Look;
+
 /// What draws the window.
 pub const WEBVIEW: &str = "WebKitGTK";
 
-/// The desktop draws the title bar, each in its own way.
-pub const OWN_TITLE_BAR: bool = false;
+/// The look that goes with the desktop the app was started on.
+pub fn look() -> Look {
+    look_for(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+}
+
+/// The names a desktop goes by, its own first: Ubuntu's is `ubuntu:GNOME`.
+fn look_for(desktop: &str) -> Look {
+    let is = |name: &str| desktop.split(':').any(|own| own.eq_ignore_ascii_case(name));
+    if is("KDE") {
+        Look::Kde
+    // Budgie says GNOME as well, for its programs, and has a look of its own.
+    } else if is("GNOME") && !is("Budgie") {
+        Look::Gnome
+    } else {
+        Look::Neutral
+    }
+}
 
 /// Nothing is painted behind the page.
 pub fn mica() -> bool {
@@ -17,4 +34,26 @@ pub fn open_in_desktop(target: impl AsRef<std::ffi::OsStr>) -> Result<(), String
     let mut cmd = crate::process::command("xdg-open");
     cmd.arg(target).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_desktop_gets_its_look() {
+        for (desktop, look) in [
+            ("GNOME", Look::Gnome),
+            ("ubuntu:GNOME", Look::Gnome),
+            ("GNOME-Classic:GNOME", Look::Gnome),
+            ("KDE", Look::Kde),
+            ("Budgie:GNOME", Look::Neutral),
+            ("X-Cinnamon", Look::Neutral),
+            ("XFCE", Look::Neutral),
+            ("sway", Look::Neutral),
+            ("", Look::Neutral),
+        ] {
+            assert_eq!(look_for(desktop), look, "{desktop}");
+        }
+    }
 }

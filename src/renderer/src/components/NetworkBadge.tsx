@@ -40,7 +40,7 @@ export function NetworkBadge(): React.JSX.Element {
       onClick={() => {
         void window.llama.network.setOffline(!view.offline).then(setView).catch(() => {})
       }}
-      className={`flex h-6.5 max-w-64 min-w-0 items-center gap-1.5 rounded-md border px-2.5 text-xs ${look}`}
+      className={`flex h-6.5 max-w-64 min-w-0 items-center gap-1.5 rounded-md border px-2.5 text-xs gnome:rounded-full kde:rounded-full ${look}`}
     >
       <Icon name="globe" className="size-3.5" />
       <span className="truncate">{label}</span>

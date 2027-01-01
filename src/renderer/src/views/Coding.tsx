@@ -404,7 +404,7 @@ function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
     return v.verdict === 'refused' ? v.evidence : null
   }
   return (
-    <div role="group" aria-label="Mode" className="flex shrink-0 gap-0.5 rounded-lg bg-hover p-0.75">
+    <div role="group" aria-label="Mode" className="flex shrink-0 gap-0.5 rounded-seg bg-hover p-0.75 gnome:bg-text/8">
       {MODES.map(([value, label, tip, icon]) => {
         const why = refused(value)
         return (
@@ -416,7 +416,7 @@ function ModeToggle({ disabled }: { disabled: boolean }): React.JSX.Element {
             disabled={disabled || why !== null}
             title={why ?? tip}
             onClick={() => setMode(value)}
-            className={`flex items-center gap-1.5 rounded-md py-1 pl-2 pr-2.5 text-[13px] disabled:opacity-40 ${mode === value ? 'bg-raised font-semibold text-text ring-1 ring-edge' : 'text-muted hover:text-text'}`}
+            className={`flex items-center gap-1.5 rounded-md py-1 pl-2 pr-2.5 text-[13px] disabled:opacity-40 ${mode === value ? 'bg-raised font-semibold text-text ring-1 ring-edge gnome:bg-text/14 gnome:ring-0' : 'text-muted hover:text-text'}`}
           >
             <Icon name={icon} className={mode === value ? 'size-3.5 text-accent' : 'size-3.5'} />
             {label}

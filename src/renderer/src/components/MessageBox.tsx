@@ -8,7 +8,7 @@ export const BOX_ICON = 'grid size-8 shrink-0 place-items-center rounded-md hove
 /** Where a message or a task is written: the text, and under it one row of small controls. */
 export function MessageBox({ children, left, right }: { children: ReactNode; left: ReactNode; right: ReactNode }): React.JSX.Element {
   return (
-    <div className="relative mx-auto flex max-w-3xl flex-col gap-2.5 rounded-2xl border border-field bg-panel px-2.5 pb-2 pt-3 focus-within:border-accent">
+    <div className="relative mx-auto flex max-w-3xl flex-col gap-2.5 rounded-composer border border-field bg-panel px-2.5 pb-2 pt-3 focus-within:border-accent">
       {children}
       <div className="flex flex-wrap items-center gap-1">
         {left}

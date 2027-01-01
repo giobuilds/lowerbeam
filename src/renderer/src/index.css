@@ -3,8 +3,8 @@
 @theme {
   --color-ink: #0b0d12;
   --color-panel: #12161f;
-  /* The column on the left. */
-  --color-column: var(--color-panel);
+  /* The column on the left, and the title bar on Linux. */
+  --color-column: var(--color-ink);
   --color-edge: #222836;
   /* The border of anything you type into or pick from: 3:1 against the page, which edge is not. */
   --color-field: #5f6a80;
@@ -16,7 +16,43 @@
   --color-bubble: #1c2230;
   --color-hover: #171c27;
   --color-text: #e6ebf5;
+
+  /* The font the desktop is set to. */
+  --font-sans: system-ui, sans-serif;
+  /* Corners: of a button, a field or a row, of a card or a dialog, and of the message box. */
+  --radius-control: 6px;
+  --radius-card: 8px;
+  --radius-composer: 12px;
+  --radius: var(--radius-control);
+  --radius-md: var(--radius-control);
+  --radius-lg: var(--radius-card);
+  --radius-seg: calc(var(--radius-control) + 3px);
+  --radius-bubble: calc(var(--radius-card) + 6px);
 }
+
+/*
+ * Each desktop's look. What is above is the neutral one, for every desktop
+ * without its own. TitleBar.tsx says which it is, and draws each one's bar.
+ */
+@custom-variant gnome (&:where([data-look='gnome'] *));
+@custom-variant kde (&:where([data-look='kde'] *));
+
+:root { --title-h: 40px; --column-w: 248px; }
+:root[data-look='windows'] {
+  --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --radius-control: 4px; --title-h: 40px; --column-w: 264px;
+  --color-column: var(--color-panel);
+}
+:root[data-look='gnome'] {
+  --radius-control: 9px; --radius-card: 12px; --radius-composer: 18px; --title-h: 47px; --column-w: 260px;
+  --color-column: var(--color-panel);
+}
+:root[data-look='kde'] {
+  --radius-control: 5px; --radius-card: 6px; --radius-composer: 8px; --title-h: 36px; --column-w: 256px;
+  --color-column: var(--color-panel);
+}
+/* Linux desktops draw nothing around a window with its own bar, not even its edge. */
+:root:is([data-look='gnome'], [data-look='kde'], [data-look='neutral']):not([data-filled]) #root { border: 1px solid var(--color-edge); }
 
 html,
 body,
@@ -28,7 +64,7 @@ body {
   margin: 0;
   background: var(--color-ink);
   color: #e6ebf5;
-  font-family: ui-sans-serif, system-ui, 'Cantarell', sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
   overflow: hidden;
 }
