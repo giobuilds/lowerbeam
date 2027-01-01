@@ -316,10 +316,6 @@ export interface GrantTerms {
 
 export const DEFAULT_TERMS: GrantTerms = { alsoRead: [], network: false, install: false }
 
-export function sameTerms(a: GrantTerms, b: GrantTerms): boolean {
-  return a.network === b.network && a.install === b.install && a.alsoRead.length === b.alsoRead.length && a.alsoRead.every((d, i) => d === b.alsoRead[i])
-}
-
 /** The terms as a sentence or two, for the run's header and the model's instructions. Empty when nothing beyond the mode is granted. */
 export function describeTerms(terms: GrantTerms, mode: CodingMode): string {
   const parts: string[] = []

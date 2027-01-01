@@ -5,6 +5,7 @@ import { DocumentsFolder } from '../components/DocumentsFolder.js'
 import type { IconName } from '../components/Icon.js'
 import { Places, ServerDot, serverWords, type SandboxProbe } from '../components/mcpServer.js'
 import { BUTTON, INPUT, Page, Problem, ROWS, Row, Section, Toggle } from '../components/page.js'
+import { useCodingStore } from '../state/codingStore.js'
 import { useMcp } from '../state/useMcp.js'
 import { AddServer } from './AddServer.js'
 import { ServerPage } from './ServerPage.js'
@@ -119,6 +120,8 @@ const WORK_TOOLS: [IconName, string, string, number][] = [
   ['tools', 'Run command', 'Runs a command in the sandbox, and shortens test and compiler output', 1]
 ]
 
+const MAP = 'Shows the model what is defined where in the project. It takes some of the context.'
+
 /** A tool that comes with the app. What it does is there for whoever points at it, or has it read out. */
 const named = (name: string, does: string): React.JSX.Element => <>{name}<span className="sr-only">. {does}</span></>
 
@@ -134,8 +137,10 @@ function ChatTools({ onMemory }: { onMemory: () => void }): React.JSX.Element {
   )
 }
 
-/** They are always on, in the modes that come last: a mode can do what the one before it can. */
+/** All but the last are always on, in the modes that come last: a mode can do what the one before it can. */
 function WorkTools(): React.JSX.Element {
+  const map = useCodingStore((s) => s.repoMap)
+  const setMap = useCodingStore((s) => s.setRepoMap)
   return (
     <Section title="Work">
       <div className={ROWS}>
@@ -146,6 +151,9 @@ function WorkTools(): React.JSX.Element {
             </span>
           </Row>
         ))}
+        <Row icon="models" label={named('Project map', MAP)} title={MAP}>
+          <Toggle on={map} label="Project map" onChange={setMap} />
+        </Row>
       </div>
     </Section>
   )

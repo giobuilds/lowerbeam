@@ -6,6 +6,7 @@ import { HealthCheck } from '../components/HealthCheck.js'
 import { Icon } from '../components/Icon.js'
 import { sizeOf } from '../components/InstalledModels.js'
 import { KnownSettings } from '../components/KnownSettings.js'
+import { MeasureForWork } from '../components/MeasureForWork.js'
 import { CARD, Fold, INPUT, LINK, Page, ROWS, Row, Section, TAG, Toggle } from '../components/page.js'
 import { ServerTrouble } from '../components/ServerTrouble.js'
 import { Speculation } from '../components/Speculation.js'
@@ -55,6 +56,11 @@ export function ModelPage({ path, onBack, onLog, onFlags }: { path: string; onBa
           <Fold title="Compare speeds">
             <SpeedComparison path={path} />
           </Fold>
+          {model?.hasChatTemplate && (
+            <Fold title="Work">
+              <MeasureForWork path={path} />
+            </Fold>
+          )}
         </>
       )}
     </Page>

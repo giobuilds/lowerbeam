@@ -81,9 +81,9 @@ deleted when you uninstall it.
 | `coding/<run>.words.jsonl` | Left by version 0.19.0 and older: the model's reasoning and prose for each round of a run. Runs no longer write it | The delete button beside its conversation, or *Delete all Work runs* |
 | `coding/<run>.cmd-N.txt` | The full output of each command a run executed, which can include your project's source | The delete button beside its conversation, *Delete all Work runs*, or a retention period |
 | `coding/workspaces/<run>/` | A full copy of the project an edit or run-mode run worked in, with its changes and the undo record | *Discard* on the run, the delete button beside its conversation, *Delete all Work runs*, or a retention period |
-| `coding/measure/` | Journals and answers from *Measure this model* (on the app's own small sample project, not yours) | *Delete all Work runs* |
+| `coding/measure/` | Journals and answers from *Test*, under *Work* on the page of a model (on the app's own small sample project, not yours) | *Delete all Work runs* |
 | `coding/local-capability.json`, `coding/model-hashes.json` | Results of measuring a model, and the SHA-256 of model files so they are hashed once | *Delete all app data* |
-| `~/.local/share/dev.lowerbeam.tauri/` (WebKitGTK storage), and `Local Storage`, `Cache`, `Cookies`, … in the data folder from the Electron version | Browser storage for the app's window: collapsed Work project headings, and cookies and cache from pages opened in it | *Delete all app data* |
+| `~/.local/share/dev.lowerbeam.tauri/` (WebKitGTK storage), and `Local Storage`, `Cache`, `Cookies`, … in the data folder from the Electron version | Browser storage for the app's window: collapsed Work project headings, whether Work uses the project map and compacts by itself, and cookies and cache from pages opened in it | *Delete all app data* |
 
 ***Delete all app data*** stops everything and restarts the app, which deletes
 all of the above before it opens anything, then says so, or names what it could

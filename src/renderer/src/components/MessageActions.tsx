@@ -30,7 +30,7 @@ export function CopyAction({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-/** Opens and closes the settings of a chat or of Work, in the header. */
+/** Opens and closes the settings of a chat, in the header. */
 export function SettingsAction({ open, onToggle }: { open: boolean; onToggle: () => void }): React.JSX.Element {
   return (
     <button type="button" aria-expanded={open} title={open ? 'Hide settings' : 'Settings'} onClick={onToggle} className={`grid size-8 shrink-0 place-items-center rounded-md hover:bg-hover ${open ? 'bg-hover text-accent' : 'text-muted hover:text-text'}`}>
