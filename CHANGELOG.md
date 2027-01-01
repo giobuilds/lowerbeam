@@ -47,6 +47,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Settings is a page of its own, not a window over the app. It has everything about the app itself: the theme and style, dictation, Offline, the Local API, the memory notes, your data, and the version with its updates, which was in the window *About*.
+- Work is a shorter page. What the model did is one line, *12 steps*, that opens into plain words. The changes are one card with *Apply*, the files and the last test, and a click on a file shows its changes beside the conversation. *Access*, in the message box, has the network, package installs and other folders. Compacting is behind the ring, the project map under *Tools*, and both stay as you set them. *Measure this model* is now *Test*, under *Work* on the page of a model. The settings and the guide of Work are gone.
 - Tools is a short page. Each MCP server has a page of its own, with its state, what it can reach and its tools. *Restart* starts it again, and *Remove* asks first.
 - You can give Lowerbeam the style of another desktop: Windows, GNOME, KDE or a minimal one, under *Settings*. *Automatic* is the one of your own desktop.
 - Models is one page, with what was under Server and Tuning. It has the models on this machine and the downloads side by side, then the search for more, then llama.cpp and your graphics card. *Use* starts a model. Several models at once and the log are under *Advanced*.

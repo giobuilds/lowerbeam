@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useCodingStore } from '../state/codingStore.js'
 import { codingContext, compactTokens, compactWaits } from '@shared/codingContext.js'
 import type { CodingRunSummary, JournalEvent } from '@shared/coding.js'
 import { CompactLine, ContextRing } from './ContextRing.js'
+import { INPUT, Toggle } from './page.js'
 
 const EMPTY: JournalEvent[] = []
 
@@ -51,14 +53,59 @@ export function CodingContextMeter({ run, currentLimit }: { run?: CodingRunSumma
         </div>
       )}
       {context.lastSnapshot === 'refused' && <p className="break-words text-rose-300">{context.lastSnapshotReason ?? 'Compaction refused'}</p>}
-      {live && (
+      {live ? (
         <CompactLine
           says={context.snapshotEnabled ? 'Compacts when full' : 'Does not compact itself'}
           disabled={waits || context.compacting}
           title="Replace the older messages with a summary, before the model’s next step"
           onCompact={() => void compact(run.id)}
         />
-      )}
+      ) : <Automatic />}
     </ContextRing>
+  )
+}
+
+/** Whether the next run makes room by itself, when it fills its memory up. */
+function Automatic(): React.JSX.Element {
+  const on = useCodingStore((s) => s.snapshot)
+  const trigger = useCodingStore((s) => s.snapshotTriggerShare)
+  const keep = useCodingStore((s) => s.snapshotKeepShare)
+  const { setSnapshot, setSnapshotShare } = useCodingStore.getState()
+  return (
+    <div className="space-y-2 border-t border-edge pt-2.5">
+      <div title="Replaces the older messages with a summary, in the middle of a run" className="flex items-center justify-between gap-2 text-text">
+        Compact by itself
+        <Toggle on={on} label="Compact by itself" onChange={setSnapshot} />
+      </div>
+      {on && (
+        <p className="flex items-center gap-1.5">
+          At <Percent label="How full it is then, in percent" value={trigger} onChange={(share) => setSnapshotShare('trigger', share)} /> %, keeping{' '}
+          <Percent label="How much of the newest stays, in percent" value={keep} onChange={(share) => setSnapshotShare('keep', share)} /> %
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Half a number is not one yet, so what is typed counts once it is between 5 and 95. */
+function Percent({ label, value, onChange }: { label: string; value: number; onChange: (share: number) => void }): React.JSX.Element {
+  const [typed, setTyped] = useState<string | null>(null)
+  return (
+    <input
+      aria-label={label}
+      title={label}
+      type="number"
+      min={5}
+      max={95}
+      step={5}
+      value={typed ?? Math.round(value * 100)}
+      onChange={(e) => {
+        setTyped(e.target.value)
+        const next = Number(e.target.value)
+        if (next >= 5 && next <= 95) onChange(next / 100)
+      }}
+      onBlur={() => setTyped(null)}
+      className={`${INPUT} w-14`}
+    />
   )
 }

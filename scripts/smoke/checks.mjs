@@ -1067,10 +1067,28 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.call('coding.apply', run, {})
     await page.goTo('Work')
     await page.click('Change the note')
-    await page.shows('applied to the project', '+changed by the run')
+    await page.shows('1 file changed', 'Applied')
+    await page.click('note.txt')
+    await page.shows('+changed by the run')
     await page.click('Undo')
-    await page.shows('Apply to project')
+    await waitFor('Apply to come back', () => page.run(() => [...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Apply')))
     must(note() === original, 'the project was not restored')
+    // The changes are beside the run until they are closed.
+    await page.click('Close')
+    await waitFor('the changes to close', async () => !(await page.text()).includes('+changed by the run'))
+  })
+  await check('asks before it throws the changes of a run away', async () => {
+    await page.click('Discard')
+    await page.shows('Discard these changes?', 'Your project stays as it is.')
+    await page.click('Cancel')
+    must((await page.call('coding.changes', run)).files.length === 1, 'they are gone')
+  })
+  await check('has what a run may reach behind one button', async () => {
+    await page.click('Access')
+    await page.shows('Network', 'Package installs', 'Read other folders')
+    const on = await page.run(() => [...document.querySelectorAll('[role=dialog] [role=switch]')].map((s) => `${s.disabled} ${s.ariaChecked}`).join())
+    must(on === 'true false,true false', `Ask has ${on}`)
+    await page.click('Access')
   })
   await check('shows code in a coding answer as a block that can be copied', async () => {
     const head = await page.run(() => {
@@ -1100,6 +1118,10 @@ async function commands(session, check, web, { run, git, original, note }) {
       const end = await finish(task)
       must(end.denials > 0 && !end.answer.includes('kept-from-the-model'), end)
     }
+    await page.click('Read ../secret.txt')
+    await page.shows('1 refused')
+    await page.click('1 step')
+    await page.shows('Read ../secret.txt · Outside the project')
     await page.call('server.stop')
   })
   await check('looks up a library in the version that is installed', async () => {
@@ -1277,6 +1299,17 @@ async function setUpAgain({ page, opened, root }, check) {
     await page.shows('Loaded', 'Stop it to change them', '30 tokens a second. The shared profile got 41.')
     const { config } = await page.call('server.status')
     must(config.parallel === 2 && config.cacheTypeK === 'q8_0' && config.contextSize === 512, JSON.stringify(config))
+  })
+  await check('tests on its page whether a model can do Work', async () => {
+    // The button of the same name at the left is the way to Work itself.
+    await page.run(() => [...document.querySelectorAll('main button')].find((b) => b.textContent.trim() === 'Work').click())
+    await page.shows('Not tested')
+    await page.click('Test')
+    await page.shows('Testing…')
+    // The one that stops the model waits for it.
+    await page.click('Stop')
+    await page.shows('Not tested')
+    must((await page.call('server.status')).phase === 'ready', 'it stopped the model')
   })
   await check('shows what is shared of a launch profile, and fills in the form with it', async () => {
     await page.click('Share')

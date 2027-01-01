@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { DEFAULT_TERMS, groupCodingConversations, askedWhere, shownArgs, waitingFor, type CodingRunSummary, type CodingStartRequest, type JournalEvent } from '../../src/shared/coding.js'
-import { readCollapsedProjects, subscribeToCoding, useCodingStore } from '../../src/renderer/src/state/codingStore.js'
+import { readCollapsedProjects, readRunOptions, subscribeToCoding, useCodingStore } from '../../src/renderer/src/state/codingStore.js'
 
 const saved: CodingRunSummary[] = []
 const requests: CodingStartRequest[] = []
@@ -148,6 +148,19 @@ settings.set('coding.collapsedProjects', 'invalid json')
 assert.deepEqual(readCollapsedProjects(), [])
 settings.set('coding.collapsedProjects', '[true, null, "", "/valid", "/valid"]')
 assert.deepEqual(readCollapsedProjects(), ['/valid'])
+// The map and compaction stay as they were chosen, and nonsense is not taken over.
+state().setRepoMap(true)
+state().setSnapshotShare('trigger', 0.8)
+assert.deepEqual(readRunOptions(), { repoMap: true, snapshot: false, snapshotTriggerShare: 0.8, snapshotKeepShare: 0.3 })
+settings.set('coding.options', '{"snapshot":"yes","snapshotTriggerShare":7}')
+assert.deepEqual(readRunOptions(), { repoMap: false, snapshot: false, snapshotTriggerShare: 0.5, snapshotKeepShare: 0.3 })
+settings.set('coding.options', 'null')
+assert.equal(readRunOptions().repoMap, false)
+// A folder in the project is readable already, however its path is written.
+Object.assign(window.llama.coding, { pickReadRoot: async () => 'C:\\work\\src' })
+useCodingStore.setState({ project: 'C:\\work', terms: DEFAULT_TERMS })
+await state().addReadRoot()
+assert.deepEqual(state().terms.alsoRead, [])
 stop()
 
 // The question a run is waiting on.
@@ -171,4 +184,4 @@ assert.equal(askedWhere({ web: true }), 'an online service')
 assert.equal(askedWhere({ web: false, sandbox: null }), 'a program on this computer that runs outside the sandbox')
 const lent = { internet: true, folders: [{ path: '/notes', write: true }, { path: '/read', write: false }] }
 assert.equal(askedWhere({ web: false, sandbox: lent }), 'a program in the sandbox that can reach the internet and change /notes')
-console.log('54 assertions passed')
+console.log('58 assertions passed')

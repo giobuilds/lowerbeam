@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { askedWhere, shownArgs, type ApprovalAsked } from '@shared/coding.js'
 import { useCodingStore } from '../state/codingStore.js'
+import { Icon } from './Icon.js'
+import { BUTTON, LINK, PRIMARY } from './page.js'
 
 /** Longer than this, a value is cut until the person asks for the rest. */
 const CUT = 300
@@ -23,29 +25,29 @@ export function ApprovalCard({ runId, asked }: { runId: string; asked: ApprovalA
   }
 
   return (
-    <section aria-label="Allow this tool call?" className="mb-3 rounded border border-amber-900/60 bg-amber-950/20 p-3 text-xs">
-      <div className="flex items-baseline gap-2">
-        <h3 className="font-medium text-slate-100">Allow this tool call?</h3>
-        <span className="ml-auto text-[11px] text-amber-200">Task paused</span>
+    <section aria-label="Allow this tool call?" className="flex flex-col gap-2 rounded-lg border border-amber-800 bg-panel p-3.5 text-[13px]">
+      <div className="flex items-center gap-2">
+        <Icon name={asked.web ? 'globe' : 'tools'} className="size-4 text-muted" />
+        <h3 className="font-semibold">Allow this tool call?</h3>
+        <span className="ml-auto flex items-center gap-1.5 text-xs text-amber-200"><Icon name="clock" className="size-3.5" />Task paused</span>
       </div>
-      <p className="mt-2 text-muted">
-        <span className="font-mono text-slate-200">{asked.tool}</span> on <span className="text-slate-200">{asked.server}</span>,{' '}
-        {askedWhere(asked)}.
+      <p className="text-muted">
+        <span className="font-mono text-xs text-text">{asked.tool}</span> on <span className="text-text">{asked.server}</span>, {askedWhere(asked)}
       </p>
       {asked.about && (
-        <p className="mt-0.5 line-clamp-2 text-[11px] text-muted" title={asked.about}>
+        <p className="line-clamp-2 text-xs text-muted" title={asked.about}>
           {asked.about}
         </p>
       )}
-      <p className="mt-2 text-[11px] text-muted">{args.length > 0 ? 'It will send:' : 'It sends nothing with the call.'}</p>
+      <p className="text-xs text-muted">{args.length > 0 ? 'It will send' : 'It sends nothing with it'}</p>
       {args.length > 0 && (
-        <dl className="mt-1 max-h-80 space-y-1 overflow-y-auto rounded bg-ink p-2">
+        <dl className="max-h-80 space-y-1 overflow-y-auto rounded-md bg-ink p-2.5 text-xs">
           {args.map(([name, value]) => (
             <div key={name} className="flex gap-3">
-              <dt className="w-24 shrink-0 truncate font-mono text-[11px] text-muted" title={name}>
+              <dt className="w-24 shrink-0 truncate font-mono text-muted" title={name}>
                 {name}
               </dt>
-              <dd className="min-w-0 whitespace-pre-wrap break-words text-slate-200">
+              <dd className="min-w-0 whitespace-pre-wrap break-words text-text">
                 {whole || value.length <= CUT ? value : `${value.slice(0, CUT)}…`}
               </dd>
             </div>
@@ -53,27 +55,13 @@ export function ApprovalCard({ runId, asked }: { runId: string; asked: ApprovalA
         </dl>
       )}
       {long && (
-        <button type="button" aria-expanded={whole} onClick={() => setWhole(!whole)} className="mt-1 text-[11px] text-muted hover:text-slate-200">
-          {whole ? 'Show less' : 'Show all of it'}
+        <button type="button" aria-expanded={whole} onClick={() => setWhole(!whole)} className={`${LINK} self-start`}>
+          {whole ? 'Show less' : 'Show more'}
         </button>
       )}
-      <div className="mt-3 flex justify-end gap-2">
-        <button
-          type="button"
-          disabled={sent}
-          onClick={() => answer(false)}
-          className="rounded border border-edge px-3 py-1 text-xs text-slate-200 hover:border-accent disabled:opacity-50"
-        >
-          Don’t allow
-        </button>
-        <button
-          type="button"
-          disabled={sent}
-          onClick={() => answer(true)}
-          className="rounded bg-accent px-3 py-1 text-xs font-medium text-ink disabled:opacity-50"
-        >
-          Allow
-        </button>
+      <div className="flex justify-end gap-2">
+        <button type="button" disabled={sent} onClick={() => answer(false)} className={BUTTON}>Don’t allow</button>
+        <button type="button" disabled={sent} onClick={() => answer(true)} className={PRIMARY}>Allow</button>
       </div>
     </section>
   )

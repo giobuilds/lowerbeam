@@ -39,7 +39,7 @@ interface CodingState {
   sandbox: { ok: boolean; reason: string | null; toolchain: string } | null
   /** What the capability record says about the loaded model; null while it is being identified. */
   capability: CapabilityStatus | null
-  /** "Measure this model": the one running, or the last one this session. */
+  /** The test of a model for Work: the one running, or the last one this session. */
   measure: MeasureProgress | null
   /** An edit run's changes, once fetched; the last apply or undo result beside them. */
   changes: Record<string, ChangeSet | null>
@@ -58,7 +58,8 @@ interface CodingState {
   addReadRoot: () => Promise<void>
   removeReadRoot: (dir: string) => void
   loadCapability: () => Promise<void>
-  startMeasure: () => Promise<void>
+  /** Test a model for Work: one that is running, by the name it is asked with. */
+  startMeasure: (model: string) => Promise<void>
   cancelMeasure: () => Promise<void>
   loadChanges: (runId: string) => Promise<void>
   loadEvidence: (runId: string) => Promise<void>
@@ -87,6 +88,7 @@ interface CodingState {
 }
 
 const COLLAPSED_PROJECTS = 'coding.collapsedProjects'
+const OPTIONS = 'coding.options'
 
 /** The sidebar preference is local to this app; a malformed or inaccessible
  * preference shouldn't affect any coding run or conversation. */
@@ -110,6 +112,39 @@ function saveCollapsedProjects(roots: string[]): void {
   }
 }
 
+/** How runs start until it is changed: what was chosen last, where it can be read. */
+interface RunOptions {
+  repoMap: boolean
+  snapshot: boolean
+  snapshotTriggerShare: number
+  snapshotKeepShare: number
+}
+
+const isShare = (value: unknown): value is number => typeof value === 'number' && value > 0 && value < 1
+
+export function readRunOptions(): RunOptions {
+  let saved: Partial<Record<keyof RunOptions, unknown>> = {}
+  try {
+    saved = Object(JSON.parse(localStorage.getItem(OPTIONS) ?? '{}')) as typeof saved
+  } catch {
+    /* storage is optional */
+  }
+  return {
+    repoMap: saved.repoMap === true,
+    snapshot: saved.snapshot === true,
+    snapshotTriggerShare: isShare(saved.snapshotTriggerShare) ? saved.snapshotTriggerShare : 0.5,
+    snapshotKeepShare: isShare(saved.snapshotKeepShare) ? saved.snapshotKeepShare : 0.3
+  }
+}
+
+function saveRunOptions({ repoMap, snapshot, snapshotTriggerShare, snapshotKeepShare }: RunOptions): void {
+  try {
+    localStorage.setItem(OPTIONS, JSON.stringify({ repoMap, snapshot, snapshotTriggerShare, snapshotKeepShare }))
+  } catch {
+    /* they still hold for this session */
+  }
+}
+
 export const useCodingStore = create<CodingState>((set, get) => ({
   project: null,
   collapsedProjects: readCollapsedProjects(),
@@ -122,10 +157,7 @@ export const useCodingStore = create<CodingState>((set, get) => ({
   task: '',
   mode: 'inspect',
   terms: DEFAULT_TERMS,
-  repoMap: false,
-  snapshot: false,
-  snapshotTriggerShare: 0.5,
-  snapshotKeepShare: 0.3,
+  ...readRunOptions(),
   sandbox: null,
   capability: null,
   measure: null,
@@ -198,16 +230,19 @@ export const useCodingStore = create<CodingState>((set, get) => ({
 
   setRepoMap(on) {
     set({ repoMap: on })
+    saveRunOptions(get())
   },
 
   setSnapshot(on) {
     set({ snapshot: on })
+    saveRunOptions(get())
   },
 
   setSnapshotShare(which, value) {
-    if (!Number.isFinite(value) || value <= 0 || value >= 1) return
+    if (!isShare(value)) return
     if (which === 'trigger') set({ snapshotTriggerShare: value })
     else set({ snapshotKeepShare: value })
+    saveRunOptions(get())
   },
 
   async addReadRoot() {
@@ -215,7 +250,7 @@ export const useCodingStore = create<CodingState>((set, get) => ({
     if (!dir) return
     const { terms, project } = get()
     // The project is granted already; a folder inside it adds nothing.
-    if (project && (dir === project || dir.startsWith(project + '/'))) return
+    if (project && (dir === project || [`${project}/`, `${project}\\`].some((inside) => dir.startsWith(inside)))) return
     if (!terms.alsoRead.includes(dir)) set({ terms: { ...terms, alsoRead: [...terms.alsoRead, dir] } })
   },
 
@@ -239,10 +274,10 @@ export const useCodingStore = create<CodingState>((set, get) => ({
     }
   },
 
-  async startMeasure() {
+  async startMeasure(model) {
     set({ error: null })
     try {
-      set({ measure: await window.llama.coding.measure(useServerStore.getState().activeModel) })
+      set({ measure: await window.llama.coding.measure(model) })
     } catch (err) {
       set({ error: (err as Error).message })
     }

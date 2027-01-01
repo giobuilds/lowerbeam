@@ -15,7 +15,6 @@ import { useSetupStore } from './state/setupStore.js'
 import { FlagReference } from './components/FlagReference.js'
 import type { HeldLink } from '@shared/types.js'
 import { HeldLinkDialog } from './components/HeldLinkDialog.js'
-import { CodingHelp } from './components/CodingHelp.js'
 import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
 import { subscribeToCoding } from './state/codingStore.js'
@@ -39,7 +38,6 @@ export default function App(): React.JSX.Element {
   const [back, setBack] = useState<'chat' | 'coding'>('chat')
   if ((tab === 'chat' || tab === 'coding') && tab !== back) setBack(tab)
   const [showFlags, setShowFlags] = useState(false)
-  const [showCodingHelp, setShowCodingHelp] = useState(false)
   const [heldLink, setHeldLink] = useState<HeldLink | null>(null)
   const [column, setColumn] = useState(true)
   const frame = useFrame()
@@ -142,7 +140,6 @@ export default function App(): React.JSX.Element {
   const dialogs = (
     <>
       {showFlags && <FlagReference onClose={() => setShowFlags(false)} />}
-      {showCodingHelp && <CodingHelp onClose={() => setShowCodingHelp(false)} />}
       {heldLink && <HeldLinkDialog link={heldLink} onClose={() => setHeldLink(null)} />}
     </>
   )
@@ -182,7 +179,7 @@ export default function App(): React.JSX.Element {
         ) : tab === 'models' ? (
           <Models key={visit.count} log={visit.at === 'log'} onFlags={() => setShowFlags(true)} />
         ) : tab === 'coding' ? (
-          <Coding onHelp={() => setShowCodingHelp(true)} onOpenLog={() => open('models', 'log')} onOpenModels={() => open('models')} />
+          <Coding onOpenLog={() => open('models', 'log')} onOpenModels={() => open('models')} />
         ) : tab === 'tools' ? (
           <Tools key={visit.count} onMemory={() => open('settings', 'memory')} />
         ) : (
