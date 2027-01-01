@@ -1,150 +1,117 @@
-import { useState } from 'react'
-import type { ToolCallView } from '@shared/types.js'
-import { mcpDecisions } from '@shared/mcpConfirm.js'
+import { useState, type ReactNode } from 'react'
+import type { ToolCallView, ToolSource } from '@shared/types.js'
 import { WEB_TOOLS } from '@shared/autoSearch.js'
-import { SEARCH_DOCUMENTS } from '@shared/documents.js'
+import { argumentsOf, chatStep, siteOf, sourcesOf, type ChatStep } from '@shared/chatSteps.js'
+import { askedWhere, shownArgs } from '@shared/coding.js'
+import { mcpDecisions } from '@shared/mcpConfirm.js'
 import { useChatStore } from '../state/chatStore.js'
+import { AskToRun } from './AskToRun.js'
+import { Icon } from './Icon.js'
+import { Spinner, TONES, Words } from './RunSteps.js'
+import { useMcpServers } from './useMcpServers.js'
 
-const LABELS: Record<string, string> = {
-  web_search: 'Searched the web',
-  fetch_page: 'Read a page',
-  create_file: 'Writing a file',
-  calculate: 'Calculated',
-  date_time: 'Worked out a date or time',
-  [SEARCH_DOCUMENTS]: 'Searched your documents'
-}
-
-/** The same, while it waits to be allowed or when it did not run. */
-const NOT_DONE: Record<string, string> = {
-  web_search: 'Search the web',
-  [SEARCH_DOCUMENTS]: 'Search your documents'
-}
+/** More steps than this are folded away once the reply is there. */
+const STEPS = 3
+/** What one search finds, and a page or two. */
+const SOURCES = 6
+const LINE = '-ml-1 flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-xs'
 
 /**
- * What the model did before answering.
- *
- * Shown collapsed: the point of the two-tier design is that the full result is
- * not the answer, and a wall of page text above every reply would bury the reply.
- * The sources stay visible, because a claim drawn from the web is worth being
- * able to check.
+ * What the model did before it answered, a line for each. What a tool gave it
+ * is behind its line: a wall of page text above every reply would bury the
+ * reply. Where it comes from stays in view, as that is worth being able to check.
  */
-export function ToolCalls({ calls }: { calls: ToolCallView[] }): React.JSX.Element | null {
-  const [openId, setOpenId] = useState<string | null>(null)
-  if (calls.length === 0) return null
-
+export function ToolCalls({ calls, streaming }: { calls: ToolCallView[]; streaming: boolean }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const asked = calls.find((call) => call.awaiting)
+  const steps = calls.filter((call) => !call.awaiting)
+  const fold = !streaming && steps.length > STEPS
+  const sources = sourcesOf(calls)
   return (
-    <div className="mb-2 space-y-1.5">
-      {calls.map((call) => {
-        const query = readQuery(call)
-        const open = openId === call.id
-        return (
-          <div key={call.id} className="rounded border border-edge bg-ink/50 px-2 py-1.5">
-            <div className="flex items-baseline gap-2 text-[11px]">
-              <span className={call.ok === false ? 'text-rose-300' : 'text-violet-300'}>
-                {((call.awaiting || call.ok === false) && NOT_DONE[call.name]) || (LABELS[call.name] ?? call.name)}
-              </span>
-              {query && <span className="min-w-0 flex-1 truncate text-slate-300">{query}</span>}
-              {call.awaiting && <span className="text-amber-200">waiting for you</span>}
-              {call.summary === undefined && !call.awaiting && (
-                <span className="animate-pulse text-muted">working…</span>
-              )}
-              {call.approxTokens !== undefined && (
-                <span className="shrink-0 text-muted" title="Roughly what this result cost in context">
-                  ~{call.approxTokens} tokens
-                </span>
-              )}
-              {call.content && (
-                <button
-                  type="button"
-                  onClick={() => setOpenId(open ? null : call.id)}
-                  aria-expanded={open}
-                  className="shrink-0 text-muted hover:text-accent"
-                >
-                  {open ? 'hide' : 'show'}
-                </button>
-              )}
-            </div>
-
-            {call.reason && <p className="mt-0.5 text-[11px] text-muted">Searched by Auto: {call.reason}</p>}
-
-            {call.awaiting && (
-              <div className="mt-1.5">
-                <p className="text-[11px] leading-snug text-slate-300">
-                  {(WEB_TOOLS as readonly string[]).includes(call.name)
-                    ? 'This chat has passages from your documents. Send this to the internet?'
-                    : 'Run this tool from an MCP server?'}
-                </p>
-                {call.argumentsJson && call.argumentsJson !== '{}' && (
-                  <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded bg-ink p-2 text-[11px] text-muted">
-                    {formatArgs(call.argumentsJson)}
-                  </pre>
-                )}
-                <div className="mt-2 flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => mcpDecisions.decide(call.id, true)}
-                    className="rounded border border-edge px-2 py-1 text-[11px] text-slate-200 hover:border-accent"
-                  >
-                    Allow
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => mcpDecisions.decide(call.id, false)}
-                    className="rounded px-2 py-1 text-[11px] text-muted hover:text-slate-200"
-                  >
-                    Don’t run
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {call.sources && call.sources.length > 0 && (
-              <ul className="mt-1 space-y-0.5">
-                {call.sources.map((s, at) => (
-                  <li key={at} className="truncate text-[11px]">
-                    {s.file ? (
-                      <button type="button" onClick={() => openDocument(s.file!)} className="text-accent hover:underline" title={`Open ${s.file}`}>
-                        {s.title}
-                      </button>
-                    ) : (
-                      <a href={s.url} className="text-accent hover:underline" title={s.url}>
-                        {s.title || s.url}
-                      </a>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {open && call.content && (
-              <pre className="mt-1.5 max-h-64 overflow-auto whitespace-pre-wrap rounded bg-ink p-2 text-[11px] text-muted">
-                {call.content}
-              </pre>
-            )}
-          </div>
-        )
-      })}
+    <div className="mb-2 flex flex-col gap-1.5">
+      {fold && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={`${LINE} self-start text-muted hover:bg-hover hover:text-text`}>
+          <Icon name={open ? 'open' : 'closed'} className="size-3.5" />
+          {steps.length} steps
+        </button>
+      )}
+      {steps.length > 0 && (!fold || open) && (
+        <ol className={`flex flex-col gap-1 ${fold ? 'pl-5' : ''}`}>
+          {steps.map((call) => <Line key={call.id} call={call} />)}
+        </ol>
+      )}
+      {sources.length > 0 && <Sources sources={sources} />}
+      {asked && <Asked key={asked.id} call={asked} />}
     </div>
+  )
+}
+
+function Line({ call }: { call: ToolCallView }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const step = chatStep(call)
+  const why = call.reason && `Searched by Auto: ${call.reason}`
+  const cost = call.approxTokens !== undefined && `About ${call.approxTokens.toLocaleString()} tokens`
+  const title = [why, cost].filter(Boolean).join('\n') || undefined
+  const colour = step.tone ? TONES[step.tone] : 'text-muted'
+  const words: ReactNode = <>{step.running ? <Spinner /> : <Icon name={step.icon} className="size-3.5" />}<Words step={step} /></>
+  if (step.running || !(call.content || why)) return <li role={step.running ? 'status' : undefined} title={title} className={`${LINE} ${colour}`}>{words}</li>
+  return (
+    <li>
+      <button type="button" aria-expanded={open} title={title} onClick={() => setOpen(!open)} className={`${LINE} hover:bg-hover ${colour}`}>
+        {words}
+        <Icon name={open ? 'open' : 'closed'} className="size-3.5" />
+      </button>
+      {open && (
+        <div className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words border-l-2 border-edge pl-3 text-xs leading-5 text-muted">
+          {why && <p>{why}</p>}
+          {call.content}
+        </div>
+      )}
+    </li>
+  )
+}
+
+const CHIP = 'max-w-60 truncate rounded-full border border-edge px-2.5 py-0.5 text-xs text-muted hover:bg-hover hover:text-text'
+
+function Sources({ sources }: { sources: ToolSource[] }): React.JSX.Element {
+  const [all, setAll] = useState(false)
+  const shown = all ? sources : sources.slice(0, SOURCES)
+  return (
+    <div role="group" aria-label="Sources" className="flex flex-wrap gap-1.5">
+      {shown.map((source, at) => source.file
+        ? <button key={at} type="button" onClick={() => openDocument(source.file!)} title={`Open ${source.file}`} className={CHIP}>{source.title}</button>
+        : <a key={at} href={source.url} title={[source.title, source.url].filter(Boolean).join('\n')} className={CHIP}>{siteOf(source.url)}</a>)}
+      {shown.length < sources.length && <button type="button" aria-label="Show all sources" onClick={() => setAll(true)} className={CHIP}>+{sources.length - shown.length}</button>}
+    </div>
+  )
+}
+
+function Asked({ call }: { call: ToolCallView }): React.JSX.Element {
+  const servers = useMcpServers()
+  const answer = async (allow: boolean): Promise<boolean> => {
+    mcpDecisions.decide(call.id, allow)
+    return true
+  }
+  const args = shownArgs(argumentsOf(call))
+  if ((WEB_TOOLS as readonly string[]).includes(call.name)) {
+    return (
+      <AskToRun icon="globe" title="Send this to the internet?" waits="Waiting for you" args={args} onAnswer={answer}>
+        <p className="text-muted">This chat has passages from your documents.</p>
+      </AskToRun>
+    )
+  }
+  const [id, ...tool] = call.name.split('__')
+  const server = servers.find((one) => one.id === id)
+  const web = /^https?:/i.test(server?.command ?? '')
+  return (
+    <AskToRun icon={web ? 'globe' : 'tools'} title="Allow this tool call?" waits="Waiting for you" args={args} onAnswer={answer}>
+      <p className="text-muted">
+        <span className="font-mono text-xs text-text">{tool.join('__') || call.name}</span> on <span className="text-text">{server?.name ?? id}</span>{server && `, ${askedWhere({ web, sandbox: server.sandbox })}`}
+      </p>
+    </AskToRun>
   )
 }
 
 function openDocument(file: string): void {
   void window.llama.documents.open(file).catch((err: Error) => useChatStore.setState({ error: err.message }))
-}
-
-function formatArgs(argumentsJson: string): string {
-  try {
-    return JSON.stringify(JSON.parse(argumentsJson), null, 2)
-  } catch {
-    return argumentsJson
-  }
-}
-
-function readQuery(call: ToolCallView): string {
-  try {
-    const args = JSON.parse(call.argumentsJson) as Record<string, unknown>
-    return String(args['query'] ?? args['url'] ?? args['name'] ?? args['expression'] ?? args['start'] ?? '')
-  } catch {
-    return ''
-  }
 }

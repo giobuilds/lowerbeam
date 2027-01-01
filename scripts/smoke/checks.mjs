@@ -745,7 +745,8 @@ async function chat(session, check, web) {
     await page.click('Hide settings')
     const needed = await reply('[needs search] what is new')
     must(needed.toolCalls?.length === 1 && needed.toolCalls[0].ok && needed.toolCalls[0].reason, needed)
-    await page.shows('Searched by Auto')
+    await page.click('· Auto')
+    await page.shows('Searched by Auto: ')
     web.served = 0
     const not = await reply('hello again')
     must(!not.toolCalls && web.served === 0, not)
@@ -762,7 +763,7 @@ async function chat(session, check, web) {
     await page.click('Hide settings')
     const last = await reply('[my documents] total amount')
     must(last.toolCalls?.length === 1 && last.toolCalls[0].ok && last.toolCalls[0].sources[0].file === 'bill.pdf', last)
-    await page.shows('Searched your documents', '[1] bill.pdf, page 2')
+    await page.shows('Searched your documents for “total amount”', '[1] bill.pdf, page 2')
   })
   await check('asks before it uses the web in a chat with passages from documents', async () => {
     web.served = 0
@@ -770,13 +771,14 @@ async function chat(session, check, web) {
     await page.type('what is new')
     await page.click('Search')
     await page.click('Send')
-    await page.shows('Search the web', 'This chat has passages from your documents', 'from the model')
-    await page.click('Don’t run')
+    await page.shows('Send this to the internet?', 'This chat has passages from your documents', 'from the model')
+    await page.click('Don’t allow')
     const last = await waitFor('the reply', async () => {
       const messages = await saved()
       return messages.length === before + 2 && messages.at(-1).content && messages.at(-1)
     })
     must(last.toolCalls?.length === 1 && last.toolCalls[0].ok === false && web.served === 0, { last, served: web.served })
+    await page.shows('Search the web for “from the model” · not run')
   })
   await check('stops the server when it closes', async () => {
     const { pid } = await page.call('server.status')
@@ -1196,6 +1198,37 @@ async function commands(session, check, web, { run, git, original, note }) {
     const failed = events.find((event) => event.type === 'server.failed')
     must(!events.some((event) => event.type === 'approval.asked'), events)
     must(box.ok && box.servers ? !failed && answer.includes('from the run') : failed?.why.startsWith('Not started'), events)
+    await page.call('server.stop')
+    await page.call('mcp.save', configs)
+  })
+  await check('asks in a chat before the model calls an MCP server, and does what the person says', async () => {
+    const { configs } = await page.call('mcp.list')
+    await page.call('mcp.save', [...configs, { id: 'told', name: 'Told', command: `${web.url}/mcp`, args: [], enabled: true, offeredIn: ['chat'] }])
+    await page.call('server.start', LAUNCH)
+    await session.serverReady()
+    await page.goTo('Chat')
+    await page.click('New chat')
+    await page.click('Settings')
+    await page.click('Told')
+    await page.click('Hide settings')
+    const last = async () => {
+      const [newest] = await page.call('chat.list')
+      return (await page.call('chat.get', newest.id)).messages
+    }
+    for (const allow of [true, false]) {
+      const before = web.called
+      await page.type('Call told__say')
+      await page.click('Send')
+      await page.shows('Allow this tool call?', 'say on Told, an online service', 'from the chat', '(hidden: it looks like a secret)')
+      must(web.called === before && !(await page.text()).includes('hunter2'), 'it was called before the answer, or the secret is shown')
+      await page.click(allow ? 'Allow' : 'Don’t allow')
+      const messages = await waitFor('the reply', async () => {
+        const now = await last()
+        return now.length === (allow ? 2 : 4) && now.at(-1).content && now
+      })
+      must(messages.at(-1).toolCalls[0].ok === allow && web.called === before + (allow ? 1 : 0), messages.at(-1))
+      await page.shows(allow ? 'Used say on told' : 'Use say on told · not run')
+    }
     await page.call('server.stop')
     await page.call('mcp.save', configs)
   })

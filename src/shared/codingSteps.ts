@@ -7,7 +7,7 @@ import type { FileChange, JournalEvent } from './coding.js'
  */
 export interface Step {
   seq: number
-  icon: 'folder' | 'file' | 'search' | 'pen' | 'tools' | 'models' | 'summarise' | 'flag' | 'check'
+  icon: 'folder' | 'file' | 'search' | 'pen' | 'tools' | 'models' | 'summarise' | 'flag' | 'check' | 'globe' | 'sum' | 'clock'
   says: string
   what?: string
   /** `what` is a path or a command, not words. */
@@ -60,10 +60,13 @@ function about(name: string, args: Record<string, unknown>): Pick<Step, 'what' |
   return { what: tool.length ? `${tool.join('__')} on ${server}` : name }
 }
 
+export function firstSentence(text: string): string {
+  return (/^.+?\.(?=\s+[A-Z])/s.exec(text)?.[0] ?? text).replace(/\.$/, '')
+}
+
 /** Why it was not done. What comes after the first sentence tells the model what to do instead. */
 function reason(summary: string, what = ''): string {
-  const first = /^.+?\.(?=\s+[A-Z])/s.exec(summary)?.[0] ?? summary
-  return first.replace(/\.$/, '').replace(`: ${what}`, '')
+  return firstSentence(summary).replace(`: ${what}`, '')
 }
 
 /** Every step that is over, and the one the run is at while it goes on. */

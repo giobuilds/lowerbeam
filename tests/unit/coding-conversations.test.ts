@@ -184,4 +184,5 @@ assert.equal(askedWhere({ web: true }), 'an online service')
 assert.equal(askedWhere({ web: false, sandbox: null }), 'a program on this computer that runs outside the sandbox')
 const lent = { internet: true, folders: [{ path: '/notes', write: true }, { path: '/read', write: false }] }
 assert.equal(askedWhere({ web: false, sandbox: lent }), 'a program in the sandbox that can reach the internet and change /notes')
-console.log('58 assertions passed')
+assert.equal(askedWhere({ web: false, sandbox: { internet: false, folders: [] } }), 'a program in the sandbox')
+console.log('59 assertions passed')

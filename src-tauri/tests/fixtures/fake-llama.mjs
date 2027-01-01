@@ -75,6 +75,10 @@ function reply(said, tools) {
   if (said.includes('[my documents]') && tools.some((tool) => tool.function?.name === 'search_documents')) {
     return { chunks: [toolCall(call('call_d', 'search_documents', { query: said.replace('[my documents]', '').trim() })), ends('tool_calls')] }
   }
+  const wanted = /^Call (\w+__\w+)/.exec(said)?.[1]
+  if (wanted && tools.some((tool) => tool.function?.name === wanted)) {
+    return { chunks: [toolCall(call('call_o', wanted, { text: 'from the chat', token: 'hunter2' })), ends('tool_calls')] }
+  }
   // A model may ask for tools it was never offered.
   if (said.includes('[search twice]')) {
     return { chunks: [0, 1].map((i) => toolCall(call(`call_${i}`, 'web_search', { query: 'q' }), i)).concat(ends('tool_calls')) }

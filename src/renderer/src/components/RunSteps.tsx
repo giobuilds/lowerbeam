@@ -28,7 +28,7 @@ export function RunSteps({ run, events }: { run: CodingRunSummary; events: Journ
       )}
       {going && (
         <div role="status" className="flex min-w-0 items-center gap-2 text-[13px] text-muted">
-          <span aria-hidden="true" className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-field border-t-accent" />
+          <Spinner />
           <Words step={going} />
         </div>
       )}
@@ -36,8 +36,12 @@ export function RunSteps({ run, events }: { run: CodingRunSummary; events: Journ
   )
 }
 
+export function Spinner(): React.JSX.Element {
+  return <span aria-hidden="true" className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-field border-t-accent" />
+}
+
 type Shown = Omit<Step, 'icon'> & { icon: Step['icon'] | 'eye' }
-const TONES = { bad: 'text-rose-300', ask: 'text-amber-200' }
+export const TONES = { bad: 'text-rose-300', ask: 'text-amber-200' }
 
 function Line({ step }: { step: Shown }): React.JSX.Element {
   return (
@@ -48,7 +52,7 @@ function Line({ step }: { step: Shown }): React.JSX.Element {
   )
 }
 
-function Words({ step }: { step: Shown }): React.JSX.Element {
+export function Words({ step }: { step: Omit<Shown, 'seq'> }): React.JSX.Element {
   return (
     <span className="min-w-0 truncate">
       {step.says}

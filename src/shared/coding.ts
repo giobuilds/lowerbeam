@@ -64,7 +64,7 @@ export function askedWhere({ web, sandbox }: Pick<ApprovalAsked, 'web' | 'sandbo
   if (!sandbox) return 'a program on this computer that runs outside the sandbox'
   const changes = sandbox.folders.filter((folder) => folder.write).map((folder) => folder.path)
   const can = [...(sandbox.internet ? ['reach the internet'] : []), ...(changes.length > 0 ? [`change ${changes.join(', ')}`] : [])]
-  return `a program in the sandbox that can ${can.join(' and ')}`
+  return ['a program in the sandbox', ...(can.length > 0 ? [`that can ${can.join(' and ')}`] : [])].join(' ')
 }
 
 /** What a call sends, as text. A value named like a secret is not put on the screen. */
