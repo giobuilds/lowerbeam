@@ -13,7 +13,7 @@ One switch turns off every request in this table except the links you open and w
 
 | Connection | When | What is sent | How to stop it |
 | --- | --- | --- | --- |
-| **GitHub releases** (`github.com`, `api.github.com`) | After start, then every 6 hours, in a packaged build. The window is told when a newer release exists | A request for the latest GitHub release. GitHub sees your IP address and `User-Agent: Lowerbeam/<version>`. No token and no other data is sent | About → Updates → untick *Check GitHub for new versions*, or the Offline switch. A development build never checks |
+| **GitHub releases** (`github.com`, `api.github.com`) | After start, then every 6 hours, in a packaged build. The window is told when a newer release exists | A request for the latest GitHub release. GitHub sees your IP address and `User-Agent: Lowerbeam/<version>`. No token and no other data is sent | Settings → About → switch off *Check GitHub for new versions*, or the Offline switch. A development build never checks |
 | **Official llama.cpp build** (`api.github.com`, `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`) | When you click Download or Install under *Models*. Also once a day, if you turn on *Look for newer builds* there. That check is off until you turn it on, and it only runs while the selected binary is the one Lowerbeam installed. A binary you chose yourself is never checked | Two or three requests to the GitHub API, and one archive download when you click Download or Install. The daily check is only those API requests, not the archive. GitHub sees your IP address and `User-Agent: Lowerbeam/<version>`. No token and no other data is sent. The archive is checked against the sha256 GitHub publishes for that asset | Leave the check off, or switch it off under *Models*. Don't click Download or Install. The Offline switch stops the check and the download. Use your own build, or leave the one already selected |
 | **Hugging Face** (`huggingface.co`) | Only when you use the Models tab: browsing a repository, estimating what fits before downloading, downloading. And in the setup of the first start and for dictation, when you press *Download* | The repository and file names you browse; a byte-range request for the start of a GGUF file (its header) for the fit estimate; then the file itself. No token or account is sent | Don't use the Models tab, or use the Offline switch. Models already on disk are found without it. The switch stops a download that has started; a partial file is kept so it can resume |
 | **Shared profiles** (`raw.githubusercontent.com`) | When you press *Use a matching profile*, in the setup or on the page of a model, once while the app is open | A request for the whole public list. GitHub sees your IP address and `User-Agent: Lowerbeam/<version>`. Nothing about your computer is sent: Lowerbeam finds the matching ones itself. A model you pick from it comes from Hugging Face, as above | Don't press it, or use the Offline switch |
@@ -51,7 +51,7 @@ anywhere.
 
 ## What is stored, and where
 
-Everything but the window's browser storage is in one folder, `~/.config/Lowerbeam/`. About → Data shows the exact path. The folder is readable by your account
+Everything but the window's browser storage is in one folder, `~/.config/Lowerbeam/`. Settings → Data shows the exact path. The folder is readable by your account
 only: files are created 0600 and folders 0700, and anything older is
 tightened when the app starts.
 
@@ -65,19 +65,19 @@ deleted when you uninstall it.
 
 | Path | What it holds | How to delete it |
 | --- | --- | --- |
-| `settings.json` | Your settings: model folders, MCP server configurations (including any environment values or headers you gave them), the SearXNG URL, the folder for *Search documents*, prompt presets, the memory notes sent at the start of a chat or coding run, download history, update and retention choices, whether the app's own network requests are switched off, the official llama.cpp build you downloaded (its tag, backend and digest), whether to look once a day for a newer one, the earlier build kept so you can go back, which of integrated graphics and the processor ran a model faster, and the **Local API key in plain text** | About → Data → *Delete all app data* |
+| `settings.json` | Your settings: model folders, MCP server configurations (including any environment values or headers you gave them), the SearXNG URL, the folder for *Search documents*, prompt presets, the memory notes sent at the start of a chat or coding run, download history, the theme and style, update and retention choices, whether the app's own network requests are switched off, the official llama.cpp build you downloaded (its tag, backend and digest), whether to look once a day for a newer one, the earlier build kept so you can go back, which of integrated graphics and the processor ran a model faster, and the **Local API key in plain text** | Settings → Data → *Delete all app data* |
 | `llama.cpp/` | Official llama.cpp builds downloaded under *Models*, and a partial download if one was cancelled | *Remove the downloaded build*, behind the three dots beside llama.cpp, or *Delete all app data* |
 | `documents/` | The text of the PDFs in the folder you chose for *Search documents*, so that they are not read again at each start. Other documents are only held in memory while the app runs. The folder itself is never changed | *Stop using it* under Tools → Search documents, or *Delete all app data* |
-| `speech/` | The speech model for dictation, once you downloaded it, and a partial download if one was cancelled. No recordings | *Delete* under App settings → Dictation, or *Delete all app data* |
+| `speech/` | The speech model for dictation, once you downloaded it, and a partial download if one was cancelled. No recordings | *Delete* under Settings → Chat → Dictation, or *Delete all app data* |
 | `profiles.json` | The launch settings that last worked for each model, keyed by file name and size | *Delete all app data*, or *Forget* on a model's profile |
 | `shared-profiles/`, `profile-hashes.json` | Left by version 0.19.0, if you used it: a public catalog of launch settings, and the SHA-256 of model files compared with it. Nothing reads or writes them now | *Delete all app data* |
 | `server.json` | While a server runs: its process id, port, launch settings and API key, so a restart can reattach to it. Removed when it stops | Stops with the server |
 | `router-presets.ini`, `router-cache/` | The router's per-model launch settings, and an empty folder it is pointed at | *Delete all app data* |
-| `conversations/` | Every chat: your messages and attached images, the date and time zone you sent each message in, the model's replies and reasoning, its tool calls with their arguments, short summaries and sources, and the files it wrote for you. A tool's full result (a fetched page, search results) is kept only until the model has answered from it | The delete button beside a chat in the list, or About → Data → *Delete all conversations* |
+| `conversations/` | Every chat: your messages and attached images, the date and time zone you sent each message in, the model's replies and reasoning, its tool calls with their arguments, short summaries and sources, and the files it wrote for you. A tool's full result (a fetched page, search results) is kept only until the model has answered from it | The delete button beside a chat in the list, or Settings → Data → *Delete chats* |
 | `slots/` | When you leave a chat longer than 2,048 tokens, llama-server's saved cache of it (its KV state: the conversation in a form the model reads, not text), so returning does not read it all again; and `index.json`, which model each belongs to. At most 4 GB, the oldest dropped first; not kept for models where restoring was measured not to help | Removed with its chat, by *Delete all conversations*, and by *Delete all app data* |
 | `mcp/<server>/` | The folder of an MCP server that runs in the sandbox: whatever that server keeps there | *Remove* on the server, under Tools, or *Delete all app data* |
 | `mcp-packages/<server>/` | The package of an MCP server that runs in the sandbox and is started with `npx` or `uvx` | *Remove* on the server, under Tools, or *Delete all app data* |
-| `coding/<run>.jsonl` | Each coding run's journal: its conversation ID, project folder, the task, every tool call with its arguments (paths, searches, the text of each edit), short summaries of results, the start of what the model wrote each round, commands run, and the answer | The delete button beside its conversation in the Work list, or About → Data → *Delete all Work runs* |
+| `coding/<run>.jsonl` | Each coding run's journal: its conversation ID, project folder, the task, every tool call with its arguments (paths, searches, the text of each edit), short summaries of results, the start of what the model wrote each round, commands run, and the answer | The delete button beside its conversation in the Work list, or Settings → Data → *Delete Work runs* |
 | `coding/<run>.words.jsonl` | Left by version 0.19.0 and older: the model's reasoning and prose for each round of a run. Runs no longer write it | The delete button beside its conversation, or *Delete all Work runs* |
 | `coding/<run>.cmd-N.txt` | The full output of each command a run executed, which can include your project's source | The delete button beside its conversation, *Delete all Work runs*, or a retention period |
 | `coding/workspaces/<run>/` | A full copy of the project an edit or run-mode run worked in, with its changes and the undo record | *Discard* on the run, the delete button beside its conversation, *Delete all Work runs*, or a retention period |
@@ -92,10 +92,9 @@ projects and files that are not the app's stay. So does the folder of the app's
 old name, `~/.config/llama-gui`, if you still have one: it belongs to that
 version, and is not carried across again.
 
-**Retention.** Nothing is deleted automatically unless you choose to. About →
-Data → *Keep runs' workspace copies and command output* can be set to 7, 14,
-30 or 90 days; after that a run keeps its journal and loses its workspace copy
-and command outputs.
+**Retention.** Nothing is deleted automatically unless you choose to. Settings →
+Data → *Keep the files of Work runs* can be set to 7, 14, 30 or 90 days; after
+that a run keeps its journal and loses its workspace copy and command outputs.
 
 **Outside that folder.** Models you download go to the first model
 folder in Settings, or `~/models` if there is none, in a folder named after

@@ -242,13 +242,13 @@ impl Supervisor {
             return Err("No llama.cpp binary selected.".into());
         }
         if api.lan && api.api_key.is_empty() {
-            return Err("Listening on the local network needs an API key. Set one under Models > For other programs, or turn the network off.".into());
+            return Err("Listening on the local network needs an API key. Set one under Settings > Local API, or turn the network off.".into());
         }
         let host = if api.lan { "0.0.0.0".to_string() } else { "127.0.0.1".to_string() };
         let port = if let Some(port) = api.port {
             if !port_free(port, &host) {
                 return Err(format!(
-                    "Port {port} is in use by another program. Choose another under Models > For other programs, or leave it empty for a free one each launch."
+                    "Port {port} is in use by another program. Choose another under Settings > Local API, or leave it empty for a free one each launch."
                 ));
             }
             port

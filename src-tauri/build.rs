@@ -20,6 +20,7 @@ fn main() {
             "app_about",
             "frame_state",
             "frame_act",
+            "frame_set_look",
             "server_status",
             "server_start",
             "server_start_router",

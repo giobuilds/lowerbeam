@@ -23,6 +23,9 @@ fn look_for(desktop: &str) -> Look {
     }
 }
 
+/// A window with its own bar gets nothing around it from the desktop, not even an edge.
+pub const EDGED: bool = false;
+
 /// Nothing is painted behind the page.
 pub fn mica() -> bool {
     false

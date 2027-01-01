@@ -45,6 +45,7 @@ import { DEFAULT_LOCAL_API } from '@shared/types.js'
 import type { ThemeChoice } from '@shared/theme.js'
 import { EMPTY_MEMORY_NOTES, normalizeMemoryNotes, type MemoryNotes } from '@shared/memoryNote.js'
 import type { NetworkView } from '@shared/network.js'
+import type { Frame } from '@shared/shortcuts.js'
 import type {
   ApplyResult,
   ChangeSet,
@@ -136,6 +137,8 @@ const EMPTY_USAGE: DataUsage = {
   total: 0,
   retentionDays: null
 }
+
+const FRAME: Frame = { look: 'neutral', chosen: 'auto', edged: true, mica: false, maximized: false, fullscreen: false }
 
 const IDLE_UPDATE: UpdateState = {
   phase: 'unsupported',
@@ -381,8 +384,9 @@ export function createLlamaMock(): LlamaGuiApi {
       onChanged: (_cb) => unsubscribe()
     },
     frame: {
-      state: async () => canned({ look: 'neutral' as const, mica: false, maximized: false, fullscreen: false }),
-      act: async () => canned(null)
+      state: async () => canned(FRAME),
+      act: async () => canned(null),
+      setLook: async (chosen) => canned({ ...FRAME, chosen, look: chosen === 'auto' ? FRAME.look : chosen })
     },
     machine: {
       profile: async () => canned(MACHINE)

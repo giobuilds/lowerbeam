@@ -43,7 +43,7 @@ llama.cpp is included: a Vulkan build, which also runs without a graphics card. 
 | Area | What it covers |
 | --- | --- |
 | **Setup** | The first start shows what your computer has, suggests a model that suits it, tries it and starts it. You can skip it |
-| **Local API** | OpenAI-compatible endpoint for editors and agents. `lowerbeam serve` starts the last launched model with no window |
+| **Local API** | OpenAI-compatible endpoint for editors and agents, set up under *Settings*. `lowerbeam serve` starts the last launched model with no window |
 | **Models** | The GGUF files on your disk, a Hugging Face search that says what fits before you download, and the llama.cpp that runs them, with its log and the temperature and memory of your graphics card |
 | **Settings for each model** | Fitted to your computer by default, or your own, with an estimate of the graphics memory. What worked is remembered. `llama-bench` finds the fastest |
 | **Chat** | Streaming markdown, files the model writes for you to download, search/export, images, JSON/GBNF constraints, compaction |

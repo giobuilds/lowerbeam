@@ -10,6 +10,9 @@ pub fn look() -> Look {
     Look::Windows
 }
 
+/// Windows draws the edge of every window.
+pub const EDGED: bool = true;
+
 /// Windows paints Mica behind the page: the desktop picture, blurred until
 /// only its colours are left. It came with Windows 11.
 pub fn mica() -> bool {

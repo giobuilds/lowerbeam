@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import type { Act, Frame, Look, WindowAct } from '@shared/shortcuts.js'
 import { useCodingStore } from '../state/codingStore.js'
 import { AppMenu } from './AppMenu.js'
@@ -7,33 +6,6 @@ import { Logo } from './Logo.js'
 import { ModeSwitch } from './ModeSwitch.js'
 import { NetworkBadge } from './NetworkBadge.js'
 import type { Tab } from './Sidebar.js'
-
-/** What the window is now. It is asked again when its size changes, which is when that can change. */
-export function useFrame(): Frame | null {
-  const [frame, setFrame] = useState<Frame | null>(null)
-  useEffect(() => {
-    let later = 0
-    const show = (now: Frame): void => {
-      const root = document.documentElement
-      root.dataset.look = now.look
-      root.toggleAttribute('data-mica', now.mica)
-      root.toggleAttribute('data-filled', now.maximized || now.fullscreen)
-      setFrame(now)
-    }
-    const ask = (): void => void window.llama.frame.state().then(show, () => setFrame((was) => was ?? { look: 'neutral', mica: false, maximized: false, fullscreen: false }))
-    const resized = (): void => {
-      window.clearTimeout(later)
-      later = window.setTimeout(ask, 60)
-    }
-    ask()
-    window.addEventListener('resize', resized)
-    return () => {
-      window.clearTimeout(later)
-      window.removeEventListener('resize', resized)
-    }
-  }, [])
-  return frame
-}
 
 const MARKS = {
   minimize: 'M0 5.5h11',

@@ -14,6 +14,8 @@ use serde_json::{json, Map, Value};
 use crate::atomic::{write_file_atomic, WriteQueue};
 
 const THEMES: &[&str] = &["system", "light", "dark"];
+/// `auto` is the desktop's. The others are `frame::Look`.
+const LOOKS: &[&str] = &["auto", "windows", "gnome", "kde", "neutral"];
 const DOWNLOAD_STATES: &[&str] = &["queued", "running", "done", "failed", "cancelled"];
 const BACKENDS: &[&str] = &["vulkan", "cpu"];
 
@@ -65,6 +67,10 @@ impl SettingsStore {
             .and_then(Value::as_str)
             .unwrap_or("system")
             .to_string()
+    }
+
+    pub fn look(&self) -> String {
+        self.current().get("look").and_then(Value::as_str).unwrap_or("auto").to_string()
     }
 
     pub fn offline(&self) -> bool {
@@ -124,6 +130,7 @@ pub fn defaults() -> Value {
         "updateChecks": true,
         "offline": false,
         "theme": "system",
+        "look": "auto",
         "retentionDays": null,
         "modelDirs": [],
         "downloadHistory": [],
@@ -191,7 +198,8 @@ pub fn normalize_settings(value: &Value) -> Result<Value, String> {
         "offline".into(),
         Value::Bool(bool_or(input.get("offline"), false, "offline")?),
     );
-    out.insert("theme".into(), Value::String(theme_or(input.get("theme"))?));
+    out.insert("theme".into(), one_of(input.get("theme"), "theme", THEMES)?);
+    out.insert("look".into(), one_of(input.get("look"), "look", LOOKS)?);
     out.insert(
         "retentionDays".into(),
         retention(input.get("retentionDays"))?,
@@ -549,11 +557,12 @@ fn retention(value: Option<&Value>) -> Result<Value, String> {
     }
 }
 
-fn theme_or(value: Option<&Value>) -> Result<String, String> {
+/// One of the choices there are. The first is the default.
+fn one_of(value: Option<&Value>, field: &str, choices: &[&str]) -> Result<Value, String> {
     match value {
-        None => Ok("system".into()),
-        Some(Value::String(theme)) if THEMES.contains(&theme.as_str()) => Ok(theme.clone()),
-        Some(_) => Err("theme: expected system, light or dark".into()),
+        None => Ok(choices[0].into()),
+        Some(Value::String(choice)) if choices.contains(&choice.as_str()) => Ok(choice.as_str().into()),
+        Some(_) => Err(format!("{field}: expected one of {}", choices.join(", "))),
     }
 }
 
@@ -753,6 +762,19 @@ mod tests {
     }
 
     #[test]
+    fn the_look_is_the_desktops_until_one_is_chosen() {
+        let path = temp_file("look");
+        let store = SettingsStore::open(&path);
+        assert_eq!(store.look(), "auto");
+        store.patch(&json!({ "look": "gnome" })).unwrap();
+        assert_eq!(SettingsStore::open(&path).look(), "gnome");
+        assert!(store.patch(&json!({ "look": "beos" })).is_err());
+        store.patch(&json!({ "look": "auto" })).unwrap();
+        assert_eq!(store.look(), "auto");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
     fn a_file_from_before_the_theme_choice_follows_the_system() {
         let path = temp_file("pretheme");
         fs::write(&path, r#"{"modelDirs":["/models"]}"#).unwrap();
@@ -914,6 +936,7 @@ mod tests {
             "updateChecks": true,
             "offline": true,
             "theme": "dark",
+            "look": "auto",
             "retentionDays": null,
             "modelDirs": ["/models"],
             "downloadHistory": [],

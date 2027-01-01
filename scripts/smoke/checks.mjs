@@ -405,9 +405,9 @@ async function firstRun(session, check) {
   }
   await check('has what runs the models on the Models page, and the rest folded away', async () => {
     await page.shows('Find models', 'Engine', included ? 'Included with Lowerbeam' : 'official llama.cpp build')
-    must(!(await page.run(() => document.body.innerText.includes('For other programs'))), 'it was open already')
+    must(!(await page.run(() => document.body.innerText.includes('Several models at once'))), 'it was open already')
     await page.click('Advanced')
-    await page.shows('Several models at once', 'For other programs', 'Log')
+    await page.shows('Several models at once', 'Log')
   })
   await check('paints the Tools page', async () => {
     await page.goTo('Tools')
@@ -415,7 +415,22 @@ async function firstRun(session, check) {
   })
   await check('paints the Settings page', async () => {
     await page.goTo('Settings')
-    await page.shows('Choices for this app, kept on this machine', 'Follow the system', 'About you', 'Offline')
+    await page.shows('Theme', 'Style', 'Dictation', 'Offline', 'Local API', 'About you', 'Delete all app data', 'Report an issue', 'First-run setup')
+  })
+  await check('has the look of another desktop when asked, and then its own again', async () => {
+    const [name, look] = session.look === 'kde' ? ['GNOME', 'gnome'] : ['KDE', 'kde']
+    const wears = (wanted) => waitFor(`the look of ${wanted}`, () => page.run((one) => document.documentElement.dataset.look === one, wanted))
+    await page.click(name)
+    await wears(look)
+    must((await page.call('frame.state')).chosen === look, 'it was not kept')
+    await page.click('Automatic')
+    await wears(session.look)
+  })
+  await check('asks before it deletes, and says what', async () => {
+    await page.click('Delete all app data')
+    await page.shows('Your models and projects stay')
+    await page.click('Cancel')
+    must(!(await page.run(() => document.querySelector('[role=dialog]'))), 'it still asks')
   })
   await check('goes back from there to Chat or Work, where it was opened from', async () => {
     for (const [from, text] of [['Work', 'Open folder'], ['Chat', 'New chat']]) {
@@ -430,8 +445,10 @@ async function firstRun(session, check) {
     const items = await page.run(() => [...document.querySelectorAll('[role=menu] button')].map((b) => b.textContent.trim()).join())
     must(items === 'New chat,Models,Settings,Run setup again,About Lowerbeam', items)
     await page.click('About Lowerbeam')
-    await page.shows('Report an issue')
-    await page.click('Close')
+    await waitFor('the version in view', () => page.run(() => {
+      const about = document.querySelector('section[aria-label=About]')?.getBoundingClientRect()
+      return Boolean(about) && about.top >= 0 && about.bottom <= innerHeight && document.body.innerText.includes('Version ')
+    }))
   })
   await check('goes where the keyboard says', async () => {
     const press = (key, code) => page.run((init) => document.body.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, bubbles: true, cancelable: true, ...init })), { key, code })

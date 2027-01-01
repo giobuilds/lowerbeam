@@ -1,7 +1,7 @@
 import type { ThemeChoice } from './theme.js'
 import type { MemoryNotes } from './memoryNote.js'
 import type { NetworkView } from './network.js'
-import type { Frame, WindowAct } from './shortcuts.js'
+import type { Frame, LookChoice, WindowAct } from './shortcuts.js'
 import type {
   ApplyOptions,
   ApplyResult,
@@ -215,6 +215,7 @@ export interface LlamaGuiApi {
   frame: {
     state: () => Promise<Frame>
     act: (action: WindowAct) => Promise<null>
+    setLook: (look: LookChoice) => Promise<Frame>
   }
   machine: {
     profile: () => Promise<MachineProfileView>

@@ -22,7 +22,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Breaking
 
-- The local API asks for a key when its port is automatic. Lowerbeam makes a new one at each launch and uses it itself, so other programs on this computer can no longer use the model by finding the port. *Copy*, under *Models*, *Advanced*, gives it to a program of yours, `lowerbeam serve` prints it, and the built-in web page of llama.cpp asks for it. A fixed port works as before, with the key you set or none, and so does a key of your own.
+- The local API asks for a key when its port is automatic. Lowerbeam makes a new one at each launch and uses it itself, so other programs on this computer can no longer use the model by finding the port. *Copy*, under *Settings*, *Local API*, gives it to a program of yours, `lowerbeam serve` prints it, and the built-in web page of llama.cpp asks for it. A fixed port works as before, with the key you set or none, and so does a key of your own.
 
 ### Added
 
@@ -36,7 +36,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 - On Linux, an MCP server on this computer can run in a sandbox. New ones do, unless you switch it off for that server under *Tools*. There it has a folder of its own, and the folders you choose, each *Read only* or *Can change*. It has no network unless you turn on *Allow internet*, and then it reaches the internet but not your local network or other programs on this computer. Files that look like credentials are hidden from it. One started with `npx` or `uvx` is downloaded once, at one exact version and without running install scripts, and that version is used until you press *Check for update* and then *Update*. The version it has stays if the new one cannot be downloaded. If the sandbox does not work, the server is not started. Servers you already have stay outside the sandbox and are marked so.
 - Each tool of an MCP server has a switch under *Tools*. One that is off is not offered to any model, and the server keeps running.
 - Coding can use MCP servers. Under *Tools* you choose where each one is offered: Chat, *Inspect*, *Edit in a copy*, *Edit and run*. It is only Chat until you choose more. The run pauses before each call, shows what it will send, and goes on when you press *Allow* or *Don’t allow*. A server in the sandbox is started anew for each run and sees the copy of your project, never the project itself, or the project read only in *Inspect*. Calls to it are not asked about when it has no internet and no folder it can change. `lowerbeam run` offers none, as it has no window to ask in.
-- The first start opens a short setup in place of an empty chat. It shows what your computer has and suggests a model that suits it, or uses one you already have. It downloads the model when you say so, starts it and tries it, so the last button opens a chat that is ready to answer. Where the only graphics are part of the processor, it also tests which of the two is faster and uses that one. You can skip it, and run it again under *App settings*. If you already use Lowerbeam and have a model, it does not open by itself.
+- The first start opens a short setup in place of an empty chat. It shows what your computer has and suggests a model that suits it, or uses one you already have. It downloads the model when you say so, starts it and tries it, so the last button opens a chat that is ready to answer. Where the only graphics are part of the processor, it also tests which of the two is faster and uses that one. You can skip it, and run it again under *Settings*. If you already use Lowerbeam and have a model, it does not open by itself.
 - On a computer whose only graphics are part of the processor, Lowerbeam can test which of the two runs your model faster, and uses that one from then on. The test takes up to a few minutes and is under *Models*, below llama.cpp, where you can also choose yourself. With a graphics card of its own, nothing changes.
 - The Windows installer has an official llama.cpp build inside, as the Linux packages do, so nothing has to be downloaded before the first model. One you chose, downloaded or installed yourself stays in use.
 - The Linux packages have llama.cpp inside, so nothing has to be downloaded before the first model, and OpenSSL 3 is no longer needed. It is used when you have no llama.cpp of your own. One you chose, downloaded or installed yourself stays in use, and you can switch under *Models*.
@@ -46,8 +46,9 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- App settings is a page of its own, not a window over the app. Appearance, memory notes and Offline are on that page.
-- Models is one page, with what was under Server and Tuning. It has the models on this machine and the downloads side by side, then the search for more, then llama.cpp and your graphics card. *Use* starts a model. Several models at once, the access for other programs and the log are under *Advanced*.
+- Settings is a page of its own, not a window over the app. It has everything about the app itself: the theme and style, dictation, Offline, the Local API, the memory notes, your data, and the version with its updates, which was in the window *About*.
+- You can give Lowerbeam the style of another desktop: Windows, GNOME, KDE or a minimal one, under *Settings*. *Automatic* is the one of your own desktop.
+- Models is one page, with what was under Server and Tuning. It has the models on this machine and the downloads side by side, then the search for more, then llama.cpp and your graphics card. *Use* starts a model. Several models at once and the log are under *Advanced*.
 - Each model has a page of its own, with its settings, a test and the comparison of speeds. Click its name to open it. A model you have not used yet starts from the defaults, not from the settings of the one before it.
 - A new chat greets you with the message box in the middle and a few ways to begin. A question you asked sits in a bubble. *Copy*, *Retry* and *Report* are icons under each reply, and *Save as file*, *Save as PDF*, *Search the web* and *Delete* are behind the three dots. A model's reasoning says how long it thought.
 - Coding is now Work. Its modes are *Ask*, *Edit* and *Build*, in place of *Inspect*, *Edit in a copy* and *Edit and run*. What each mode can do is the same. `lowerbeam run --mode` still takes `inspect`, `edit` and `run`.
@@ -65,7 +66,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- Memory notes stay after you leave App settings. Leaving could save the boxes again after their text was gone.
+- Memory notes stay after you leave Settings. Leaving could save the boxes again after their text was gone.
 - A model is told everything it needs to call an MCP tool: which values are allowed, what a list holds, and the fields inside an object. Before, it only saw the name, type and description of each top-level argument, and had to guess the rest.
 - A long answer from an MCP tool no longer fills the model's context in Chat. The model gets the first 6,000 characters, as with a web page, and is told how much was left out.
 - *Delete all app data* on Windows no longer leaves the window’s own storage behind when Windows is slow to let go of it. Lowerbeam waits up to 10 seconds for that instead of 3, and still tells you if something could not be deleted.
