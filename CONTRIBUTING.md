@@ -7,7 +7,7 @@ a pull request.
 ## Ways to help
 
 - **Report a bug.** Open an issue and include:
-  - your Lowerbeam version (shown in About) and how you installed it
+  - your Lowerbeam version (under Settings, *About*) and how you installed it
     (AppImage, RPM or from source);
   - your distribution;
   - your GPU and how much VRAM it has;

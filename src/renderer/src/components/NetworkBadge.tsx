@@ -4,7 +4,7 @@ import { Icon } from './Icon.js'
 
 /**
  * Always visible, so “running locally” is something you can check.
- * The same control lives in Settings → Network.
+ * The same control is in Settings, under Network.
  * The word waits for the main process, so a saved Offline does not flash as Local.
  */
 export function NetworkBadge(): React.JSX.Element {

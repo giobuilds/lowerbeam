@@ -24,6 +24,7 @@
     "allow-app-about",
     "allow-frame-state",
     "allow-frame-act",
+    "allow-frame-set-look",
     "allow-server-status",
     "allow-server-start",
     "allow-server-start-router",

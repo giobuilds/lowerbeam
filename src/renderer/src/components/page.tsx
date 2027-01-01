@@ -11,14 +11,16 @@ export const LINK = 'shrink-0 text-[13px] text-accent hover:underline disabled:o
 export const TAG = 'inline-flex shrink-0 items-center gap-1.5 rounded-full bg-raised px-2.5 py-0.5 text-xs text-muted'
 export const INPUT = 'h-8 min-w-0 rounded-md border border-field bg-ink px-2 text-[13px] text-text outline-none focus:border-accent disabled:opacity-50'
 
-export function Page({ title, from, children }: {
+export function Page({ title, narrow, from, children }: {
   title: string
+  /** For rows with a label at one end and a control at the other. */
+  narrow?: boolean
   /** The page it was opened from, which is its way back. */
   from?: { name: string; onOpen: () => void }
   children: ReactNode
 }): React.JSX.Element {
   // The title keeps the place of the scroll bar free, as what is under it does, and so stays above it.
-  const wide = `mx-auto ${from ? 'max-w-[820px]' : 'max-w-[980px]'}`
+  const wide = `mx-auto ${from || narrow ? 'max-w-[820px]' : 'max-w-[980px]'}`
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="shrink-0 overflow-hidden px-6 [scrollbar-gutter:stable]">
@@ -101,6 +103,25 @@ export function Toggle({ on, label, disabled, onChange }: { on: boolean; label: 
     >
       <span className={`absolute top-[3px] size-4 rounded-full bg-panel transition-[left] ${on ? 'left-[21px]' : 'left-[3px]'}`} />
     </button>
+  )
+}
+
+/** One of a few, with all of them in view. */
+export function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }): React.JSX.Element {
+  return (
+    <div role="group" aria-label={label} className="flex shrink-0 gap-0.5 rounded-seg bg-hover p-0.75">
+      {options.map(([id, name]) => (
+        <button
+          key={id}
+          type="button"
+          aria-pressed={id === value}
+          onClick={() => onChange(id)}
+          className={`rounded-md px-3 py-1 text-[13px] ${id === value ? 'bg-raised font-semibold text-text ring-1 ring-edge' : 'text-muted hover:text-text'}`}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
   )
 }
 

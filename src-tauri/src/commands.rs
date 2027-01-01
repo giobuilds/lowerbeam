@@ -157,8 +157,16 @@ pub fn app_about() -> Value {
 
 /// What the title bar shows of the window.
 #[tauri::command(async)]
-pub fn frame_state(window: WebviewWindow) -> Value {
-    from_result(crate::frame::state(&window).map_err(|e| e.to_string()))
+pub fn frame_state(window: WebviewWindow, state: State<AppState>) -> Value {
+    from_result(crate::frame::state(&window, state.settings.look()).map_err(|e| e.to_string()))
+}
+
+#[tauri::command(async)]
+pub fn frame_set_look(window: WebviewWindow, state: State<AppState>, look: Value) -> Value {
+    match state.settings.patch(&json!({ "look": look })) {
+        Ok(_) => frame_state(window, state),
+        Err(error) => err(error),
+    }
 }
 
 #[tauri::command(async)]

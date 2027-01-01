@@ -34,8 +34,15 @@ export type Act = WindowAct | PageAct
 /** The desktop whose font, corners and title bar the page has. `neutral` is for every other one. */
 export type Look = 'windows' | 'gnome' | 'kde' | 'neutral'
 
+/** `auto` is the look of the desktop the app is on. */
+export type LookChoice = 'auto' | Look
+
 export interface Frame {
   look: Look
+  /** What the settings say. */
+  chosen: LookChoice
+  /** The system draws the edge of the window. Where it does not, the page does. */
+  edged: boolean
   mica: boolean
   maximized: boolean
   fullscreen: boolean

@@ -135,4 +135,4 @@ npm run test:app:store  # installs it, uses it and removes it; needs Developer M
 - `windows/store/AppxManifest.xml` holds a stand-in identity until the name is
   reserved in Partner Center, which gives the real one.
 - Data is in the same folder as the other Windows version's. Windows does not
-  offer to delete it when it removes the app: About → Data does that.
+  offer to delete it when it removes the app: Settings → Data does that.

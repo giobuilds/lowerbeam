@@ -23,7 +23,7 @@ Please do not open a public issue for it.
 
 Include what you can of:
 
-- the Lowerbeam version (About), the distribution, and how it was installed
+- the Lowerbeam version (under Settings, *About*), the distribution, and how it was installed
   (AppImage or RPM);
 - the llama.cpp build, if the server is involved;
 - the steps that show the problem, and what an attacker gains from it.

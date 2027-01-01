@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useDownloadStore } from '../state/downloadStore.js'
 import { Engine } from '../components/Engine.js'
 import { InstalledModels } from '../components/InstalledModels.js'
-import { LocalApi } from '../components/LocalApi.js'
 import { NextQuant } from '../components/NextQuant.js'
 import { Fold, Page } from '../components/page.js'
 import { ServerTrouble } from '../components/ServerTrouble.js'
@@ -39,7 +38,6 @@ export function Models({ log, onFlags }: {
       <Fold key={asked} title="Advanced" open={asked > 0}>
         {asked > 0 && <LogPane />}
         <SeveralModels />
-        <LocalApi />
         {asked === 0 && <LogPane />}
       </Fold>
     </Page>

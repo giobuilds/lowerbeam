@@ -21,15 +21,20 @@ pub enum Look {
     Neutral,
 }
 
-/// The desktop's look. `LOWERBEAM_LOOK` asks for another one, for tests and pictures.
-fn look() -> Look {
-    let asked = std::env::var("LOWERBEAM_LOOK").ok();
-    asked.and_then(|name| serde_json::from_value(name.into()).ok()).unwrap_or_else(desktop::look)
+/// The look that was chosen in the settings, or the desktop's. For tests and
+/// pictures, `LOWERBEAM_LOOK` says which desktop this is.
+fn look(chosen: &str) -> Look {
+    let named = |name: String| serde_json::from_value(name.into()).ok();
+    named(chosen.into()).or_else(|| std::env::var("LOWERBEAM_LOOK").ok().and_then(named)).unwrap_or_else(desktop::look)
 }
 
 #[derive(Debug, Serialize)]
 pub struct Frame {
     pub look: Look,
+    /// What the settings say: `auto`, or one of the looks.
+    pub chosen: String,
+    /// The system draws the edge of the window. Where it does not, the page does.
+    pub edged: bool,
     /// Windows paints Mica behind the page, where the page lets it through.
     pub mica: bool,
     pub maximized: bool,
@@ -68,9 +73,16 @@ fn named(action: &str) -> Option<Act> {
     })
 }
 
-pub fn state<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<Frame> {
-    let look = look();
-    Ok(Frame { look, mica: look == Look::Windows && desktop::mica(), maximized: window.is_maximized()?, fullscreen: window.is_fullscreen()? })
+pub fn state<R: Runtime>(window: &WebviewWindow<R>, chosen: String) -> tauri::Result<Frame> {
+    let look = look(&chosen);
+    Ok(Frame {
+        look,
+        chosen,
+        edged: desktop::EDGED,
+        mica: look == Look::Windows && desktop::mica(),
+        maximized: window.is_maximized()?,
+        fullscreen: window.is_fullscreen()?,
+    })
 }
 
 pub fn act<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, action: &str) -> Result<(), String> {
@@ -116,6 +128,16 @@ fn zoom<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>, next: impl Fn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_look_wins_over_the_desktops() {
+        for (name, look_of_it) in [("windows", Look::Windows), ("gnome", Look::Gnome), ("kde", Look::Kde), ("neutral", Look::Neutral)] {
+            assert_eq!(look(name), look_of_it);
+        }
+        if std::env::var_os("LOWERBEAM_LOOK").is_none() {
+            assert_eq!(look("auto"), desktop::look());
+        }
+    }
 
     #[test]
     fn the_window_does_what_the_page_names_and_nothing_else() {

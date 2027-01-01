@@ -8,9 +8,11 @@ import { INPUT, LINK, Problem, ROWS, Row, Section, Toggle } from './page.js'
  * launches, a key, and the local network only with that key. Settings apply
  * from the next launch; while a server runs, its URLs and key can be copied.
  */
-export function LocalApi(): React.JSX.Element | null {
+export function LocalApi(): React.JSX.Element {
   const status = useServerStore((s) => s.status)
-  const [api, setApi] = useState<LocalApiSettings | null>(null)
+  const [api, setApi] = useState<LocalApiSettings>({ port: null, apiKey: '', lan: false })
+  // Before that, the rows are there already, so that nothing below them moves.
+  const [loaded, setLoaded] = useState(false)
   const [portText, setPortText] = useState('')
   const [showKey, setShowKey] = useState(false)
   const [lanIps, setLanIps] = useState<string[]>([])
@@ -21,10 +23,10 @@ export function LocalApi(): React.JSX.Element | null {
     void window.llama.localApi.get().then((a) => {
       setApi(a)
       setPortText(a.port ? String(a.port) : '')
+      setLoaded(true)
     })
     void window.llama.localApi.lanAddresses().then(setLanIps)
   }, [])
-  if (!api) return null
 
   const save = async (patch: Partial<LocalApiSettings>): Promise<void> => {
     try {
@@ -65,7 +67,7 @@ export function LocalApi(): React.JSX.Element | null {
   const pending = running && ((api.port !== null && api.port !== running.port) || keyChanged || api.lan !== running.lan)
 
   return (
-    <Section title="For other programs" aside={pending && <span role="status" className="text-xs text-amber-200">Changes apply when a model starts</span>}>
+    <Section title="Local API" aside={pending ? <span role="status" className="text-xs text-amber-200">Changes apply when a model starts</span> : <span className="text-xs text-muted">For other programs</span>}>
       <div className="flex flex-col gap-2">
         {problem && <Problem onDismiss={() => setProblem('')}>{problem}</Problem>}
         <div className={ROWS}>
@@ -80,6 +82,7 @@ export function LocalApi(): React.JSX.Element | null {
               max={65535}
               placeholder="Automatic"
               value={portText}
+              disabled={!loaded}
               onChange={(e) => setPortText(e.target.value)}
               onBlur={commitPort}
               onKeyDown={(e) => e.key === 'Enter' && commitPort()}
@@ -94,11 +97,12 @@ export function LocalApi(): React.JSX.Element | null {
                   <button type="button" onClick={() => void save({ apiKey: '', lan: false })} className={LINK}>Clear</button>
                 </>
               )
-              : <button type="button" onClick={generate} className={LINK}>Make one</button>}
+              : <button type="button" disabled={!loaded} onClick={generate} className={LINK}>Make one</button>}
             <input
               aria-label="API key"
               type={showKey ? 'text' : 'password'}
               value={api.apiKey}
+              disabled={!loaded}
               placeholder={api.port === null ? 'Automatic' : 'None'}
               spellCheck={false}
               onChange={(e) => setApi({ ...api, apiKey: e.target.value })}

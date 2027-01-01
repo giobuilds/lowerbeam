@@ -2,19 +2,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { Chat } from './views/Chat.js'
 import { Models } from './views/Models.js'
 import { Coding } from './views/Coding.js'
+import { Settings, type SettingsPart } from './views/Settings.js'
 import { Setup } from './views/Setup.js'
 import { subscribeToMain, useServerStore } from './state/serverStore.js'
 import { useChatStore } from './state/chatStore.js'
 import { subscribeToDownloads } from './state/downloadStore.js'
 import { subscribeToBench } from './state/benchStore.js'
 import { subscribeToDocuments } from './state/documentsStore.js'
+import { useFrame } from './state/frameStore.js'
 import { useSetupStore } from './state/setupStore.js'
 import { FlagReference } from './components/FlagReference.js'
 import type { HeldLink } from '@shared/types.js'
 import { HeldLinkDialog } from './components/HeldLinkDialog.js'
 import { ToolSettings } from './components/ToolSettings.js'
-import { AppSettings } from './components/AppSettings.js'
-import { About } from './components/About.js'
 import { CodingHelp } from './components/CodingHelp.js'
 import { ErasedBanner } from './components/ErasedBanner.js'
 import { UpdateBanner } from './components/UpdateBanner.js'
@@ -24,22 +24,21 @@ import { shortcut, type Act } from '@shared/shortcuts.js'
 import { AppMenu } from './components/AppMenu.js'
 import { NetworkBadge } from './components/NetworkBadge.js'
 import { Sidebar, type Tab } from './components/Sidebar.js'
-import { TitleBar, useFrame } from './components/TitleBar.js'
+import { TitleBar } from './components/TitleBar.js'
 
 export default function App(): React.JSX.Element {
   const init = useServerStore((s) => s.init)
   const setup = useSetupStore((s) => s.open)
   const [tab, setTab] = useState<Tab>('chat')
-  // Opened again, Models starts at its list, or at the log for whoever asks why a model stopped.
-  const [models, setModels] = useState({ visit: 0, log: false })
-  const open = useCallback((to: Tab, log = false): void => {
-    if (to === 'models') setModels(({ visit }) => ({ visit: visit + 1, log }))
+  // A page starts anew each time it is opened, at the part that was asked for.
+  const [visit, setVisit] = useState<{ count: number; at: 'log' | SettingsPart | null }>({ count: 0, at: null })
+  const open = useCallback((to: Tab, at: 'log' | SettingsPart | null = null): void => {
+    setVisit(({ count }) => ({ count: count + 1, at }))
     setTab(to)
   }, [])
   const [back, setBack] = useState<'chat' | 'coding'>('chat')
   if ((tab === 'chat' || tab === 'coding') && tab !== back) setBack(tab)
   const [showFlags, setShowFlags] = useState(false)
-  const [showAbout, setShowAbout] = useState(false)
   const [showCodingHelp, setShowCodingHelp] = useState(false)
   const [heldLink, setHeldLink] = useState<HeldLink | null>(null)
   const [column, setColumn] = useState(true)
@@ -66,7 +65,7 @@ export default function App(): React.JSX.Element {
   // The menu and the keyboard ask here, for the same things the buttons do.
   const act = useCallback((action: Act): void => {
     // What the page does is behind the setup. The help opens over it.
-    if (/^(chat|tab|server|models):/.test(action) && useSetupStore.getState().open) useSetupStore.getState().leave()
+    if (/^(chat|tab|server|models|help:about)/.test(action) && useSetupStore.getState().open) useSetupStore.getState().leave()
     switch (action) {
       case 'tab:chat': open('chat'); break
       case 'tab:coding': open('coding'); break
@@ -74,7 +73,7 @@ export default function App(): React.JSX.Element {
       case 'tab:tools': open('tools'); break
       case 'tab:settings': open('settings'); break
       case 'help:flags': setShowFlags(true); break
-      case 'help:about': setShowAbout(true); break
+      case 'help:about': open('settings', 'about'); break
       case 'setup:again': void useSetupStore.getState().again(); break
       case 'chat:new':
         open('chat')
@@ -143,7 +142,6 @@ export default function App(): React.JSX.Element {
   const dialogs = (
     <>
       {showFlags && <FlagReference onClose={() => setShowFlags(false)} />}
-      {showAbout && <About onClose={() => setShowAbout(false)} />}
       {showCodingHelp && <CodingHelp onClose={() => setShowCodingHelp(false)} />}
       {heldLink && <HeldLinkDialog link={heldLink} onClose={() => setHeldLink(null)} />}
     </>
@@ -180,15 +178,15 @@ export default function App(): React.JSX.Element {
       <main className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1">
         {tab === 'chat' ? (
-          <Chat onConfigureTools={() => open('tools')} onOpenLog={() => open('models', true)} onOpenModels={() => open('models')} />
+          <Chat onConfigureTools={() => open('tools')} onOpenLog={() => open('models', 'log')} onOpenModels={() => open('models')} />
         ) : tab === 'models' ? (
-          <Models key={models.visit} log={models.log} onFlags={() => setShowFlags(true)} />
+          <Models key={visit.count} log={visit.at === 'log'} onFlags={() => setShowFlags(true)} />
         ) : tab === 'coding' ? (
-          <Coding onHelp={() => setShowCodingHelp(true)} onOpenLog={() => open('models', true)} onOpenModels={() => open('models')} />
+          <Coding onHelp={() => setShowCodingHelp(true)} onOpenLog={() => open('models', 'log')} onOpenModels={() => open('models')} />
         ) : tab === 'tools' ? (
-          <ToolSettings onMemory={() => open('settings')} />
+          <ToolSettings onMemory={() => open('settings', 'memory')} />
         ) : (
-          <AppSettings />
+          <Settings key={visit.count} at={visit.at === 'log' ? null : visit.at} />
         )}
         </div>
       </main>

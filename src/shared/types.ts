@@ -650,7 +650,7 @@ export interface UpdateState {
   enabled?: boolean
 }
 
-/** What the app keeps on disk, by kind, for the About panel's Data row. */
+/** What the app keeps on disk, by kind, for Data in the settings. */
 export interface DataUsage {
   /** The folder it all lives in. */
   path: string
@@ -669,7 +669,7 @@ export interface DataUsage {
   retentionDays: number | null
 }
 
-/** What the app knows about itself, for the About panel. */
+/** What the app knows about itself, for About in the settings. */
 export interface AboutView {
   name: string
   version: string
