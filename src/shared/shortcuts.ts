@@ -19,9 +19,8 @@ export type PageAct =
   | 'chat:new'
   | 'tab:chat'
   | 'tab:coding'
-  | 'tab:server'
   | 'tab:models'
-  | 'tab:tuning'
+  | 'tab:tools'
   | 'tab:settings'
   | 'server:start'
   | 'server:stop'
@@ -51,7 +50,7 @@ interface Keys {
   metaKey: boolean
 }
 
-const PAGES: PageAct[] = ['tab:chat', 'tab:coding', 'tab:server', 'tab:models', 'tab:tuning']
+const PAGES: PageAct[] = ['tab:chat', 'tab:coding', 'tab:models', 'tab:tools', 'tab:settings']
 const WITH_CTRL: Record<string, Act> = {
   n: 'chat:new',
   enter: 'server:start',

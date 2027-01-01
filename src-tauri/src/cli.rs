@@ -100,7 +100,7 @@ pub fn serve_help() -> String {
         "",
         "Start the model last launched in the app, or the saved launch named here,",
         "and leave it running as a local OpenAI-compatible API. Quit the app first.",
-        "The port and key are the ones set under Local API. With neither set, it takes",
+        "The port and key are the ones set under Models > For other programs. With neither set, it takes",
         "a free port and makes a key, and prints both. Ctrl+C stops the server.",
         "A model whose saved settings will not fit on this card is not started.",
         "A mixture-of-experts model that does not fit in VRAM is started with its",
@@ -116,7 +116,7 @@ pub fn serve_help() -> String {
 pub fn serve_refusal(api: &LocalApiSettings) -> Option<String> {
     if api.lan && api.api_key.is_empty() {
         return Some(
-            "Listening on the local network needs an API key. Set one in the app under Local API, or turn the network off."
+            "Listening on the local network needs an API key. Set one in the app under Models > For other programs, or turn the network off."
                 .into(),
         );
     }
@@ -133,10 +133,10 @@ pub fn serve_status_lines(api: &LocalApiSettings, key: Option<&str>) -> Vec<Stri
         lines.push("It is also open to other machines on this network.".to_string());
     }
     if !api.api_key.is_empty() {
-        lines.push("Requests need the API key set in the app under Local API.".to_string());
+        lines.push("Requests need the API key set in the app under Models > For other programs.".to_string());
     } else if let Some(key) = key {
         lines.push(format!("Requests need this API key, made for this launch: {key}"));
-        lines.push("For a port and key that stay the same, set them in the app under Local API.".to_string());
+        lines.push("For a port and key that stay the same, set them in the app under Models > For other programs.".to_string());
     } else if !api.lan {
         lines.push("No API key is set. Only this machine can reach it.".to_string());
     }
@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn serve_refuses_the_network_without_a_key_and_never_says_the_machine_is_alone_when_it_is_open() {
         let reason = serve_refusal(&api(true, "")).unwrap();
-        assert!(reason.contains("Set one in the app under Local API"));
+        assert!(reason.contains("Set one in the app under Models > For other programs"));
         assert_eq!(serve_refusal(&api(false, "")), None);
         assert_eq!(serve_refusal(&api(true, "k")), None);
         let open = serve_status_lines(&api(true, ""), None).join("\n");

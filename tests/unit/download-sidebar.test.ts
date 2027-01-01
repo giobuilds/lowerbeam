@@ -37,11 +37,11 @@ const renderRow = (job: DownloadJob): string => renderToStaticMarkup(React.creat
 }))
 const missingHtml = renderRow(missing)
 const html = jobs.map(renderRow).join('')
-assert.match(missingHtml, /class="[^"]*text-muted[^"]*">Downloaded, but the file is no longer on disk<\/p>/)
-assert.equal((html.match(/class="[^"]*text-emerald-300[^"]*">Ready to use/g) ?? []).length, 2)
-assert.match(html, /class="[^"]*text-rose-300[^"]*">Failed<\/p>/)
-assert.match(html, /class="[^"]*text-amber-300[^"]*">Cancelled/)
-assert.match(missingHtml, /<button[^>]*title="Remove from this list\. The downloaded file is not deleted\."[^>]*>✕<\/button>/)
+assert.match(missingHtml, /class="[^"]*text-muted[^"]*">Deleted since<\/span>/)
+assert.equal((html.match(/class="[^"]*text-emerald-300[^"]*">Done</g) ?? []).length, 2)
+assert.match(html, /class="[^"]*text-rose-300[^"]*">Failed<\/span>/)
+assert.match(html, /class="[^"]*text-muted[^"]*">Cancelled/)
+assert.match(missingHtml, /<button[^>]*aria-label="Clear removed\.gguf"[^>]*title="Clear\. The file stays\."/)
 
 // Exercise the actual sidebar's store action with a bridge stub, rather than
 // treating a missing file as active or requiring that it be downloaded again.

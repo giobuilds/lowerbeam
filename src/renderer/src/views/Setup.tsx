@@ -4,7 +4,7 @@ import { computerTitle, tokensASecond } from '@shared/sharedProfile.js'
 import { alreadyHere, gigabytes, installedGb, starters, type Offer } from '@shared/starterModels.js'
 import { MatchingProfiles } from '../components/MatchingProfiles.js'
 import { NetworkBadge } from '../components/NetworkBadge.js'
-import { IncludedBuild, OfficialBuild } from '../components/OfficialBuild.js'
+import { IncludedMissing, OfficialBuild } from '../components/OfficialBuild.js'
 import { Logo } from '../components/Logo.js'
 import { SetupIcon, type SetupIconName } from '../components/SetupIcon.js'
 import { useDownloadStore } from '../state/downloadStore.js'
@@ -152,8 +152,8 @@ function YourComputer(): React.JSX.Element {
       {/* The packages have llama.cpp in them. The program alone does not. */}
       {binary && !binary.path && (
         <>
-          {bundled && <IncludedBuild missing disabled={false} />}
-          {!bundled?.only && <OfficialBuild prominent disabled={false} />}
+          {bundled && <IncludedMissing />}
+          {!bundled?.only && <OfficialBuild />}
         </>
       )}
     </>

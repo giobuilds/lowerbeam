@@ -242,13 +242,13 @@ impl Supervisor {
             return Err("No llama.cpp binary selected.".into());
         }
         if api.lan && api.api_key.is_empty() {
-            return Err("Listening on the local network needs an API key. Set one in Local API, or turn the network off.".into());
+            return Err("Listening on the local network needs an API key. Set one under Models > For other programs, or turn the network off.".into());
         }
         let host = if api.lan { "0.0.0.0".to_string() } else { "127.0.0.1".to_string() };
         let port = if let Some(port) = api.port {
             if !port_free(port, &host) {
                 return Err(format!(
-                    "Port {port} is in use by another program. Choose another in Local API, or leave it empty for a free one each launch."
+                    "Port {port} is in use by another program. Choose another under Models > For other programs, or leave it empty for a free one each launch."
                 ));
             }
             port
@@ -571,7 +571,7 @@ impl Supervisor {
     pub fn ensure_loaded(&self, id: Option<String>) -> Result<ServedModel, String> {
         let status = self.status();
         if status.phase != "ready" {
-            return Err("Start a model on the Server tab first.".into());
+            return Err("Start a model first.".into());
         }
         let pick = served_model(&status, id.as_deref()).ok_or_else(|| "The server has no model to answer with.".to_string())?;
         if status.router.is_none() {

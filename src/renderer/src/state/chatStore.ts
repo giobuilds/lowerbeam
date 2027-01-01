@@ -672,9 +672,8 @@ function contextTooSmall(limit: number | null): string {
   const size = limit ? `${limit.toLocaleString()} tokens` : 'this window'
   return (
     `Even after summarising, this conversation does not fit in ${size}. ` +
-    'Raise the context size on the Server tab, or lower the number of parallel ' +
-    'slots — the context is shared out between them, so 4 slots give each chat ' +
-    'a quarter of it.'
+    'Open the model under Models and give it a longer context, or fewer chats at ' +
+    'once: they share the context, so with 4 of them each has a quarter of it.'
   )
 }
 
@@ -794,7 +793,7 @@ async function runCompletion(
 
   const before = useServerStore.getState().status
   if (!before || before.phase !== 'ready' || !before.port) {
-    set({ error: 'Start a model on the Server tab before chatting.' })
+    set({ error: 'Start a model first.' })
     return
   }
   // The model this reply comes from. A router loads it first if it has to,

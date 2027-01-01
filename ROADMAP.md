@@ -28,7 +28,7 @@ This page shows what we're working on and roughly in what order. Releases come o
 ## 0.18 "Hybrid" (released 8 Nov)
 
 - A mixture-of-experts quant that does not fit in VRAM is marked hybrid, using free VRAM and system RAM together. The Models list recommends IQ2_M or a Q3 on an 8 GB card and Q4_K_M on a 12 GB card.
-- The Server panel's Use hybrid offload puts the experts in system RAM. `lowerbeam serve` does the same when the saved launch left them on the GPU. A long trained context warns when its KV cache would erase that speed.
+- *Experts in the computer’s memory*, on the page of a model, puts the experts in system RAM. `lowerbeam serve` does the same when the saved launch left them on the GPU. A long trained context warns when its KV cache would erase that speed.
 - The Models search hides MTP heads and speculative draft GGUFs unless Chat-runnable only is turned off. A vision projector is still downloaded with the model it belongs to.
 
 ## 0.19 "Profiles v0" (released 21 Dec)

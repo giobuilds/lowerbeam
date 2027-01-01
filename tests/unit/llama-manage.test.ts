@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { bundledLabel, downloadRecovery, managedLabel, showFirstRunOffer } from '../../src/shared/llamaOffer.js'
+import { buildName, buildOrigin, downloadRecovery, showFirstRunOffer } from '../../src/shared/llamaOffer.js'
 import { llamaInstallSchema } from '../../src/shared/schema.js'
 
 let n = 0
@@ -14,13 +14,15 @@ console.log('when a binary is already there')
   assert.equal(showFirstRunOffer('/usr/bin/llama'), false)
   ok('a found binary is not offered a download, so nothing is requested until Download is clicked')
 
-  assert.equal(
-    managedLabel('0.6.0-dev (build 11429, commit abc)', 'unified', 'vulkan'),
-    'Lowerbeam-managed · llama serve 0.6.0-dev (build 11429, commit abc) · Vulkan'
-  )
-  assert.equal(managedLabel('0.4.0', 'llama-server', 'cpu'), 'Lowerbeam-managed · llama-server 0.4.0 · CPU')
-  assert.equal(bundledLabel('1.2.0-dev (build 13368)'), 'Included with Lowerbeam · llama serve 1.2.0-dev (build 13368)')
-  ok('the managed build is labelled with its program, version and backend, and the included one as included')
+  assert.equal(buildName('0.6.0-dev (build 11429, commit abc)'), 'b11429')
+  assert.equal(buildName('0.4.0'), '0.4.0')
+  const included = { path: '/usr/lib/Lowerbeam/llama.cpp/llama', only: false }
+  const managed = { tag: 'b11429', backend: 'cpu' as const, path: '/data/llama.cpp/llama', digest: '', installedAt: '' }
+  const origin = (path: string): string | null => buildOrigin({ path }, included, managed)
+  assert.equal(origin(included.path), 'Included with Lowerbeam')
+  assert.equal(origin(managed.path), 'Official, CPU')
+  assert.equal(origin('/usr/bin/llama'), null)
+  ok('a build goes by its number, and says whether it was included, downloaded here or your own')
 
   const offline = downloadRecovery("Couldn't reach GitHub.", { backend: 'vulkan', channel: 'pinned' })
   assert.equal(offline.retry, true)

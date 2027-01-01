@@ -38,7 +38,7 @@ fn text<'a>(settings: &'a Value, pointer: &str) -> Option<&'a str> {
     settings.pointer(pointer).and_then(Value::as_str)
 }
 
-/// What the Server panel may show. An offer is hidden when the check is off,
+/// What the Models page may show. An offer is hidden when the check is off,
 /// when the selected binary is not the managed one, or when the pinned tag is
 /// not newer. Going back stays available after an update even with the check
 /// off, and is hidden on a binary the person chose.

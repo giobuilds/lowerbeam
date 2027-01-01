@@ -337,7 +337,7 @@ export interface LlamaDownloadProgress {
 }
 
 /**
- * The daily llama.cpp check, as the Server panel shows it.
+ * The daily llama.cpp check, as the Models page shows it.
  * The renderer reads this. It does not send a tag, a path or a URL back.
  */
 export interface LlamaUpdateView {

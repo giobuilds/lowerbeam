@@ -45,7 +45,7 @@ function RanOutOfContext({
       because the model had finished.{' '}
       {slots && slots > 1 && limit
         ? `This chat gets ${limit.toLocaleString()} tokens because the server's context is shared between ${slots} concurrent chats; running fewer slots, or a larger context, gives each chat more room. `
-        : 'A larger context on the Server tab gives it more room. '}
+        : 'A longer context gives it more room: open the model under Models. '}
       Reasoning counts towards the same budget, so a model that thinks at length
       can use it up before writing an answer.
     </p>
