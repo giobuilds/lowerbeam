@@ -70,6 +70,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The tools of an MCP server could be missing from a chat until Lowerbeam was opened again, if the server became ready just as it opened.
+- A tool switched on, or a message sent, right after *New chat* could go to the chat that was open before.
 - Memory notes stay after you leave Settings. Leaving could save the boxes again after their text was gone.
 - A model is told everything it needs to call an MCP tool: which values are allowed, what a list holds, and the fields inside an object. Before, it only saw the name, type and description of each top-level argument, and had to guess the rest.
 - A long answer from an MCP tool no longer fills the model's context in Chat. The model gets the first 6,000 characters, as with a web page, and is told how much was left out.

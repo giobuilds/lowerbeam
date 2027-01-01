@@ -166,14 +166,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
   memoryNotes: { ...EMPTY_MEMORY_NOTES },
 
   async loadTools() {
+    const asked = ++toolsAsked
     try {
-      set({ availableTools: await window.llama.tools.list() })
+      const availableTools = await window.llama.tools.list()
+      // Asked again and again while MCP servers start. An older answer can come in last.
+      if (asked === toolsAsked) set({ availableTools })
     } catch {
       // Without tools the app simply cannot search; nothing else breaks.
     }
   },
 
   async toggleTool(name) {
+    if (creating) await creating
     const conversation = activeConversation(get())
     if (!conversation) return
     // A reply already declared its tools. Changing them now would rewrite the
@@ -188,6 +192,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async setSearchMode(mode) {
+    if (creating) await creating
     const conversation = activeConversation(get())
     if (!conversation || get().streams[conversation.id]) return
     const next = { ...conversation, tools: withSearchMode(conversation.tools ?? [], mode) }
@@ -196,6 +201,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async toggleServer(serverId) {
+    if (creating) await creating
     const conversation = activeConversation(get())
     if (!conversation) return
     if (get().streams[conversation.id]) return
@@ -213,11 +219,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async load() {
+    // Before the tools are asked for, or a server that is ready in between is missed.
+    watchMcpTools(get)
     const conversations = await window.llama.chat.list()
     set({ conversations })
     void get().loadTools()
     void get().loadMemoryNotes()
-    watchMcpTools(get)
     if (!get().activeId && conversations[0]) await get().open(conversations[0].id)
   },
 
@@ -295,6 +302,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // An image on its own is a valid message; the model is being asked to
     // describe it.
     if (!trimmed && !images?.length) return
+    if (creating) await creating
     let conversation = activeConversation(get())
     if (!conversation) {
       await get().create()
@@ -378,6 +386,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async setOutput(patch) {
+    if (creating) await creating
     const conversation = activeConversation(get())
     if (!conversation) return
     const next = { ...conversation, output: { ...DEFAULT_OUTPUT, ...conversation.output, ...patch } }
@@ -386,6 +395,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async setAutoCompact(enabled) {
+    if (creating) await creating
     const conversation = activeConversation(get())
     if (!conversation) return
     const next = { ...conversation, autoCompact: enabled }
@@ -494,6 +504,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async setSystemPrompt(text) {
+    if (creating) await creating
     const conversation = activeConversation(get())
     if (!conversation) return
     const next = { ...conversation, systemPrompt: text }
@@ -502,6 +513,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   async setSettings(patch) {
+    if (creating) await creating
     const conversation = activeConversation(get())
     if (!conversation) return
     const next = { ...conversation, settings: { ...conversation.settings, ...patch } }
@@ -552,8 +564,11 @@ const inFlight = new Map<string, { run: Promise<void>; abort: AbortController }>
 /** How long a summary may take. */
 const COMPACTION_LIMIT_MS = 180_000
 
-/** The new chat being made, so asking twice makes one. */
+/** The new chat being made, so asking twice makes one. What is pressed or sent meanwhile is meant for it. */
 let creating: Promise<void> | null = null
+
+/** How often the tools were asked for. */
+let toolsAsked = 0
 
 /**
  * Hold a conversation for one reply, from before anything is awaited until the
