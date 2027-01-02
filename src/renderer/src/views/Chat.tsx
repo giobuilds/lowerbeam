@@ -14,6 +14,7 @@ import { DictateButton, DictateNote } from '../components/Dictate.js'
 import { Greeting, Starts } from '../components/Greeting.js'
 import { Icon } from '../components/Icon.js'
 import { BOX_ICON, BOX_TEXT, MessageBox, SendButton } from '../components/MessageBox.js'
+import { EffortChip } from '../components/EffortChip.js'
 import { ModelChip, ModelTrouble } from '../components/ModelChip.js'
 import { useDictationStore } from '../state/dictationStore.js'
 import { SlotMeter } from '../components/SlotMeter.js'
@@ -278,6 +279,7 @@ export function Chat({ onConfigureTools, onOpenLog, onOpenModels }: { onConfigur
             }
             right={
               <>
+                <EffortChip />
                 <ContextMeter />
                 <ModelChip onModels={onOpenModels} />
                 <DictateButton box="chat" disabled={!ready} />

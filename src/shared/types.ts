@@ -201,6 +201,8 @@ export interface ServerStatus {
    * from the server rather than assumed.
    */
   supportsTools: boolean
+  /** The reasoning efforts it knows, lowest first. Null when it does not think before it answers. */
+  effortLevels?: string[] | null
   /** The API key the running server was launched with; null when it has none. Every client sends it. */
   apiKey: string | null
   /** Whether the running server listens on the local network as well as this computer. */
@@ -226,6 +228,7 @@ export interface ServedModel {
   state: 'loaded' | 'loading' | 'unloaded' | 'failed'
   contextPerSlot: number | null
   supportsTools: boolean
+  effortLevels?: string[] | null
   modalities: { vision: boolean; audio: boolean; video: boolean } | null
   /**
    * True when this model only embeds project text for the coding `find` tool.

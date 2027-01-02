@@ -3,6 +3,7 @@
 //! Only loopback HTTP is contacted. The parser keeps incomplete UTF-8 and
 //! incomplete events across reads, and an abort drops the connection at once.
 
+use crate::effort::Effort;
 use crate::local::loopback_base;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -51,7 +52,7 @@ impl StreamHub {
         Self::default()
     }
 
-    pub fn start(&self, app: AppHandle, request: Value) -> Result<String, String> {
+    pub fn start(&self, app: AppHandle, request: Value, effort: Effort) -> Result<String, String> {
         let stream_id = crate::conversations::uuid_v4();
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancels
@@ -61,7 +62,7 @@ impl StreamHub {
         let id = stream_id.clone();
         let cancels = Arc::clone(&self.cancels);
         std::thread::spawn(move || {
-            run_stream(&app, &id, request, cancel);
+            run_stream(&app, &id, request, effort, cancel);
             // A finished stream has nothing left to abort.
             cancels.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         });
@@ -80,8 +81,8 @@ impl StreamHub {
     }
 }
 
-fn run_stream(app: &AppHandle, stream_id: &str, request: Value, cancel: Arc<AtomicBool>) {
-    match stream_chat(stream_id, &request, &cancel, |event, payload| {
+fn run_stream(app: &AppHandle, stream_id: &str, request: Value, effort: Effort, cancel: Arc<AtomicBool>) {
+    match stream_chat(stream_id, &request, &effort, &cancel, |event, payload| {
         let _ = app.emit(event, payload);
     }) {
         Ok(()) => {}
@@ -108,6 +109,7 @@ fn run_stream(app: &AppHandle, stream_id: &str, request: Value, cancel: Arc<Atom
 pub fn stream_chat(
     stream_id: &str,
     request: &Value,
+    effort: &Effort,
     cancel: &AtomicBool,
     mut emit: impl FnMut(&str, Value),
 ) -> Result<(), String> {
@@ -117,7 +119,7 @@ pub fn stream_chat(
         .ok_or_else(|| "The server URL is missing.".to_string())?;
     let (host, port) = loopback_base(url)?;
     let api_key = request.get("apiKey").and_then(Value::as_str).filter(|key| !key.is_empty());
-    let body = build_body(request)?;
+    let body = build_body(request, effort)?;
     let addr = format!("{host}:{port}");
     let mut stream = TcpStream::connect_timeout(
         &addr
@@ -391,8 +393,8 @@ pub(crate) fn decode_chunked(buf: &mut Vec<u8>) -> Result<Vec<u8>, String> {
     }
 }
 
-fn build_body(request: &Value) -> Result<String, String> {
-    serde_json::to_string(&body_value(request)).map_err(|e| e.to_string())
+fn build_body(request: &Value, effort: &Effort) -> Result<String, String> {
+    serde_json::to_string(&body_value(request, effort)).map_err(|e| e.to_string())
 }
 
 /// What a constraint adds to a request: the OpenAI form for a schema and
@@ -418,7 +420,7 @@ fn constraint_fields(constraint: &Value) -> Option<Value> {
     }
 }
 
-fn body_value(request: &Value) -> Value {
+fn body_value(request: &Value, effort: &Effort) -> Value {
     let mut body = json!({
         "messages": request.get("messages").cloned().unwrap_or(json!([])),
         "stream": true,
@@ -456,6 +458,8 @@ fn body_value(request: &Value) -> Value {
     // spends it before it writes anything.
     if request.get("thinking").and_then(Value::as_bool) == Some(false) {
         body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+    } else if body.get("chat_template_kwargs").is_none() {
+        effort.ask(&mut body);
     }
     body
 }
@@ -496,7 +500,7 @@ mod tests {
         for (key, value) in extra.as_object().unwrap() {
             request[key] = value.clone();
         }
-        body_value(&request)
+        body_value(&request, &Effort { choice: "low".into(), levels: None })
     }
 
     #[test]
@@ -529,6 +533,18 @@ mod tests {
         let quiet = body(json!({ "thinking": false }));
         assert_eq!(quiet["chat_template_kwargs"]["enable_thinking"], false);
         assert!(quiet.get("response_format").is_none());
+    }
+
+    #[test]
+    fn the_effort_chosen_goes_with_a_reply_but_not_where_thinking_is_off() {
+        let sent = |request: Value| body_value(&request, &Effort { choice: "low".into(), levels: Some(vec![]) });
+        let reply = sent(json!({ "messages": [], "thinking": null }));
+        assert_eq!((&reply["thinking_budget_tokens"], &reply["chat_template_kwargs"]["enable_thinking"]), (&json!(512), &json!(true)));
+        for off in [json!({ "thinking": false }), json!({ "constraint": { "kind": "grammar", "grammar": "root ::= \"a\"" } })] {
+            let quiet = sent(off);
+            assert!(quiet.get("thinking_budget_tokens").is_none());
+            assert_eq!(quiet["chat_template_kwargs"], json!({ "enable_thinking": false }));
+        }
     }
 
     #[test]
@@ -594,6 +610,7 @@ mod tests {
                 "messages": [{"role":"user","content":"hi"}],
                 "settings": {"temperature":0.8,"topP":0.95,"topK":40,"minP":0.05,"repeatPenalty":1.1,"maxTokens":-1}
             }),
+            &Effort::default(),
             &AtomicBool::new(false),
             |event, payload| events.lock().unwrap().push((event.to_string(), payload)),
         )
@@ -661,6 +678,7 @@ mod tests {
                 "messages": [{"role":"user","content":"hi"}],
                 "settings": {"temperature":0.8,"topP":0.95,"topK":40,"minP":0.05,"repeatPenalty":1.1,"maxTokens":-1}
             }),
+            &Effort::default(),
             &cancel,
             |event, payload| events.lock().unwrap().push((event.to_string(), payload)),
         )
@@ -678,6 +696,7 @@ mod tests {
         stream_chat(
             "se",
             &json!({ "url": format!("http://127.0.0.1:{port}"), "messages": [], "settings": {} }),
+            &Effort::default(),
             &AtomicBool::new(false),
             |_, _| {},
         )
@@ -704,6 +723,7 @@ mod tests {
         let err = stream_chat(
             "s3",
             &json!({ "url": "http://example.com:8080", "messages": [], "settings": {} }),
+            &Effort::default(),
             &AtomicBool::new(false),
             |_, _| {},
         )

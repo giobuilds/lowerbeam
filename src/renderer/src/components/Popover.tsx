@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
  * is the nearest positioned parent. Escape, a click elsewhere and leaving it
  * with the keyboard close it. In a menu the arrow keys go up and down.
  */
-export function Popover({ kind, label, title, button, buttonClass, className, disabled, below, align = below, children }: {
+export function Popover({ kind, label, title, button, buttonClass, className, disabled, below, align = below, squeeze, children }: {
   kind: 'menu' | 'dialog'
   label: string
   title?: string
@@ -17,6 +17,8 @@ export function Popover({ kind, label, title, button, buttonClass, className, di
   below?: 'left' | 'right'
   /** The side it shares with its button. Above, that is the right one unless this says otherwise. */
   align?: 'left' | 'right'
+  /** Its button gives way where there is little room. */
+  squeeze?: boolean
   children: (close: () => void) => ReactNode
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
@@ -62,7 +64,7 @@ export function Popover({ kind, label, title, button, buttonClass, className, di
   return (
     <div
       ref={root}
-      className="min-w-0"
+      className={squeeze ? 'min-w-0' : 'shrink-0'}
       onKeyDown={onKeyDown}
       onBlur={(event) => {
         if (event.relatedTarget && !root.current?.contains(event.relatedTarget)) setOpen(false)

@@ -3,6 +3,7 @@
 use crate::conversations::gone;
 use crate::atomic::{ensure_private_dir, PRIVATE_FILE};
 use crate::conversations::{now_ms, uuid_v4};
+use crate::effort::Effort;
 use crate::edit_match::{common_indent, level_note, locate, reindent, uniform_leading_delta};
 use crate::grant::{visible_at, Grant, Resolved};
 use crate::perms::OpenOptionsExt;
@@ -67,6 +68,9 @@ pub struct CodingStartRequest {
     /// The supervisor's measured per-slot context, not a renderer setting.
     #[serde(skip)]
     pub context_window: Option<i64>,
+    /// From the settings and the running model, not from the renderer either.
+    #[serde(skip)]
+    pub effort: Effort,
     pub task: String,
     #[serde(default = "inspect")]
     pub mode: String,
@@ -405,6 +409,7 @@ impl CodingSupervisor {
         let task = req.task.clone();
         let mode = req.mode.clone();
         let context_window = req.context_window;
+        let effort = req.effort.clone();
         let map = Harness {
             map_with_task: req.repo_map,
             map_tool: req.repo_map_tool,
@@ -415,7 +420,7 @@ impl CodingSupervisor {
             text_tools,
         };
         thread::spawn(move || {
-            this.drive(id, conversation_id, history, grant_root, project_root, task, mode, terms, map, base_url, api_key, live, context_window);
+            this.drive(id, conversation_id, history, grant_root, project_root, task, mode, terms, map, base_url, api_key, live, context_window, effort);
         });
         Ok((summary, identity))
     }
@@ -462,6 +467,7 @@ impl CodingSupervisor {
         api_key: Option<String>,
         live: Live,
         context_window: Option<i64>,
+        effort: Effort,
     ) {
         let abort = live.stop;
         let extra: Vec<PathBuf> = terms.also_read.iter().map(PathBuf::from).collect();
@@ -512,6 +518,7 @@ impl CodingSupervisor {
             memory: &memory,
             history: &history,
             context_window,
+            effort: &effort,
             see_through: true,
             compact: Some(&live.compact),
             outside: outside.map(|tools| Outside { tools, ask: &ask }),
@@ -1655,6 +1662,8 @@ pub(crate) struct LoopInput<'a> {
     pub history: &'a [CodingRunSummary],
     /// Measured context for this run, if the server supervisor knows it.
     pub context_window: Option<i64>,
+    /// How much the model thinks before each step. A measurement leaves it to the model.
+    pub effort: &'a Effort,
     /// Go on past the usual rounds while there is progress, and close a stopped
     /// run with a summary. Off for a measurement, whose records were all made
     /// within the same limit.
@@ -1854,7 +1863,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         let mut tried = std::collections::HashSet::new();
         let mut progress_at = 0u32;
         let reply_tokens = reply_tokens(context);
-        let ask = |messages: &[Value]| chat_complete(input.base_url, input.api_key, input.model, input.abort, messages, offered, grammar.as_deref(), reply_tokens);
+        let ask = |messages: &[Value]| chat_complete(input.base_url, input.api_key, input.model, input.abort, messages, offered, grammar.as_deref(), reply_tokens, input.effort);
         let mut state = ToolState { context, ..Default::default() };
         let mut check = WorkCheck::new(input.task);
         let (mut told, mut told_at) = (0u32, 0u32);
@@ -2174,7 +2183,7 @@ pub(crate) fn run_loop(input: &LoopInput, emit: &mut dyn FnMut(Value) -> Value) 
         LoopResult { outcome, answer, rounds, denials, prompt_tokens, predicted_tokens, ms: now_ms().saturating_sub(run_started) }
 }
 
-/// Ask a run that was stopped what it did. The tools stay in the request, so
+/// Ask a run that was stopped what it did. The tools and the effort stay in the request, so
 /// the server does not read the whole run again, but none can be called.
 fn closing_summary(input: &LoopInput, messages: &[Value], tools: &[Value]) -> Result<Value, String> {
     let mut body = json!({
@@ -2187,6 +2196,7 @@ fn closing_summary(input: &LoopInput, messages: &[Value], tools: &[Value]) -> Re
         body["tools"] = json!(tools);
         body["tool_choice"] = json!("none");
     }
+    input.effort.ask(&mut body);
     post_chat(input.base_url, input.api_key, input.abort, &body)
 }
 
@@ -2423,6 +2433,7 @@ fn chat_complete(
     tools: &[Value],
     grammar: Option<&str>,
     max_tokens: i64,
+    effort: &Effort,
 ) -> Result<Value, String> {
     let mut body = json!({
         "model": model,
@@ -2435,6 +2446,8 @@ fn chat_complete(
     }
     if let Some(grammar) = grammar {
         body["grammar"] = json!(grammar);
+    } else {
+        effort.ask(&mut body);
     }
     post_chat(base_url, api_key, abort, &body)
 }
@@ -2890,6 +2903,32 @@ mod tests {
     }
 
     #[test]
+    fn a_run_asks_for_the_effort_chosen() {
+        let base = scratch("effort");
+        let project = base.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let sup = Arc::new(CodingSupervisor::open(base.join("data/coding")));
+        let mut request: CodingStartRequest = serde_json::from_value(json!({
+            "projectRoot": project, "task": "read", "effort": { "choice": "high", "levels": [] }
+        })).unwrap();
+        assert_eq!(request.effort.choice, "", "it is not the renderer's to say");
+        request.effort = Effort { choice: "low".into(), levels: Some(vec![]) };
+        let asked = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let log = asked.clone();
+        let (url, done) = scripted_model(Arc::new(move |_, body| {
+            log.lock().unwrap().push(body.clone());
+            (200, answer_reply())
+        }));
+        let (run, _) = sup.start(request, url.clone(), None, "mock".into(), None).unwrap();
+        await_turn(&sup, &run.id);
+        done.store(true, Ordering::SeqCst);
+        let _ = std::net::TcpStream::connect(url.trim_start_matches("http://"));
+        let asked = asked.lock().unwrap();
+        assert!(!asked.is_empty() && asked.iter().all(|body| body["thinking_budget_tokens"] == 512), "{asked:?}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn context_limit_for_new_turn_is_backend_owned() {
         let base = scratch("context-window");
         let project = base.join("project");
@@ -3078,6 +3117,7 @@ mod tests {
                 memory: "",
                 history: &[],
                 context_window: Some(1_000_000),
+                effort: &Effort::default(),
                 see_through: true,
                 compact: Some(&pressed),
                 outside: None,
@@ -3837,6 +3877,7 @@ mod tests {
                     project_root: base.join("project").to_string_lossy().into_owned(),
                     conversation_id: None,
                     context_window: None,
+                    effort: Effort::default(),
                     task: if label == "held" { "make the tests pass" } else { "look" }.into(),
                     mode: mode.into(),
                     model: None,
@@ -3909,6 +3950,7 @@ mod tests {
                     memory: "",
                     history: &[],
                     context_window: None,
+                    effort: &Effort::default(),
                     see_through: true,
                     compact: None,
             outside: None,
@@ -3967,6 +4009,7 @@ mod tests {
                 memory: "",
                 history: &[],
                 context_window: window,
+                effort: &Effort::default(),
                 see_through,
                 compact: None,
             outside: None,
@@ -4185,6 +4228,7 @@ mod tests {
             project_root: base.join("project").to_string_lossy().into_owned(),
             conversation_id: None,
             context_window: None,
+            effort: Effort::default(),
             task: "fix".into(),
             mode: mode.into(),
             model: None,
@@ -4327,7 +4371,7 @@ mod tests {
             supervisor.runs.lock().unwrap().insert(id.clone(), summarise(&[json!({ "type": "run.started", "run": id, "ts": 1, "task": "t", "model": "m", "mode": "inspect", "grantRoot": "x" })], false).unwrap());
             thread::spawn(move || {
                 let harness = Harness { map_with_task: false, map_tool: false, snapshot: None, text_tools };
-                supervisor.drive(id.clone(), id, vec![], project.to_string_lossy().into_owned(), project.clone(), "t".into(), "inspect".into(), GrantTerms::default(), harness, url, None, live, Some(8192));
+                supervisor.drive(id.clone(), id, vec![], project.to_string_lossy().into_owned(), project.clone(), "t".into(), "inspect".into(), GrantTerms::default(), harness, url, None, live, Some(8192), Effort::default());
             })
         };
         let started = std::time::Instant::now();

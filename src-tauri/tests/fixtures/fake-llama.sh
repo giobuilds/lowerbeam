@@ -104,7 +104,7 @@ class H(BaseHTTPRequestHandler):
                 self.reply(200, {"default_generation_settings": {"n_ctx": 0}})
             else:
                 can = "tools" in name
-                body = json.dumps({"default_generation_settings": {"n_ctx": 1000 + len(name)}, "chat_template_caps": {"supports_tools": can, "supports_tool_calls": can}}).encode()
+                body = json.dumps({"default_generation_settings": {"n_ctx": 1000 + len(name)}, "chat_template_caps": {"supports_tools": can, "supports_tool_calls": can, "reasoning_effort_levels": ["low", "high"] if can else []}}).encode()
                 # The real one passes a model's answer on in chunks.
                 self.send_response(200)
                 self.send_header("transfer-encoding", "chunked")
@@ -135,7 +135,7 @@ class H(BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
         if self.path.startswith("/props") and ready:
-            body = b'{"default_generation_settings":{"n_ctx":4096},"chat_template_caps":{"supports_tools":true,"supports_tool_calls":true}}'
+            body = b'{"default_generation_settings":{"n_ctx":4096},"chat_template":"{% if enable_thinking %}<think>{% endif %}","chat_template_caps":{"supports_tools":true,"supports_tool_calls":true}}'
             self.send_response(200)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))
@@ -201,6 +201,9 @@ class H(BaseHTTPRequestHandler):
                 {"choices": [{"delta": {}, "finish_reason": "stop"}], "timings": {"predicted_per_second": 30, "prompt_n": 4, "predicted_n": 3, "cache_n": 0}},
             ]
             said = str(messages[-1].get("content") or "") if messages and messages[-1].get("role") == "user" else ""
+            if "[how long]" in said:
+                limit = req.get("thinking_budget_tokens")
+                chunks = [{"choices": [{"delta": {"content": f"I may think for {limit} tokens." if limit else "I think as long as I like."}}]}, {"choices": [{"delta": {}, "finish_reason": "stop"}]}]
             if "[search twice]" in said:
                 # A model may ask for tools it was never offered.
                 call = lambda i: {"index": i, "id": f"call_{i}", "function": {"name": "web_search", "arguments": '{"query":"q"}'}}

@@ -59,7 +59,10 @@ const PAGE =
   '- one\n- two\n\n```js\nconst a = 1\n```\n\nThe end.'
 
 /** What it streams in a chat, and how long it takes over each part. */
-function reply(said, tools) {
+function reply(said, tools, limit) {
+  if (said.includes('[how long]')) {
+    return { chunks: [says(limit ? `I may think for ${limit} tokens.` : 'I think as long as I like.'), ends('stop')] }
+  }
   if (said.includes('[a page]')) {
     return { pause: 20, chunks: [...PAGE.match(/[^]{1,4}/g).map(says), ...Array(20).fill(says(' '))] }
   }
@@ -90,7 +93,7 @@ function reply(said, tools) {
 /** A router: each section of the preset is a model, loaded when asked for. */
 function routerOf(preset) {
   const models = new Map([...readFileSync(preset, 'utf8').matchAll(/^\[(.+)\]\r?$/gm)].map(([, name]) => [name, 'unloaded']))
-  const caps = (can) => ({ supports_tools: can, supports_tool_calls: can })
+  const caps = (can) => ({ supports_tools: can, supports_tool_calls: can, reasoning_effort_levels: can ? ['low', 'high'] : [] })
   return {
     knows: (name) => models.has(name),
     list: () => ({
@@ -145,13 +148,13 @@ function serve(port, host, preset) {
       if (asked && !router.knows(asked.model)) return send(400, { error: { message: 'model name is missing from the request' } })
     }
     if (url.pathname === '/props' && ready) {
-      return send(200, { default_generation_settings: { n_ctx: 4096 }, chat_template_caps: { supports_tools: true, supports_tool_calls: true } })
+      return send(200, { default_generation_settings: { n_ctx: 4096 }, chat_template: '{% if enable_thinking %}<think>{% endif %}', chat_template_caps: { supports_tools: true, supports_tool_calls: true } })
     }
     if (!asked) return send(404, {})
     const { messages = [], tools = [], stream, grammar } = asked
     const last = messages.at(-1)
     if (stream) {
-      const { pause = 0, chunks } = reply(last?.role === 'user' ? String(last.content) : '', tools)
+      const { pause = 0, chunks } = reply(last?.role === 'user' ? String(last.content) : '', tools, asked.thinking_budget_tokens)
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
       for (const chunk of chunks) {
         if (pause) await delay(pause)

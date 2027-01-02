@@ -627,6 +627,27 @@ async function chat(session, check, web) {
     await delay(500)
     must((await saved()).length === before + 2, await saved())
   })
+  await check('lets the model think only as long as was chosen', async () => {
+    const chip = (shown) => waitFor(`${shown} in the message box`, () => page.run((wanted) => document.querySelector('button[aria-label^="Reasoning effort"]')?.textContent === wanted, shown))
+    const says = async (wanted) => {
+      const last = await reply('[how long]')
+      must(last.content === wanted, last)
+    }
+    await chip('Auto')
+    await says('I think as long as I like.')
+    await page.run(() => document.querySelector('button[aria-label^="Reasoning effort"]').click())
+    await page.click('Low')
+    await chip('Low')
+    await says('I may think for 512 tokens.')
+    await page.goTo('Settings')
+    const pressed = () => page.run(() => document.querySelector('[role=group][aria-label="Reasoning effort"] [aria-pressed=true]').textContent)
+    await waitFor('Low in Settings too', async () => (await pressed()) === 'Low')
+    await page.click('Auto')
+    await waitFor('Auto in Settings', async () => (await pressed()) === 'Auto')
+    await page.goTo('Chat')
+    await chip('Auto')
+    await says('I think as long as I like.')
+  })
   await check('does not run a tool that is switched off', async () => {
     web.served = 0
     const { toolCalls: calls } = await reply('[search twice]')

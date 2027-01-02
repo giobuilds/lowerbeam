@@ -42,6 +42,7 @@ import type {
   VramPlanView
 } from '@shared/types.js'
 import { DEFAULT_LOCAL_API } from '@shared/types.js'
+import type { Effort } from '@shared/effort.js'
 import type { ThemeChoice } from '@shared/theme.js'
 import { EMPTY_MEMORY_NOTES, normalizeMemoryNotes, type MemoryNotes } from '@shared/memoryNote.js'
 import type { NetworkView } from '@shared/network.js'
@@ -619,7 +620,9 @@ export function createLlamaMock(): LlamaGuiApi {
         return canned({ ...memory })
       },
       startLast: async () => canned(true),
-      setStartLast: async (on: boolean) => canned(on)
+      setStartLast: async (on: boolean) => canned(on),
+      effort: async () => canned<Effort>('auto'),
+      setEffort: async (effort: Effort) => canned(effort)
     },
     network: {
       get: async () => canned(network),

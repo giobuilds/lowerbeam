@@ -384,6 +384,7 @@ fn run_task(task: &MeasureTask, ctx: &MeasureContext, base: &Path) -> Result<Tas
             memory: "",
             history: &[],
             context_window: None,
+            effort: &crate::effort::Effort::default(),
             see_through: false,
             compact: None,
             outside: None,

@@ -35,6 +35,7 @@ pub struct Served {
     pub path: String,
     pub context_per_slot: Option<i64>,
     pub supports_tools: bool,
+    pub effort_levels: Option<Vec<String>>,
     loaded: bool,
     embed: bool,
 }
@@ -55,6 +56,7 @@ pub fn served_model(status: &ServerStatus, wanted: Option<&str>) -> Option<Serve
                 path: m.model_path.clone(),
                 context_per_slot: m.context_per_slot,
                 supports_tools: m.supports_tools,
+                effort_levels: m.effort_levels.clone(),
                 loaded: m.state == "loaded",
                 embed: m.embed.unwrap_or(false),
             })
@@ -66,6 +68,7 @@ pub fn served_model(status: &ServerStatus, wanted: Option<&str>) -> Option<Serve
             path: config.model_path.clone(),
             context_per_slot: status.context_per_slot,
             supports_tools: status.supports_tools,
+            effort_levels: status.effort_levels.clone(),
             loaded: status.phase == "ready" || status.phase == "degraded",
             embed: config.embed,
         }]
@@ -252,7 +255,7 @@ mod tests {
     }
 
     fn served(id: &str, state: &str, embed: bool) -> ServedModel {
-        ServedModel { id: id.into(), model_path: format!("/m/{id}.gguf"), state: state.into(), context_per_slot: Some(4096), supports_tools: true, modalities: None, embed: Some(embed) }
+        ServedModel { id: id.into(), model_path: format!("/m/{id}.gguf"), state: state.into(), context_per_slot: Some(4096), supports_tools: true, effort_levels: None, modalities: None, embed: Some(embed) }
     }
 
     #[test]
