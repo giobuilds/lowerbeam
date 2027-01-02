@@ -26,6 +26,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The menu at the top of a chat has its settings, *Compact* and *Delete* beside the two exports. A task in Work has such a menu too, and can be saved as Markdown.
+- Work has a search, beside *Open folder*. It finds a task by what was asked, what was answered and its project.
 - You can choose how much a model thinks before it answers: *Auto*, *Low*, *Medium* or *High*, in the message box of a model that thinks, and in Settings. It holds for Chat and Work.
 - Lowerbeam starts the model you used last when it opens, with the settings it last worked with. If the computer went down while a model was loading, it leaves that out once. *Start last model on launch*, in Settings, switches it off.
 - You can use what works for others. *Use a matching profile*, in the setup and on the page of a model, shows which models people run on a computer like yours, with which settings and how fast, from [a public list on GitHub](https://github.com/giobuilds/lowerbeam-profiles). Pick one and Lowerbeam starts the model that way, then compares the speed with yours. The list is only fetched when you press that button, and settings that already worked on your computer are kept.
@@ -48,6 +50,8 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- *Local*, in the title bar, opens a small panel with what is online right now and the *Offline* switch. One click on it no longer cuts the connection.
+- A message you change stays in its place in the chat, in the same box it was written in.
 - Settings is a page of its own, not a window over the app. It has everything about the app itself: the theme and style, dictation, Offline, the Local API, the memory notes, your data, and the version with its updates, which was in the window *About*.
 - What a model did before it answered in Chat is a line for each step, such as *Searched the web for “ferry times”*, that opens to what it found. The pages and documents it used are one row of buttons under that. A file it wrote, a question before a tool runs and a note about a full context are shorter too.
 - A chat's settings are shorter. Each tool is a button, an MCP server is one button with its tools behind it, and what few people change is under *Advanced*. *Compact by itself* is behind the ring that shows the context, and *Export* is in the menu at the top of the chat. *Report* asks in one line.

@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { groupCodingConversations, waitingFor, type JournalEvent } from '@shared/coding.js'
 import { fileName, shortPath } from '@shared/paths.js'
+import { findTasks } from '@shared/workTasks.js'
 import { useCodingStore } from '../state/codingStore.js'
+import { ColumnTop } from './ColumnTop.js'
 import { Icon } from './Icon.js'
-import { ICON_BUTTON, LABEL, ROW, row } from './sidebarRow.js'
+import { ICON_BUTTON, LABEL, row } from './sidebarRow.js'
 
 const NO_EVENTS: JournalEvent[] = []
 
@@ -21,21 +23,23 @@ export function ProjectList(): React.JSX.Element {
   const open = useCodingStore((s) => s.open)
   const remove = useCodingStore((s) => s.removeConversation)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
 
   const conversations = useMemo(() => groupCodingConversations(runs), [runs])
   const projects = useMemo(() => [...new Set([...(project ? [project] : []), ...conversations.map((c) => c.projectRoot)])], [project, conversations])
+  // While something is looked for, only what was found is there, in closed projects too.
+  const found = useMemo(() => findTasks(conversations, query), [conversations, query])
+  const shown = found ? projects.filter((root) => conversations.some((c) => c.projectRoot === root && found.has(c.id))) : projects
 
   return (
     <>
-      <button type="button" disabled={starting} onClick={() => void pickProject()} className={`${ROW} flex-none font-semibold hover:bg-hover disabled:opacity-40`}>
-        <Icon name="folder" />
-        Open folder
-      </button>
-      {projects.length > 0 && <p className={LABEL}>Projects</p>}
+      <ColumnTop icon="folder" label="Open folder" search="Search tasks" disabled={starting} query={query} onAct={() => void pickProject()} onQuery={setQuery} />
+      {shown.length > 0 && !found && <p className={LABEL}>Projects</p>}
+      {found?.size === 0 && <p role="status" className={LABEL}>Nothing found</p>}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {projects.map((root, index) => {
-          const group = conversations.filter((c) => c.projectRoot === root)
-          const collapsed = collapsedProjects.includes(root)
+        {shown.map((root, index) => {
+          const group = conversations.filter((c) => c.projectRoot === root && (!found || found.has(c.id)))
+          const collapsed = !found && collapsedProjects.includes(root)
           const selected = project === root
           const working = group.some((conversation) => conversation.runs.some((run) => run.outcome === 'running'))
           const listId = `coding-project-conversations-${index}`
@@ -46,6 +50,7 @@ export function ProjectList(): React.JSX.Element {
               <div className="flex items-center">
                 <button
                   type="button"
+                  disabled={found !== null}
                   title={root}
                   aria-expanded={!collapsed}
                   aria-controls={listId}
@@ -54,7 +59,7 @@ export function ProjectList(): React.JSX.Element {
                     if (!collapsed && group.some((c) => c.id === confirmDelete)) setConfirmDelete(null)
                     toggleProjectCollapsed(root)
                   }}
-                  className={`flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2.5 text-left text-xs font-semibold hover:bg-hover ${selected ? 'text-text' : 'text-muted'}`}
+                  className={`flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2.5 text-left text-xs font-semibold enabled:hover:bg-hover ${selected ? 'text-text' : 'text-muted'}`}
                 >
                   <Icon name={collapsed ? 'closed' : 'open'} className="size-3.5" />
                   <Icon name="folder" className="size-3.5" />
@@ -88,6 +93,7 @@ export function ProjectList(): React.JSX.Element {
                         <span className="min-w-0 flex-1 truncate">{conversation.title}</span>
                         {waits && <span className="shrink-0 text-[11px] font-normal text-amber-200">Waiting for you</span>}
                       </button>
+                      {found?.get(conversation.id) && <p className="mb-1.5 line-clamp-2 pl-13.5 pr-2.5 text-[11px] text-muted">{found.get(conversation.id)}</p>}
                       {confirmDelete === conversation.id ? (
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pb-2 pl-7 pr-2.5 text-xs">
                           <span className="w-full text-muted">Delete it? Applied files stay.</span>

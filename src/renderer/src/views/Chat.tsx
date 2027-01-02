@@ -152,6 +152,12 @@ export function Chat({ onConfigureTools, onOpenLog, onOpenModels }: { onConfigur
     setImages((current) => [...current, ...encoded])
   }
 
+  const toggleSettings = (): void => {
+    // They belong to a chat, so the first one begins here.
+    if (!active) void useChatStore.getState().create()
+    setShowSettings(!showSettings)
+  }
+
   const messages = active?.messages ?? []
   const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
   const searched = (m: typeof lastAssistant): boolean => m?.toolCalls?.some((call) => call.name === WEB_SEARCH) ?? false
@@ -164,12 +170,8 @@ export function Chat({ onConfigureTools, onOpenLog, onOpenModels }: { onConfigur
         <header className={`relative flex h-11 shrink-0 items-center gap-1 px-4 ${messages.length ? 'border-b border-edge' : ''}`}>
           <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{messages.length > 0 && active?.title}</h2>
           <SlotMeter />
-          <SettingsAction open={showSettings} onToggle={() => {
-            // They belong to a chat, so the first one begins here.
-            if (!active) void useChatStore.getState().create()
-            setShowSettings(!showSettings)
-          }} />
-          {active && messages.length > 0 && <ChatMenu key={active.id} id={active.id} />}
+          <SettingsAction open={showSettings} onToggle={toggleSettings} />
+          {active && messages.length > 0 && <ChatMenu key={active.id} chat={active} settings={showSettings} onSettings={toggleSettings} />}
         </header>
 
         {showSettings && <ChatSettings onConfigureTools={onConfigureTools} />}

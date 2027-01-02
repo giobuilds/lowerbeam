@@ -49,8 +49,8 @@ export function Setup({ onLeave }: { onLeave: (to: 'chat' | 'coding' | 'models')
 
   return (
     <main aria-label="Setup" className="flex min-h-0 flex-1 flex-col">
-      <div className="flex h-11 shrink-0 items-center justify-end gap-3 px-4">
-        <NetworkBadge />
+      <div className="relative flex h-11 shrink-0 items-center justify-end gap-3 px-4">
+        <NetworkBadge below="right" />
         {step !== 'ready' && (
           <button type="button" onClick={() => end('chat')} className="rounded px-2 py-1 text-xs text-muted hover:bg-hover hover:text-text">
             Skip setup

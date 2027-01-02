@@ -134,6 +134,7 @@ export async function startWeb() {
       }
     }
     if (req.url.startsWith('/slow')) await delay(1000)
+    if (req.url.startsWith('/held')) await web.held
     web.served++
     res.setHeader('content-type', 'application/json')
     res.end(JSON.stringify(body))
@@ -233,12 +234,33 @@ export class Page {
     }, name))
   }
 
-  type(text) {
-    return this.run((value) => {
-      const area = document.querySelector('textarea')
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, value)
+  type(text, where = 'textarea') {
+    return this.run((value, field) => {
+      const area = document.querySelector(field)
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(area), 'value').set.call(area, value)
       area.dispatchEvent(new Event('input', { bubbles: true }))
-    }, text)
+    }, text, where)
+  }
+
+  /** Click the first thing `selector` finds, once it is there, of those that say `text` if that is given. */
+  press(selector, text) {
+    return waitFor(`${text ?? 'something'} at ${selector}`, () => this.run((where, wanted) => {
+      const found = [...document.querySelectorAll(where)].find((it) => !it.disabled && (wanted === null || it.textContent.trim() === wanted))
+      found?.click()
+      return Boolean(found)
+    }, selector, text ?? null))
+  }
+
+  /** Open the menu of this name, for what is in it. */
+  async menu(label) {
+    await this.click(label)
+    return this.run(() => [...document.querySelectorAll('[role=menuitem]')].map((it) => `${it.textContent.trim()}${it.disabled ? ' (off)' : ''}`).join())
+  }
+
+  /** As someone does who wants what is open to go. */
+  async escape(gone) {
+    await this.run(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await waitFor('Escape to close it', () => this.run((what) => !document.querySelector(what), gone), 3000)
   }
 }
 
@@ -467,7 +489,7 @@ async function firstRun(session, check) {
       paint: getComputedStyle(document.body).backgroundColor
     }))
     must(frame.look === session.look && shown.look === session.look, { frame, shown })
-    must(shown.buttons === (gnome ? 'Sidebar,New chat,Menu,Close window' : 'Menu,Minimise,Maximise,Close window'), shown)
+    must(shown.buttons === (gnome ? 'Sidebar,New chat,Local: network,Menu,Close window' : 'Local: network,Menu,Minimise,Maximise,Close window'), shown)
     // Mica is there from Windows 11 on, and the page lets it through only there.
     must(shown.mica === frame.mica && (frame.mica || !shown.paint.includes('/')), { frame, shown })
     if (gnome) {
@@ -510,8 +532,14 @@ async function firstRun(session, check) {
     await waitFor('the browser', () => existsSync(session.opened) && readFileSync(session.opened, 'utf8').includes('lowerbeam#requirements'))
   })
   const settings = join(session.data, 'settings.json')
-  await check('writes a setting down', async () => {
-    await page.call('network.setOffline', true)
+  await check('goes offline from the title bar, and writes that down', async () => {
+    const badge = 'button[aria-label="Local: network"]'
+    await page.press(badge)
+    await page.shows('Nothing is leaving this computer')
+    must((await page.call('network.get')).offline === false, 'it went offline by being opened')
+    await page.press('[role=dialog] [role=switch][aria-label=Offline]')
+    await page.shows('Web tools and downloads are paused')
+    await page.escape('[role=dialog]')
     await waitFor('settings.json', () => JSON.parse(readFileSync(settings, 'utf8')).offline === true)
   })
   if (session.mustBePrivate) await check('keeps its data private', () => session.mustBePrivate([session.data, settings]))
@@ -672,8 +700,7 @@ async function chat(session, check, web) {
     })
     must(row.height < 30 && row.buttons.join() === 'Copy,Retry,Report,More', row)
     await page.shows('Save as file', 'Save as PDF', 'Delete')
-    await page.run(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    await waitFor('Escape to close it', () => page.run(() => !document.querySelector('[role=menu]')), 3000)
+    await page.escape('[role=menu]')
   })
   await check('exports the chat from its menu', async () => {
     const { title } = await page.call('chat.get', id)
@@ -683,6 +710,42 @@ async function chat(session, check, web) {
     // A file saved earlier says so too, further down.
     await waitFor('it to say where', () => page.run((said) => document.querySelector('header [role=status]')?.textContent === said, `Saved to ${basename(session.saved)}`))
     must(readFileSync(join(session.saved, name), 'utf8').includes('Hello from mock'), 'the reply is not in it')
+  })
+  await check('changes a message that was sent, and deletes the chat from its menu', async () => {
+    await page.click('New chat')
+    await page.type('The first wording')
+    await page.click('Send')
+    const other = await waitFor('the reply', async () => {
+      const newest = (await page.call('chat.list'))[0]
+      const chat = newest.id !== id && await page.call('chat.get', newest.id)
+      return chat && chat.messages.at(-1)?.role === 'assistant' && chat.messages.at(-1).content && chat.id
+    })
+    await page.press('main button', 'Edit')
+    const box = 'textarea[aria-label="Edit message"]'
+    await waitFor('the box', () => page.run((it) => document.querySelector(it)?.value === 'The first wording', box))
+    await page.type('The second wording', box)
+    await page.press('main button', 'Send')
+    await waitFor('the new reply', async () => {
+      const { messages } = await page.call('chat.get', other)
+      return messages.length === 2 && messages[0].content === 'The second wording' && messages[1].content
+    })
+    await page.click('More about this chat')
+    await page.press('[role=menuitem]', 'Settings')
+    await page.shows('System prompt')
+    const items = await page.menu('More about this chat')
+    must(items === 'Hide settings,Export as Markdown,Export as JSON,Compact (off),Delete', items)
+    await page.press('[role=menuitem]', 'Hide settings')
+    await page.click('More about this chat')
+    await page.press('[role=menuitem]', 'Delete')
+    await page.shows('Delete this chat?', 'It cannot be brought back.')
+    await page.press('[aria-modal] button', 'Cancel')
+    must(await page.call('chat.get', other), 'it is gone all the same')
+    await page.click('More about this chat')
+    await page.press('[role=menuitem]', 'Delete')
+    await page.press('[aria-modal] button', 'Delete')
+    await waitFor('the chat to go', async () => !(await page.call('chat.list')).some((chat) => chat.id === other))
+    // The one before it is open again.
+    await page.shows('Hello from mock')
   })
   await check('compacts a chat by itself unless that is switched off', async () => {
     const flip = () => waitFor('the switch', () => page.run(() => {
@@ -695,8 +758,7 @@ async function chat(session, check, web) {
       await flip()
       await waitFor('it to be kept', async () => (await page.call('chat.get', id)).autoCompact === on)
     }
-    await page.run(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    await waitFor('Escape to close it', () => page.run(() => !document.querySelector('[role=dialog]')), 3000)
+    await page.escape('[role=dialog]')
   })
   await check('saves a PDF, loading nothing from the network', async () => {
     web.served = 0
@@ -1027,6 +1089,21 @@ async function commands(session, check, web, { run, git, original, note }) {
     const got = await during('a slow tool', 1, ['web__say', {}, true], 'mcp.list')
     must(got.ok && got.before === 0 && got.ms < 500, got)
   })
+  await check('says in the title bar what is online', async () => {
+    await page.call('search.setBackend', `${web.url}/held`)
+    let letGo
+    web.held = new Promise((done) => { letGo = done })
+    await page.press('button[aria-label="Local: network"]')
+    await page.shows('Nothing is leaving this computer')
+    await page.run(() => void window.llama.tools.run('web_search', { query: 'q' }))
+    try {
+      await waitFor('the search in the panel', () => page.run(() => document.querySelector('[role=dialog][aria-label="Web search: network"]')?.textContent === 'OnlineWeb searchOffline'))
+    } finally {
+      letGo()
+    }
+    await page.shows('Nothing is leaving this computer')
+    await page.escape('[role=dialog]')
+  })
   await check('answers during 60 slow searches', async () => {
     await page.call('search.setBackend', `${web.url}/slow`)
     web.served = 0
@@ -1181,6 +1258,30 @@ async function commands(session, check, web, { run, git, original, note }) {
     must(end.answer.includes('store 5.0.8') && end.answer.includes('// Keeps it after a restart.\nexport declare function persist'), end)
     await page.call('server.stop')
   })
+  await check('finds a task by what was answered, saves it and deletes it', async () => {
+    await page.goTo('Work')
+    await page.click('Search tasks')
+    const tasks = () => page.run(() => [...document.querySelectorAll('nav[aria-label=Main] li > button:first-child')].map((it) => it.textContent.trim()).join())
+    await page.type('no such thing', 'input[type=search]')
+    await page.shows('Nothing found')
+    await page.type('RESTART persist', 'input[type=search]')
+    await waitFor('the task', async () => (await tasks()) === 'Look up store')
+    await page.shows('Keeps it after a restart.')
+    await page.press('nav[aria-label=Main] li > button', 'Look up store')
+    await page.click('More about this task')
+    await session.saving('Look up store.md', () => page.press('[role=menuitem]', 'Export as Markdown'))
+    await page.shows(`Saved to ${basename(session.saved)}`)
+    const text = readFileSync(join(session.saved, 'Look up store.md'), 'utf8')
+    must(text.startsWith('# Look up store\n') && text.includes('\n- Looked up store') && text.includes('store 5.0.8'), text)
+    await page.click('More about this task')
+    await page.press('[role=menuitem]', 'Delete')
+    await page.shows('Delete this task?', 'Files that were applied stay.')
+    await page.press('[aria-modal] button', 'Delete')
+    await waitFor('it to go', async () => !(await page.call('coding.list')).runs.some((one) => one.task === 'Look up store'))
+    await page.shows('Nothing found')
+    await page.click('Search tasks')
+    await waitFor('the rest to come back', async () => (await tasks()).includes('Read ../secret.txt'))
+  })
   await check('asks before a coding run calls an MCP server, and does what the person says', async () => {
     const { configs } = await page.call('mcp.list')
     const server = { id: 'asked', name: 'Asked', command: `${web.url}/mcp`, args: [], enabled: true, offeredIn: ['ask'] }
@@ -1206,6 +1307,12 @@ async function commands(session, check, web, { run, git, original, note }) {
     await page.click('Don’t allow')
     must(!(await ended(refused)).answer.includes('hello over http') && web.called === before + 1, 'it was called all the same')
     const stopped = await asks('third')
+    let items = await page.menu('More about this task')
+    must(items === 'Export as Markdown,Compact,Delete (off)', items)
+    await page.press('[role=menuitem]', 'Compact')
+    items = await page.menu('More about this task')
+    must(items === 'Export as Markdown,Compact (off),Delete (off)', items)
+    await page.escape('[role=menu]')
     await page.call('coding.cancel', stopped)
     must((await ended(stopped)).outcome === 'cancelled' && web.called === before + 1, 'Stop did not end it')
     await waitFor('the card to go', async () => !(await page.text()).includes('Allow this tool call?'))
