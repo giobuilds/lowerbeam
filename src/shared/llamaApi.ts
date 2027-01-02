@@ -1,3 +1,4 @@
+import type { Effort } from './effort.js'
 import type { ThemeChoice } from './theme.js'
 import type { MemoryNotes } from './memoryNote.js'
 import type { NetworkView } from './network.js'
@@ -343,6 +344,8 @@ export interface LlamaGuiApi {
     setMemory: (notes: MemoryNotes) => Promise<MemoryNotes>
     startLast: () => Promise<boolean>
     setStartLast: (on: boolean) => Promise<boolean>
+    effort: () => Promise<Effort>
+    setEffort: (effort: Effort) => Promise<Effort>
   }
   network: {
     get: () => Promise<NetworkView>

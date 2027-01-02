@@ -10,6 +10,8 @@ fn main() {
             "settings_set_theme",
             "settings_memory",
             "settings_set_memory",
+            "settings_effort",
+            "settings_set_effort",
             "settings_start_last",
             "settings_set_start_last",
             "network_get",

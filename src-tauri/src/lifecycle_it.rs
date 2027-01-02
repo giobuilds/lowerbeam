@@ -164,8 +164,10 @@ fn a_router_loads_the_model_asked_for_and_reads_it() {
     wait_ready(&server);
     let got = server.ensure_loaded(Some("tools".into())).unwrap();
     assert_eq!((got.state.as_str(), got.context_per_slot, got.supports_tools), ("loaded", Some(1005), true));
+    assert_eq!(got.effort_levels, Some(vec!["low".to_string(), "high".to_string()]));
     let got = server.ensure_loaded(Some("plain model".into())).unwrap();
     assert_eq!((got.state.as_str(), got.context_per_slot, got.supports_tools), ("loaded", Some(1011), false));
+    assert_eq!(got.effort_levels, None);
     // The first was pushed out, and is loaded again rather than taken as it was.
     assert_eq!(server.status().router.unwrap().models[0].state, "unloaded");
     assert_eq!(server.ensure_loaded(Some("tools".into())).unwrap().state, "loaded");

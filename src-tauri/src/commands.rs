@@ -91,6 +91,16 @@ pub fn settings_set_theme(app: AppHandle, state: State<AppState>, theme: Value) 
 }
 
 #[tauri::command(async)]
+pub fn settings_effort(state: State<AppState>) -> Value {
+    ok(state.settings.current()[crate::effort::CHOICE].clone())
+}
+
+#[tauri::command(async)]
+pub fn settings_set_effort(state: State<AppState>, effort: Value) -> Value {
+    from_result(state.settings.patch(&json!({ crate::effort::CHOICE: effort })).map(|saved| saved[crate::effort::CHOICE].clone()))
+}
+
+#[tauri::command(async)]
 pub fn settings_start_last(state: State<AppState>) -> Value {
     ok(state.settings.current()[crate::start_last::CHOICE] == true)
 }
@@ -818,7 +828,9 @@ pub fn chat_stream_start(app: AppHandle, state: State<AppState>, request: Value)
     // (and possibly a slot). A second Auto-speculation switch here could
     // relaunch underneath that request, invalidating its port and API key.
     from_result(runtime(&state).and_then(|runtime| {
-        runtime.streams.start(app, request).map(|stream_id| json!({ "streamId": stream_id }))
+        let model = crate::capability::served_model(&runtime.supervisor.status(), request["model"].as_str());
+        let effort = crate::effort::Effort::new(&state.settings.current(), model.and_then(|model| model.effort_levels));
+        runtime.streams.start(app, request, effort).map(|stream_id| json!({ "streamId": stream_id }))
     }))
 }
 

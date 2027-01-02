@@ -49,6 +49,7 @@ export function ModelChip({ onModels }: { onModels: () => void }): React.JSX.Ele
   return (
     <Popover
       kind="menu"
+      squeeze
       label={`Model: ${says}`}
       title={up && running?.modalities?.vision ? `${says}\nReads images` : says}
       buttonClass={`flex h-8 min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 text-[13px] hover:bg-hover ${shown || phase === 'stopping' ? 'text-text' : 'font-semibold text-accent'}`}

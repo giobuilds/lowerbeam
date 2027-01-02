@@ -28,6 +28,7 @@ export function servedModels(status: ServerStatus | null | undefined): ServedMod
       state: status.phase === 'ready' || status.phase === 'degraded' ? 'loaded' : 'loading',
       contextPerSlot: status.contextPerSlot,
       supportsTools: status.supportsTools,
+      effortLevels: status.effortLevels,
       modalities: status.modalities,
       embed: Boolean(status.config.embed)
     }

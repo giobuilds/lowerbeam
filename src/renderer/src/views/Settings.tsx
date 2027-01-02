@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { EFFORTS, type Effort } from '@shared/effort.js'
 import type { LookChoice } from '@shared/shortcuts.js'
 import type { ThemeChoice } from '@shared/theme.js'
 import { About } from '../components/About.js'
@@ -8,6 +9,7 @@ import { LocalApi } from '../components/LocalApi.js'
 import { MemoryNotes } from '../components/MemoryNotes.js'
 import { BUTTON, Choice, Page, Problem, ROWS, Row, Section, Toggle } from '../components/page.js'
 import { useDictationStore } from '../state/dictationStore.js'
+import { useEffortStore } from '../state/effortStore.js'
 import { useFrameStore } from '../state/frameStore.js'
 import { useSetupStore } from '../state/setupStore.js'
 import { applyTheme } from '../theme.js'
@@ -101,11 +103,28 @@ function Chat(): React.JSX.Element {
         <Row label="Start last model on launch" hint={problem && <span role="alert" className="text-rose-300">{problem}</span>}>
           <Toggle on={startLast} label="Start last model on launch" onChange={chooseStart} />
         </Row>
+        <EffortRow />
         <Row label="Dictation" hint={error ? <span role="alert" className="text-rose-300">{error}</span> : state ?? 'Talk instead of typing'}>
           {view && <button type="button" onClick={act} className={BUTTON}>{label}<span className="sr-only"> the speech model</span></button>}
         </Row>
       </div>
     </Section>
+  )
+}
+
+function EffortRow(): React.JSX.Element {
+  const effort = useEffortStore((s) => s.effort)
+  const { load, choose } = useEffortStore.getState()
+  const [error, setError] = useState('')
+  useEffect(() => void load().catch((err: unknown) => setError(said(err))), [load])
+  const pick = (next: Effort): void => {
+    setError('')
+    void choose(next).catch((err: unknown) => setError(said(err)))
+  }
+  return (
+    <Row label="Reasoning effort" title="How much a model thinks before it answers" hint={error && <span role="alert" className="text-rose-300">{error}</span>}>
+      <Choice label="Reasoning effort" value={effort} options={EFFORTS} onChange={pick} />
+    </Row>
   )
 }
 

@@ -137,6 +137,7 @@ pub fn defaults() -> Value {
         "setupDone": false,
         "startLastModel": true,
         "modelLoading": false,
+        "reasoningEffort": "auto",
         "userNote": "",
         "memoryNote": ""
     })
@@ -202,6 +203,8 @@ pub fn normalize_settings(value: &Value) -> Result<Value, String> {
     );
     out.insert("theme".into(), one_of(input.get("theme"), "theme", THEMES)?);
     out.insert("look".into(), one_of(input.get("look"), "look", LOOKS)?);
+    let effort = crate::effort::CHOICE;
+    out.insert(effort.into(), one_of(input.get(effort), effort, crate::effort::EFFORTS)?);
     out.insert(
         "retentionDays".into(),
         retention(input.get("retentionDays"))?,
@@ -948,6 +951,7 @@ mod tests {
             "setupDone": false,
             "startLastModel": true,
             "modelLoading": false,
+            "reasoningEffort": "auto",
             "userNote": "",
             "memoryNote": ""
         });

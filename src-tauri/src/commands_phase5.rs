@@ -219,6 +219,7 @@ pub async fn coding_start(state: State<'_, AppState>, req: Value) -> Result<Valu
         let port = status.port.ok_or("The server has no port.")?;
         let served = runtime.supervisor.ensure_loaded(req.model.clone())?;
         req.context_window = served.context_per_slot;
+        req.effort = crate::effort::Effort::new(&settings.current(), served.effort_levels.clone());
         // A router knows its models by id, and needs it with every request.
         let model = if status.router.is_some() {
             served.id.clone()

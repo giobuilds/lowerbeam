@@ -12,7 +12,7 @@ export function MessageBox({ children, left, right }: { children: ReactNode; lef
       {children}
       <div className="flex flex-wrap items-center gap-1">
         {left}
-        <div className="ml-auto flex min-w-0 items-center gap-1">{right}</div>
+        <div className="flex min-w-0 flex-1 basis-80 items-center justify-end gap-1">{right}</div>
       </div>
     </div>
   )

@@ -6,6 +6,7 @@ import { servedModel } from '@shared/served.js'
 import { AccessChip } from '../components/AccessChip.js'
 import { CodingContextMeter } from '../components/CodingContextMeter.js'
 import { DictateButton, DictateNote } from '../components/Dictate.js'
+import { EffortChip } from '../components/EffortChip.js'
 import { Icon, type IconName } from '../components/Icon.js'
 import { BOX_TEXT, MessageBox, SendButton } from '../components/MessageBox.js'
 import { ModelChip, ModelTrouble } from '../components/ModelChip.js'
@@ -146,6 +147,7 @@ function Composer({ disabled: noProjectOrModel, context, onWhy, onModels }: { di
         }
         right={
           <>
+            <EffortChip />
             {context}
             <ModelChip onModels={onModels} />
             <DictateButton box="work" disabled={disabled || running} />

@@ -61,6 +61,7 @@ mod speculation;
 mod spec_measure;
 mod speed;
 mod start_last;
+mod effort;
 mod store;
 mod quit;
 mod runtime;
@@ -204,6 +205,8 @@ pub fn run() {
             commands::settings_set_theme,
             commands::settings_memory,
             commands::settings_set_memory,
+            commands::settings_effort,
+            commands::settings_set_effort,
             commands::settings_start_last,
             commands::settings_set_start_last,
             commands::network_get,
@@ -476,7 +479,7 @@ mod threading_tests {
         "official_update", "presets_list", "presets_save", "profiles_forget", "profiles_forget_key", "profiles_get",
         "profiles_list", "profiles_put",
         "reader_open_external", "search_get_backend",
-        "search_set_backend", "server_last_due", "server_status", "settings_get", "settings_memory", "settings_patch", "settings_set_memory",
+        "search_set_backend", "server_last_due", "server_status", "settings_effort", "settings_get", "settings_memory", "settings_patch", "settings_set_effort", "settings_set_memory",
         "settings_set_start_last", "settings_set_theme", "settings_start_last", "settings_theme", "setup_done", "shell_info", "tools_list", "update_state",
     ];
 

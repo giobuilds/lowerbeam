@@ -54,6 +54,7 @@ struct Inner {
     adopted: bool,
     modalities: Option<Modalities>,
     supports_tools: bool,
+    effort_levels: Option<Vec<String>>,
     context_per_slot: Option<i64>,
     api_key: Option<String>,
     lan: bool,
@@ -88,6 +89,7 @@ impl Supervisor {
                 adopted: false,
                 modalities: None,
                 supports_tools: false,
+                effort_levels: None,
                 context_per_slot: None,
                 api_key: None,
                 lan: false,
@@ -412,6 +414,7 @@ impl Supervisor {
                     guard.pid = None;
                     guard.modalities = None;
                     guard.supports_tools = false;
+                    guard.effort_levels = None;
                     guard.context_per_slot = None;
                     for model in &mut guard.router_models {
                         model.state = "unloaded".into();
@@ -672,6 +675,7 @@ impl Inner {
             context_per_slot: self.context_per_slot,
             modalities: self.modalities.clone(),
             supports_tools: self.supports_tools,
+            effort_levels: self.effort_levels.clone(),
             api_key: self.api_key.clone(),
             lan: self.lan,
             router: self.router_launch.as_ref().map(|launch| RouterStatus {
@@ -799,6 +803,7 @@ fn check_health(inner: &Arc<Mutex<Inner>>, on_status: &StatusHook, on_log: &LogH
 struct Props {
     context_per_slot: Option<i64>,
     supports_tools: bool,
+    effort_levels: Option<Vec<String>>,
     modalities: Modalities,
 }
 
@@ -817,6 +822,7 @@ fn read_props(url: &str, key: Option<&str>, model: Option<&str>) -> Option<Props
     Some(Props {
         context_per_slot: props.pointer("/default_generation_settings/n_ctx").and_then(Value::as_i64),
         supports_tools: is("/chat_template_caps/supports_tools") && is("/chat_template_caps/supports_tool_calls"),
+        effort_levels: crate::effort::levels(&props),
         modalities: Modalities { vision: is("/modalities/vision"), audio: is("/modalities/audio"), video: is("/modalities/video") },
     })
 }
@@ -829,6 +835,7 @@ fn read_modalities(inner: &Arc<Mutex<Inner>>, url: &str, key: Option<&str>, on_s
     }
     guard.context_per_slot = props.context_per_slot;
     guard.supports_tools = props.supports_tools;
+    guard.effort_levels = props.effort_levels;
     guard.modalities = Some(props.modalities);
     let status = guard.status();
     drop(guard);
@@ -862,6 +869,7 @@ fn read_router_models(inner: &Arc<Mutex<Inner>>, on_status: &StatusHook) {
             if let Some(props) = read_props(&url, key.as_deref(), Some(&model.id)) {
                 model.context_per_slot = props.context_per_slot;
                 model.supports_tools = props.supports_tools;
+                model.effort_levels = props.effort_levels;
                 model.modalities = Some(props.modalities);
             }
         }
@@ -1121,6 +1129,7 @@ pub fn initial_router_models(launch: &RouterLaunch) -> Vec<ServedModel> {
             state: "unloaded".into(),
             context_per_slot: None,
             supports_tools: false,
+            effort_levels: None,
             modalities: None,
             embed: Some(model.embed),
         })
@@ -1192,6 +1201,7 @@ fn served_model(status: &ServerStatus, wanted: Option<&str>) -> Option<ServedMod
         },
         context_per_slot: status.context_per_slot,
         supports_tools: status.supports_tools,
+        effort_levels: status.effort_levels.clone(),
         modalities: status.modalities.clone(),
         embed: Some(config.embed),
     })

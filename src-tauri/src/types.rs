@@ -138,6 +138,9 @@ pub struct ServedModel {
     pub state: String,
     pub context_per_slot: Option<i64>,
     pub supports_tools: bool,
+    /// The reasoning efforts it knows, or None when it does not think.
+    #[serde(default)]
+    pub effort_levels: Option<Vec<String>>,
     pub modalities: Option<Modalities>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embed: Option<bool>,
@@ -166,6 +169,8 @@ pub struct ServerStatus {
     pub context_per_slot: Option<i64>,
     pub modalities: Option<Modalities>,
     pub supports_tools: bool,
+    #[serde(default)]
+    pub effort_levels: Option<Vec<String>>,
     pub api_key: Option<String>,
     pub lan: bool,
     pub router: Option<RouterStatus>,
@@ -187,6 +192,7 @@ impl ServerStatus {
             context_per_slot: None,
             modalities: None,
             supports_tools: false,
+            effort_levels: None,
             api_key: None,
             lan: false,
             router: None,

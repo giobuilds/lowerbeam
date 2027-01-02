@@ -345,7 +345,9 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       memory: () => cmd('settings', 'memory', {}),
       setMemory: (notes) => cmd('settings', 'setMemory', { notes }),
       startLast: () => cmd('settings', 'startLast', {}),
-      setStartLast: (on) => cmd('settings', 'setStartLast', { on })
+      setStartLast: (on) => cmd('settings', 'setStartLast', { on }),
+      effort: () => cmd('settings', 'effort', {}),
+      setEffort: (effort) => cmd('settings', 'setEffort', { effort })
     },
     network: {
       get: () => cmd('network', 'get', {}),
