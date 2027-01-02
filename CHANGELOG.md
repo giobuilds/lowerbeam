@@ -26,6 +26,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The models you find under *Models* show how large they are and whether they fit this computer, before you open one.
 - The menu at the top of a chat has its settings, *Compact* and *Delete* beside the two exports. A task in Work has such a menu too, and can be saved as Markdown.
 - Work has a search, beside *Open folder*. It finds a task by what was asked, what was answered and its project.
 - You can choose how much a model thinks before it answers: *Auto*, *Low*, *Medium* or *High*, in the message box of a model that thinks, and in Settings. It holds for Chat and Work.
@@ -76,6 +77,7 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a computer without a graphics card, *Find models* says what fits in its memory. It said *Unknown* for every size. While a model is running, the memory it takes no longer makes others look too large, and *Won’t fit* shows before a speed was ever measured.
 - The tools of an MCP server could be missing from a chat until Lowerbeam was opened again, if the server became ready just as it opened.
 - A tool switched on, or a message sent, right after *New chat* could go to the chat that was open before.
 - Memory notes stay after you leave Settings. Leaving could save the boxes again after their text was gone.

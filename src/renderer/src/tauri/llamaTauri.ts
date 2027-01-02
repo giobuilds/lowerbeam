@@ -170,6 +170,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
         cmd('downloads', 'search', { query, chatOnly: chatOnly ?? true }),
       files: (repo) => cmd('downloads', 'files', { repo }),
       fit: (repo) => cmd('downloads', 'fit', { repo }),
+      look: (repo) => cmd('downloads', 'look', { repo }),
       start: (repo, file, expectedBytes) =>
         cmd('downloads', 'start', { repo, file, expectedBytes }),
       cancel: (id) => cmd('downloads', 'cancel', { id }),

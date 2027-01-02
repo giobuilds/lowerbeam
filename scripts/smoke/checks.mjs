@@ -103,9 +103,15 @@ const SHARED = {
   speculative: 'off', extraFlags: [], speed: 41.2
 }
 
-/** Stands in for the update feed, the shared profiles, a SearXNG instance and an HTTP MCP server. */
+/** What Hugging Face has: one model that fits the test graphics card, and one that fits no computer. */
+const FOUND = {
+  'someone/small-GGUF': { 'mmproj-small-F16.gguf': 6e8, 'small-Q4_K_M.gguf': 2.6e9, 'small-Q8_0.gguf': 4.7e9, 'small-F16.gguf': 8.8e9 },
+  'someone/huge-GGUF': { 'huge-Q4_K_M.gguf': 9e14 }
+}
+
+/** Stands in for Hugging Face, the update feed, the shared profiles, a SearXNG instance and an HTTP MCP server. */
 export async function startWeb() {
-  const web = { served: 0, called: 0 }
+  const web = { served: 0, called: 0, browsed: [] }
   const answer = (request) => {
     if (request.method === 'tools/list') return { tools: [{ name: 'say', inputSchema: { type: 'object' } }] }
     if (request.method === 'tools/call') return { content: [{ type: 'text', text: 'hello over http' }] }
@@ -117,6 +123,14 @@ export async function startWeb() {
     let body = {}
     if (req.url.startsWith('/feed')) body = { tag_name: 'v999.0.0' }
     if (req.url.startsWith('/profiles')) body = { schema: 1, profiles: [SHARED, { file: '../not/a/profile' }] }
+    if (req.url.startsWith('/api/models?')) body = Object.keys(FOUND).map((id, i) => ({ id, downloads: 1_200_000 / (i + 1), likes: 7, gated: false }))
+    const [, listed] = req.url.match(/^\/api\/models\/(.+)\/tree\//) ?? []
+    if (listed) body = Object.entries(FOUND[listed] ?? {}).map(([path, size]) => ({ type: 'file', path, size }))
+    if (listed || req.url.includes('/resolve/')) web.browsed.push(req.url)
+    if (req.url.includes('/resolve/')) {
+      const model = tinyModel()
+      return res.writeHead(206, { 'content-range': `bytes 0-${model.length - 1}/${model.length}` }).end(model)
+    }
     if (req.url.includes('/search')) body = { results: [{ url: 'https://example.com/a', title: 'A', content: 'found it' }] }
     if (req.url.startsWith('/mcp')) {
       const request = JSON.parse(raw || '{}')
@@ -1424,7 +1438,7 @@ async function deleteEverything(session, check) {
 }
 
 /** From a model on this computer to a chat with it, on one whose graphics are part of its processor. */
-async function setUpAgain(session, check) {
+async function setUpAgain(session, check, web) {
   const { page, opened, root } = session
   const picked = (name) => waitFor(`${name} in the list`, () => page.run((wanted) => {
     const label = [...document.querySelectorAll('label')].find((one) => one.textContent.includes(wanted))
@@ -1466,6 +1480,27 @@ async function setUpAgain(session, check) {
     await phase('ready')
     await page.call('server.stop')
   })
+  /** What the list of results says of a model. */
+  const found = (name) => waitFor(`the size of ${name}`, () => page.run((id) => {
+    const text = [...document.querySelectorAll('main li button')].find((b) => b.textContent.includes(id))?.textContent ?? ''
+    return / GB/.test(text) && text
+  }, name))
+  await check('says of each model it finds how large it is and whether it fits', async () => {
+    await page.goTo('Models')
+    // The processor does the work here, so it is not the largest that the memory would hold.
+    const small = await found('someone/small-GGUF')
+    must(small.includes('2.6 GB') && small.endsWith('Fits'), small)
+    const huge = await found('someone/huge-GGUF')
+    must(huge.endsWith('Won’t fit'), huge)
+    // Opening it shows what is known already, and the one it stood for is the one to take.
+    const before = web.browsed.length
+    await page.click('someone/small-GGUF')
+    await page.shows('Only what fits', 'Q8_0', 'Best for this computer', 'Q4_K_M', 'F16')
+    const best = await page.run(() => [...document.querySelectorAll('main li li')].find((li) => li.textContent.includes('Best for this computer'))?.textContent)
+    must(best.startsWith('Q4_K_M') && best.includes('2.6 GB'), best)
+    await delay(500)
+    must(web.browsed.length === before, `it asked again: ${web.browsed.slice(before)}`)
+  })
   await check('starts a model as someone with a computer like this one does', async () => {
     const [model] = await page.call('models.list')
     await page.call('profiles.forget', model.path)
@@ -1474,6 +1509,8 @@ async function setUpAgain(session, check) {
     await page.evaluate('window.smokeOld = true, setTimeout(() => location.reload(), 0), true')
     await waitFor('the page again', () => page.evaluate('!window.smokeOld && Boolean(document.querySelector("nav[aria-label=Main]"))'))
     await page.goTo('Models')
+    const small = await found('someone/small-GGUF')
+    must(small.includes('4.7 GB') && small.endsWith('Fits'), `on the graphics card: ${small}`)
     await page.click('Lowerbeam test model')
     await page.shows('tiny.gguf', 'Fit to this computer')
     await page.click('Use a matching profile')
@@ -1545,7 +1582,7 @@ export async function runAll(create, web, moreChat = () => {}) {
   await scenario('setup', create, {
     settings: (session) => ({ ...settings(session), modelDirs: [join(session.root, 'models')] }),
     prepare: async (session) => writeFile(join(await session.folder('models'), 'tiny.gguf'), tinyModel()),
-    body: setUpAgain
+    body: (session, check) => setUpAgain(session, check, web)
   })
   await scenario('chat', create, {
     settings,

@@ -37,7 +37,7 @@ pub fn test_feed() -> Option<String> {
     test_address("LOWERBEAM_UPDATE_URL")
 }
 
-/// An address on this computer that the app's own tests put in place of GitHub's.
+/// An address on this computer that the app's own tests put in place of GitHub's or Hugging Face's.
 pub fn test_address(variable: &str) -> Option<String> {
     let raw = std::env::var(variable).ok()?;
     let url = url::Url::parse(&raw).ok()?;

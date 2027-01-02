@@ -12,7 +12,7 @@ use crate::llama_release::ReleaseClient;
 use crate::memory::total_ram_bytes;
 use crate::chat_stream::StreamHub;
 use crate::conversations::{conversations_dir, ConversationStore};
-use crate::hf::{download_dir, history_from_settings, DownloadManager, HfClient};
+use crate::hf::{download_dir, history_from_settings, DownloadManager, HfClient, Room};
 use crate::library::{remove_model_and_projector, RemovableModel};
 use crate::models::{library_roots, meta_from_view, scan_models};
 use crate::network::NetworkGate;
@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Save the MCP server list through the app's settings store. Writing the
@@ -64,6 +65,8 @@ pub struct Runtime {
     pub discovered: Mutex<Vec<BinaryInfo>>,
     pub models: Mutex<Option<Vec<ModelEntryView>>>,
     pub fit_cache: Mutex<HashMap<String, Option<FitSuggestion>>>,
+    /// What `room` found last, when, and for what.
+    room: Mutex<Option<(Instant, (String, bool, bool), Option<Room>)>>,
     pub data_dir: PathBuf,
     pub offline: Arc<AtomicBool>,
     pub download_cancel: Arc<AtomicBool>,
@@ -182,6 +185,7 @@ impl Runtime {
             discovered: Mutex::new(discovered),
             models: Mutex::new(None),
             fit_cache: Mutex::new(HashMap::new()),
+            room: Mutex::new(None),
             data_dir: data_dir.clone(),
             offline,
             download_cancel: Arc::new(AtomicBool::new(false)),
@@ -491,6 +495,23 @@ impl Runtime {
             .unwrap_or_else(|e| e.into_inner())
             .insert(key, measured.clone());
         measured
+    }
+
+    /// What a model that is downloaded next could have. A list of results asks
+    /// for each of its lines, so the devices are read once for all of them.
+    pub fn room(&self) -> Option<Room> {
+        let binary = self.supervisor.binary_info();
+        let running = !matches!(self.supervisor.status().phase.as_str(), "stopped" | "crashed");
+        let asked = (binary.path.clone(), binary.processor_only, running);
+        let mut last = self.room.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((when, for_what, room)) = last.as_ref() {
+            if *for_what == asked && when.elapsed() < Duration::from_secs(20) {
+                return *room;
+            }
+        }
+        let room = room_of(&binary, read_devices(&binary).first(), running, total_ram_bytes() as f64);
+        *last = Some((Instant::now(), asked, room));
+        room
     }
 
     pub fn machine_profile(&self, settings: &SettingsStore) -> MachineProfileView {
@@ -947,6 +968,17 @@ pub fn gpu_sensors() -> Vec<crate::types::GpuSensor> {
     read_host_gpu_sensors()
 }
 
+/// The model that runs now makes room for the next one, so what it takes counts
+/// as free. A little of a card's memory is always in use.
+fn room_of(binary: &BinaryInfo, device: Option<&crate::types::GpuDevice>, running: bool, ram_bytes: f64) -> Option<Room> {
+    let profile = if binary.kind == "unified" { ComputeProfile::Modern } else { ComputeProfile::Classic };
+    (!binary.path.is_empty()).then(|| Room {
+        vram_mib: device.map(|d| if running { d.free_mi_b.max(d.total_mi_b * 0.9) } else { d.free_mi_b }),
+        ram_bytes,
+        profile,
+    })
+}
+
 pub fn binary_devices(runtime: &Runtime) -> Vec<crate::types::GpuDevice> {
     read_devices(&runtime.supervisor.binary_info())
 }
@@ -954,6 +986,17 @@ pub fn binary_devices(runtime: &Runtime) -> Vec<crate::types::GpuDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_model_makes_room_for_the_next_one() {
+        let binary = BinaryInfo { path: "llama".into(), kind: "unified".into(), ..missing_binary() };
+        let card = crate::types::GpuDevice { id: "Vulkan0".into(), name: "Card".into(), total_mi_b: 8000.0, free_mi_b: 1500.0 };
+        let vram = |device, running| room_of(&binary, device, running, 16e9).unwrap().vram_mib;
+        assert_eq!(vram(Some(&card), false), Some(1500.0));
+        assert_eq!(vram(Some(&card), true), Some(7200.0));
+        assert_eq!(vram(None, true), None);
+        assert!(room_of(&missing_binary(), Some(&card), false, 16e9).is_none());
+    }
 
     fn store(label: &str) -> (Arc<SettingsStore>, PathBuf) {
         let dir = std::env::temp_dir().join(format!("lb-rt-{label}-{}-{}", std::process::id(), crate::logs::now_ms()));

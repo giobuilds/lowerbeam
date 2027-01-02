@@ -74,6 +74,7 @@ fn main() {
             "downloads_search",
             "downloads_files",
             "downloads_fit",
+            "downloads_look",
             "downloads_start",
             "downloads_cancel",
             "downloads_forget",

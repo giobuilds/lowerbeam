@@ -24,6 +24,8 @@ const SAME_SIZE_RATIO: f64 = 1.15;
 pub const ASSUMED_CPU_BYTES_PER_SECOND: f64 = 20e9;
 /// Small models are bound by per-token overhead; about this on a small card.
 pub const ASSUMED_CEILING_TOKENS_PER_SECOND: f64 = 600.0;
+/// The share of the computer's memory a model can have. The system and other programs need the rest.
+pub const RAM_FOR_A_MODEL: f64 = 0.65;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -169,7 +171,7 @@ impl MachineProfile {
             gpu_bytes_per_second: derived.gpu_bytes_per_second,
             cpu_bytes_per_second: derived.cpu_bytes_per_second.unwrap_or(ASSUMED_CPU_BYTES_PER_SECOND),
             vram_bytes: free_vram_mib * 1024.0 * 1024.0,
-            ram_bytes: total_ram_bytes * 0.65,
+            ram_bytes: total_ram_bytes * RAM_FOR_A_MODEL,
             ceiling_tokens_per_second: derived.ceiling_tokens_per_second.unwrap_or(ASSUMED_CEILING_TOKENS_PER_SECOND),
         })
     }
@@ -192,6 +194,21 @@ pub fn active_bytes(meta: &GgufMetadata, file_bytes: f64) -> Option<f64> {
     Some(file_bytes * params.active / params.total)
 }
 
+/// Where the weights would have to live. No speed is needed to say it.
+pub fn placement_of(moe: bool, file_bytes: f64, has_gpu: bool, vram_bytes: f64, ram_bytes: f64) -> &'static str {
+    if file_bytes <= vram_bytes && has_gpu {
+        "gpu"
+    } else if file_bytes > vram_bytes + ram_bytes {
+        "wont-load"
+    } else if !has_gpu {
+        "cpu"
+    } else if moe {
+        "hybrid-moe"
+    } else {
+        "partial"
+    }
+}
+
 pub fn estimate_speed(meta: &GgufMetadata, machine: &MachineProfile, file_bytes: f64) -> SpeedEstimate {
     let Some(params) = active_parameters(meta) else {
         return SpeedEstimate { tokens_per_second: None, placement: "gpu", moe: false, notes: vec!["The model header did not describe its shape.".into()] };
@@ -209,17 +226,7 @@ pub fn estimate_speed(meta: &GgufMetadata, machine: &MachineProfile, file_bytes:
         ));
     }
     let gpu = machine.gpu_bytes_per_second.filter(|_| machine.vram_bytes > 0.0);
-    let placement = if file_bytes <= machine.vram_bytes && gpu.is_some() {
-        "gpu"
-    } else if file_bytes > machine.vram_bytes + machine.ram_bytes {
-        "wont-load"
-    } else if gpu.is_none() {
-        "cpu"
-    } else if params.moe {
-        "hybrid-moe"
-    } else {
-        "partial"
-    };
+    let placement = placement_of(params.moe, file_bytes, gpu.is_some(), machine.vram_bytes, machine.ram_bytes);
     let cpu = machine.cpu_bytes_per_second;
     let seconds = match (placement, gpu) {
         ("wont-load", _) => {
