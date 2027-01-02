@@ -223,6 +223,7 @@ class Session extends shared.Session {
       LOWERBEAM_DATA_DIR: session.data,
       LOWERBEAM_UPDATE_URL: `${web.url}/feed`,
       LOWERBEAM_PROFILES_URL: `${web.url}/profiles`,
+      LOWERBEAM_HUGGING_FACE_URL: web.url,
       XDG_CONFIG_HOME: join(home, '.config'),
       XDG_DATA_HOME: join(home, '.local/share'),
       XDG_CACHE_HOME: join(home, '.cache'),

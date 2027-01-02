@@ -78,6 +78,7 @@
     "allow-downloads-search",
     "allow-downloads-files",
     "allow-downloads-fit",
+    "allow-downloads-look",
     "allow-downloads-start",
     "allow-downloads-cancel",
     "allow-downloads-forget",

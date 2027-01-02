@@ -366,6 +366,7 @@ export function createLlamaMock(): LlamaGuiApi {
       search: async (_query: string, _chatOnly = true): Promise<HfModel[]> => canned([]),
       files: async (_repo: string): Promise<HfFile[]> => canned([]),
       fit: async (_repo: string): Promise<RemoteFit[]> => canned([]),
+      look: async (_repo: string) => canned({ files: [], fits: [] }),
       start: async (repo: string, file: string, expectedBytes: number): Promise<DownloadJob> =>
         canned({
           id: 'mock-download',

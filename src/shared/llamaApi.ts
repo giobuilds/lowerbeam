@@ -52,6 +52,7 @@ import type {
   ModelEntryView,
   PromptPreset,
   RemoteFit,
+  RepoLook,
   RouterLaunch,
   RouterPlanView,
   ServedModel,
@@ -207,6 +208,8 @@ export interface LlamaGuiApi {
     search: (query: string, chatOnly?: boolean) => Promise<HfModel[]>
     files: (repo: string) => Promise<HfFile[]>
     fit: (repo: string) => Promise<RemoteFit[]>
+    /** Enough for a line in a list of results, with one listing and the start of one file. */
+    look: (repo: string) => Promise<RepoLook>
     start: (repo: string, file: string, expectedBytes: number) => Promise<DownloadJob>
     cancel: (id: string) => Promise<null>
     forget: (id: string) => Promise<null>

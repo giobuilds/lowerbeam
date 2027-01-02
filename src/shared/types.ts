@@ -837,6 +837,8 @@ export type FitVerdict =
   | 'hybrid'
   /** Some layers fit; the rest run on CPU, which is far slower. */
   | 'partial'
+  /** No graphics card does the work, and the computer's memory holds it. */
+  | 'memory'
   /** Nothing meaningful fits in VRAM, or the file is larger than VRAM and RAM together. */
   | 'cpu'
   /** The header could not be read, so no claim is made. */
@@ -859,6 +861,12 @@ export interface RemoteFit {
   /** Where the weights would have to live: 'gpu', 'hybrid-moe', 'partial', 'cpu', 'wont-load'. */
   placement: string
   speedNotes: string[]
+}
+
+/** A repository at a glance. The fits are of the one model it is about, in each of its sizes. */
+export interface RepoLook {
+  files: HfFile[]
+  fits: RemoteFit[]
 }
 
 export type DownloadState = 'queued' | 'running' | 'done' | 'failed' | 'cancelled'

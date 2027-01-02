@@ -1,7 +1,22 @@
 import { create } from 'zustand'
-import type { DownloadJob, FitVerdict, HfFile, HfModel, RemoteFit } from '@shared/types.js'
+import type { DownloadJob, HfFile, HfModel, RemoteFit } from '@shared/types.js'
 import { recommendedQuant } from '@shared/moeFit.js'
 import { useServerStore } from './serverStore.js'
+
+/** The files of a repository, and what is known of how they fit, by path. */
+export interface Look {
+  files: HfFile[]
+  fits: Record<string, RemoteFit>
+}
+
+const byFile = (fits: RemoteFit[]): Look['fits'] => Object.fromEntries(fits.map((fit) => [fit.file, fit]))
+
+/** A few at a time, so that the one someone opens meanwhile does not wait for the rest. */
+const AT_ONCE = 3
+let looking = 0
+let waiting: string[] = []
+/** Also those that could not be read. They are not asked again until the next search. */
+let asked = new Set<string>()
 
 interface DownloadState {
   query: string
@@ -20,10 +35,14 @@ interface DownloadState {
   chatOnly: boolean
   jobs: DownloadJob[]
   error: string | null
+  /** What was found about the results that have been in view. */
+  looks: Record<string, Look>
 
   setQuery: (q: string) => void
   search: () => Promise<void>
   expand: (repo: string) => Promise<void>
+  /** Find out the size of a result and whether it fits, once. */
+  look: (repo: string) => void
   setSortBy: (by: 'size' | 'fit' | 'speed') => void
   setOnlyFitting: (only: boolean) => void
   setChatOnly: (chatOnly: boolean) => void
@@ -49,6 +68,7 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   chatOnly: true,
   jobs: [],
   error: null,
+  looks: {},
 
   setQuery(query) {
     set({ query })
@@ -57,7 +77,10 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   async search() {
     set({ searching: true, error: null })
     try {
-      set({ results: await window.llama.downloads.search(get().query, get().chatOnly), expanded: null, files: [] })
+      const results = await window.llama.downloads.search(get().query, get().chatOnly)
+      waiting = []
+      asked = new Set()
+      set({ results, looks: {}, expanded: null, files: [] })
     } catch (err) {
       set({ error: (err as Error).message })
     } finally {
@@ -70,23 +93,34 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
       set({ expanded: null, files: [] })
       return
     }
-    set({ expanded: repo, files: [], fits: {}, filesLoading: true, error: null })
+    const seen = get().looks[repo]
+    set({ expanded: repo, files: seen?.files ?? [], fits: seen?.fits ?? {}, filesLoading: !seen, error: null })
     try {
-      const files = await window.llama.downloads.files(repo)
+      const files = seen?.files ?? (await window.llama.downloads.files(repo))
       // Guard against a slower earlier request landing after a newer one.
       if (get().expanded !== repo) return
+      if (files.every((file) => file.isProjector || (seen?.fits[file.path]?.verdict ?? 'unknown') !== 'unknown')) return
       set({ files, filesLoading: false, fitsLoading: true })
 
       // Fit estimates need a ranged fetch of the model header, so they arrive
       // after the file list rather than blocking it.
       const fits = await window.llama.downloads.fit(repo)
       if (get().expanded !== repo) return
-      set({ fits: Object.fromEntries(fits.map((f) => [f.file, f])) })
+      const all = byFile(fits)
+      set((s) => ({ fits: all, looks: { ...s.looks, [repo]: { files, fits: all } } }))
     } catch (err) {
       set({ error: (err as Error).message })
     } finally {
-      set({ filesLoading: false, fitsLoading: false })
+      // Another may have been opened since, and still be loading.
+      if (get().expanded === repo || get().expanded === null) set({ filesLoading: false, fitsLoading: false })
     }
+  },
+
+  look(repo) {
+    if (asked.has(repo) || get().looks[repo]) return
+    asked.add(repo)
+    waiting.push(repo)
+    lookOn()
   },
 
   setSortBy(sortBy) {
@@ -156,8 +190,25 @@ export const useDownloadStore = create<DownloadState>((set, get) => ({
   }
 }))
 
-/** Best first: a full offload, then experts-in-RAM, then a partial split, then CPU-only. */
-export const FIT_RANK: Record<FitVerdict, number> = { full: 0, hybrid: 1, partial: 2, cpu: 3, unknown: 4 }
+function lookOn(): void {
+  while (looking < AT_ONCE && waiting.length > 0) {
+    const repo = waiting.shift()!
+    const search = asked
+    looking++
+    void window.llama.downloads
+      .look(repo)
+      .then(({ files, fits }) => {
+        // What was found since by opening it says more, and after another search nobody asks.
+        if (search === asked) useDownloadStore.setState((s) => ({ looks: { [repo]: { files, fits: byFile(fits) }, ...s.looks } }))
+      })
+      // A result without a size says enough. Opening it says what is wrong.
+      .catch(() => {})
+      .finally(() => {
+        looking--
+        lookOn()
+      })
+  }
+}
 
 /**
  * The best choice is the largest quantisation that still fits entirely in

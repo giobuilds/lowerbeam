@@ -269,6 +269,7 @@ pub fn run() {
             commands::downloads_search,
             commands::downloads_files,
             commands::downloads_fit,
+            commands::downloads_look,
             commands::downloads_start,
             commands::downloads_cancel,
             commands::downloads_forget,

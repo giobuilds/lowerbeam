@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
-import { FIT_RANK, recommendedFile, useDownloadStore } from '../state/downloadStore.js'
+import { useEffect, useRef, useState } from 'react'
+import { recommendedFile, useDownloadStore, type Look } from '../state/downloadStore.js'
 import { useServerStore } from '../state/serverStore.js'
-import type { Comfort, DownloadJob, FitVerdict, HfFile, RemoteFit } from '@shared/types.js'
+import type { Comfort, DownloadJob, FitVerdict, HfFile, HfModel, RemoteFit } from '@shared/types.js'
+import { FIT_RANK, standsFor } from '@shared/moeFit.js'
 import { fileName } from '@shared/paths.js'
 import { Icon } from '../components/Icon.js'
 import { sizeOf } from '../components/InstalledModels.js'
@@ -20,8 +21,9 @@ const compact = (n: number): string =>
  * matching mmproj, are fetched and checked natively (src-tauri/src/hf.rs).
  */
 export function FindModels(): React.JSX.Element {
-  const { query, results, searching, expanded, chatOnly, error } = useDownloadStore()
-  const { setQuery, search, expand, setChatOnly, clearError } = useDownloadStore.getState()
+  const { query, results, searching, expanded, looks, chatOnly, error } = useDownloadStore()
+  const { setQuery, search, expand, look, setChatOnly, clearError } = useDownloadStore.getState()
+  const cardMiB = useServerStore((s) => cardOf(s.devices[0]))
   const [all, setAll] = useState(false)
 
   useEffect(() => {
@@ -59,19 +61,7 @@ export function FindModels(): React.JSX.Element {
         {results.length > 0 && (
           <ul className={ROWS}>
             {(all ? results : results.slice(0, FIRST)).map((m) => (
-              <li key={m.id}>
-                <button type="button" onClick={() => void expand(m.id)} aria-expanded={expanded === m.id} className="flex min-h-10 w-full items-center gap-2 px-3.5 py-1.5 text-left text-[13px]">
-                  <Icon name={expanded === m.id ? 'open' : 'closed'} className="size-3.5 text-muted" />
-                  <span className="min-w-0 flex-1 truncate font-medium">{m.id}</span>
-                  {m.gated && <span title="Its makers ask you to accept their terms on Hugging Face first" className={TAG}>Needs an account</span>}
-                  <span className="shrink-0 text-xs tabular-nums text-muted" title={`${m.downloads.toLocaleString()} downloads, ${m.likes.toLocaleString()} likes`}>
-                    <span aria-hidden="true">↓ </span>
-                    {compact(m.downloads)}
-                    <span className="sr-only"> downloads</span>
-                  </span>
-                </button>
-                {expanded === m.id && <Files repo={m.id} />}
-              </li>
+              <Result key={m.id} model={m} look={looks[m.id]} cardMiB={cardMiB} open={expanded === m.id} onOpen={() => void expand(m.id)} onSeen={() => look(m.id)} />
             ))}
             {!all && results.length > FIRST && (
               <li className="px-3.5 py-2"><button type="button" onClick={() => setAll(true)} className={LINK}>Show more</button></li>
@@ -83,12 +73,63 @@ export function FindModels(): React.JSX.Element {
   )
 }
 
+const cardOf = (device?: { totalMiB: number; freeMiB: number }): number | null => (device ? device.totalMiB || device.freeMiB : null)
+
+/** One model that was found, with the size to get here and whether that fits. */
+export function Result({ model, look, cardMiB, open, onOpen, onSeen }: {
+  model: HfModel
+  look?: Look
+  cardMiB: number | null
+  open: boolean
+  onOpen: () => void
+  /** It came into view. */
+  onSeen: () => void
+}): React.JSX.Element {
+  const row = useRef<HTMLLIElement>(null)
+  const seen = useRef(onSeen)
+  seen.current = onSeen
+  useEffect(() => {
+    const watch = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return
+      watch.disconnect()
+      seen.current()
+    })
+    watch.observe(row.current!)
+    return () => watch.disconnect()
+  }, [model])
+
+  const pick = look ? standsFor(look.files, look.fits, cardMiB) : null
+  const fit = pick ? look!.fits[pick]! : null
+  const word = fit && fit.verdict !== 'unknown' ? fitWord(fit) : null
+  return (
+    <li ref={row}>
+      <button type="button" onClick={onOpen} aria-expanded={open} className="flex min-h-13 w-full items-center gap-2.5 px-3.5 py-1.5 text-left text-[13px]">
+        <Icon name={open ? 'open' : 'closed'} className="size-3.5 text-muted" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{model.id}</span>
+          <span className="flex gap-3 text-xs tabular-nums text-muted">
+            {pick && <span title={fileName(pick)}>{sizeOf(look!.files.find((file) => file.path === pick)!.size)}</span>}
+            <span title={`${model.downloads.toLocaleString()} downloads, ${model.likes.toLocaleString()} likes`}>
+              <span aria-hidden="true">↓ </span>
+              {compact(model.downloads)}
+              <span className="sr-only"> downloads</span>
+            </span>
+          </span>
+        </span>
+        {model.gated && <span title="Its makers ask you to accept their terms on Hugging Face first" className={TAG}>Needs an account</span>}
+        {word && <span title={word.title} className={`shrink-0 text-xs ${word.className}`}>{word.label}</span>}
+      </button>
+      {open && <Files repo={model.id} />}
+    </li>
+  )
+}
+
 /** The sizes one model comes in, the ones that suit this computer first. */
 function Files({ repo }: { repo: string }): React.JSX.Element {
   const { files, filesLoading, fits, fitsLoading, sortBy, onlyFitting, chatOnly, jobs } = useDownloadStore()
   const { setSortBy, setOnlyFitting, start } = useDownloadStore.getState()
   const device = useServerStore((s) => s.devices[0] ?? null)
-  const cardMiB = device ? device.totalMiB || device.freeMiB : null
+  const cardMiB = cardOf(device ?? undefined)
   const line = 'px-9 pb-2.5 text-xs text-muted'
 
   if (filesLoading) return <p role="status" className={line}>Loading…</p>
@@ -144,7 +185,7 @@ function orderFiles(
         const v = fits[f.path]?.verdict
         // While estimates are still loading, hiding everything would look
         // broken, so unknowns stay visible.
-        return v === 'full' || v === 'hybrid' || v === undefined || v === 'unknown'
+        return v === 'full' || v === 'hybrid' || v === 'memory' || v === undefined || v === 'unknown'
       })
     : choosable
   if (sortBy === 'size') return [...visible].sort((a, b) => a.size - b.size)
@@ -182,9 +223,17 @@ const COMFORT_STYLE: Record<Comfort, { className: string; title: string }> = {
 const FIT_STYLE: Record<FitVerdict, { label: string; className: string; title: string }> = {
   full: { label: 'Fits', className: 'text-emerald-300', title: 'All of it goes in the graphics memory' },
   hybrid: { label: 'Fits with memory', className: 'text-sky-200', title: 'Its experts stay in the computer’s memory (--cpu-moe)' },
+  memory: { label: 'Fits', className: 'text-emerald-300', title: 'In the memory of this computer' },
   partial: { label: 'Fits in part', className: 'text-amber-200', title: 'The rest runs on the processor, which is much slower' },
   cpu: { label: 'Processor only', className: 'text-rose-300', title: 'Too large for the graphics memory' },
   unknown: { label: 'Unknown', className: 'text-muted', title: 'What it needs could not be read' }
+}
+
+/** In one or two words, whether it fits, and for the pointer where it goes. */
+function fitWord(fit: RemoteFit): { label: string; className: string; title: string } {
+  if (fit.placement === 'wont-load') return { label: 'Won’t fit', className: 'text-rose-300', title: 'Larger than all the memory of this computer' }
+  const style = FIT_STYLE[fit.verdict]
+  return { ...style, title: [`${style.title}${fit.totalMiB ? `: about ${fit.totalMiB.toLocaleString()} MiB` : ''}`, fit.note].filter(Boolean).join('.\n') }
 }
 
 function FileRow({ file, fit, best, coming, onStart }: {
@@ -197,15 +246,13 @@ function FileRow({ file, fit, best, coming, onStart }: {
 }): React.JSX.Element {
   // The quant is the part of the name people actually choose by.
   const quant = file.path.match(/(?:^|[.\-_])((?:IQ|Q)\d[A-Z0-9_]*|F16|BF16|F32)/i)?.[1] ?? null
-  const style = FIT_STYLE[fit?.verdict ?? 'unknown']
-  const wontLoad = fit?.placement === 'wont-load'
-  const about = [`${style.title}${fit?.totalMiB ? `: about ${fit.totalMiB.toLocaleString()} MiB` : ''}`, fit?.note].filter(Boolean).join('.\n')
+  const word = fit && fitWord(fit)
   return (
     <li className="flex min-h-9 items-center gap-3 border-t border-edge text-[13px]">
       <span className="flex min-w-0 flex-1 items-center gap-2" title={file.path}>
         <span className="truncate font-medium">{quant && !file.isDraft ? quant : fileName(file.path)}</span>
         {best && (
-          <span className={TAG} title={fit?.verdict === 'hybrid' ? 'A larger one is slower: more of it is read from the computer’s memory.' : 'The largest that fits in the graphics memory'}>
+          <span className={TAG} title={fit?.verdict === 'full' ? 'The largest that fits in the graphics memory' : 'A larger one is slower: more of it is read from the computer’s memory.'}>
             Best for this computer
           </span>
         )}
@@ -215,11 +262,7 @@ function FileRow({ file, fit, best, coming, onStart }: {
           ~{Math.round(fit.tokensPerSecond)} tok/s
         </span>
       )}
-      {fit && (
-        <span className={`shrink-0 text-xs ${wontLoad ? 'text-rose-300' : style.className}`} title={wontLoad ? 'Larger than all the memory of this computer' : about}>
-          {wontLoad ? 'Too big' : style.label}
-        </span>
-      )}
+      {word && <span className={`shrink-0 text-xs ${word.className}`} title={word.title}>{word.label}</span>}
       <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted" title={file.shard ? 'All its parts together' : undefined}>{sizeOf(file.size)}</span>
       <IconButton
         icon={coming ? 'retry' : 'download'}

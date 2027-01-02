@@ -10,12 +10,10 @@
 use crate::conversations::{now_ms, uuid_v4};
 use crate::gguf::{is_later_shard, parse_gguf_header, split_shard_parts, split_shard_total, GgufMetadata, GgufValue, ParseOptions};
 use crate::network::OFFLINE_MESSAGE;
-use crate::probe::read_devices;
 use crate::settings::SettingsStore;
 use crate::perms::{NoFollow, OpenOptionsExt};
-use crate::types::BinaryInfo;
-use crate::speed::{comfort_of, estimate_speed, MachineProfile};
-use crate::vram_planner::{kv_cache_bytes, plan_vram, ComputeProfile, PlanInput};
+use crate::speed::{comfort_of, estimate_speed, placement_of, MachineProfile, RAM_FOR_A_MODEL};
+use crate::vram_planner::{active_parameters, kv_cache_bytes, plan_vram, ComputeProfile, PlanInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -31,7 +29,12 @@ use tauri::{AppHandle, Emitter};
 const HF_API: &str = "https://huggingface.co/api";
 const MODEL_SEARCH_LIMIT: usize = 48;
 const MODEL_SEARCH_FETCH: usize = 100;
-const HEADER_BYTES: u64 = 1024 * 1024;
+/// The numbers about a model come first in its file, within a few kilobytes.
+const HEADER_BYTES: u64 = 64 * 1024;
+/// For one that has a long text before them.
+const LONG_HEADER_BYTES: u64 = 1024 * 1024;
+/// How many kinds of file are tried to find the model in a repository.
+const KINDS_TRIED: usize = 3;
 const MAX_DOWNLOAD_BYTES: u64 = 80 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -112,6 +115,24 @@ pub struct RemoteFit {
     pub speed_notes: Vec<String>,
 }
 
+/// What a model that is not here yet could have of this computer.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    /// Of the first device. None when the processor does the work.
+    pub vram_mib: Option<f64>,
+    /// The whole memory of the computer.
+    pub ram_bytes: f64,
+    pub profile: ComputeProfile,
+}
+
+/// A repository at a glance: its files, and how the model it is about suits this computer.
+#[derive(Debug, Clone, Serialize)]
+pub struct RepoLook {
+    pub files: Vec<HfFile>,
+    /// For the sizes of that one model only.
+    pub fits: Vec<RemoteFit>,
+}
+
 pub struct HfClient {
     pub api_origin: String,
     pub allow_private: bool,
@@ -120,9 +141,10 @@ pub struct HfClient {
 
 impl HfClient {
     pub fn production(offline: Arc<AtomicBool>) -> Self {
+        let test = crate::updater::test_address("LOWERBEAM_HUGGING_FACE_URL");
         Self {
-            api_origin: "https://huggingface.co".into(),
-            allow_private: false,
+            allow_private: test.is_some(),
+            api_origin: test.unwrap_or_else(|| "https://huggingface.co".into()),
             offline,
         }
     }
@@ -232,94 +254,50 @@ impl HfClient {
             .ok_or_else(|| "Hugging Face did not say which version of the repository this is.".into())
     }
 
-    /// `calibration` is this machine's measured speed; without it no speed is claimed.
-    pub fn estimate_fit(&self, repo: &str, files: &[HfFile], binary: &BinaryInfo, calibration: Option<&Value>) -> Result<Vec<RemoteFit>, String> {
+    /// `room` is None while there is no llama.cpp to ask. `calibration` is this
+    /// machine's measured speed; without it no speed is claimed.
+    pub fn estimate_fit(&self, repo: &str, files: &[HfFile], room: Option<Room>, calibration: Option<&Value>) -> Result<Vec<RemoteFit>, String> {
         self.guard()?;
-        let free = read_devices(binary).first().map(|d| d.free_mi_b);
-        let machine = free.and_then(|free| MachineProfile::from_calibration(calibration, free, crate::memory::total_ram_bytes() as f64));
-        let profile = if binary.kind == "unified" {
-            ComputeProfile::Modern
-        } else {
-            ComputeProfile::Classic
-        };
-        let has_gpu = !binary.devices.is_empty();
-        let mut groups: HashMap<String, Vec<&HfFile>> = HashMap::new();
-        for file in files {
-            groups.entry(base_model_name(&file.path)).or_default().push(file);
-        }
-        let mut out = Vec::new();
-        for group in groups.values() {
-            let smallest = group.iter().min_by_key(|file| file.size).copied();
-            let shape = smallest.and_then(|file| self.fetch_header(repo, &file.path).ok().flatten());
-            for file in group {
-                let Some(shape) = shape.as_ref() else {
-                    out.push(unknown_fit(&file.path));
-                    continue;
-                };
-                let Some(free_mib) = free else {
-                    out.push(unknown_fit(&file.path));
-                    continue;
-                };
-                let mut meta = shape.clone();
-                meta.path = file.path.clone();
-                meta.file_name = file.path.rsplit('/').next().unwrap_or(&file.path).to_string();
-                meta.file_size = file.size;
-                let plan = plan_vram(
-                    &PlanInput {
-                        meta: meta.clone(),
-                        gpu_layers: 999,
-                        context_size: CONTEXT_FOR_ESTIMATE,
-                        cache_type_k: "f16".into(),
-                        cache_type_v: "f16".into(),
-                        ubatch: 512,
-                        parallel: 1,
-                        compute_profile: profile,
-                        has_gpu_backend: has_gpu,
-                        cpu_moe_layers: 0,
-                        speculative: None,
-                        projector_bytes: None,
-                    },
-                    Some(free_mib),
-                );
-                let offloaded = if plan.fits == Some(true) {
-                    plan.total_layers
-                } else {
-                    plan.max_gpu_layers.unwrap_or(0)
-                };
-                // Speed is a separate question from fit: a mixture of experts that
-                // does not fit in VRAM can still be usable, so the verdict follows
-                // the placement when there is one.
-                let speed = machine.as_ref().map(|machine| estimate_speed(&meta, machine, file.size as f64));
-                let placement = speed.as_ref().map(|s| s.placement).unwrap_or("");
-                let short_context = shape
-                    .context_length
-                    .filter(|n| *n > 0 && *n < CONTEXT_FOR_ESTIMATE)
-                    .map(|n| format!("trained for {n} tokens"));
-                let kv = (placement == "hybrid-moe").then(|| hybrid_kv_note(&meta, free_mib)).flatten();
-                let note = [short_context, kv].into_iter().flatten().collect::<Vec<_>>().join(" ");
-                let tokens_per_second = speed.as_ref().and_then(|s| s.tokens_per_second);
-                out.push(RemoteFit {
-                    file: file.path.clone(),
-                    verdict: verdict_for(offloaded, plan.total_layers, placement).into(),
-                    total_mi_b: Some(plan.total_mi_b.round()),
-                    max_gpu_layers: plan.max_gpu_layers,
-                    note: (!note.is_empty()).then_some(note),
-                    tokens_per_second,
-                    comfort: comfort_of(tokens_per_second).into(),
-                    moe: speed.as_ref().map(|s| s.moe).unwrap_or(meta.expert_count.unwrap_or(0) > 0),
-                    placement: speed.as_ref().map(|s| s.placement).unwrap_or("gpu").into(),
-                    speed_notes: speed.map(|s| s.notes).unwrap_or_default(),
-                });
-            }
-        }
-        Ok(out)
+        Ok(kinds_of(files)
+            .iter()
+            .flat_map(|kind| fits_of(kind, self.shape_of(repo, kind).as_ref(), room, calibration))
+            .collect())
+    }
+
+    /// Enough for a line in a list of results: one listing, and the start of one file.
+    pub fn look(&self, repo: &str, room: Option<Room>, calibration: Option<&Value>) -> Result<RepoLook, String> {
+        let files = self.list_files(repo)?;
+        // What only helps a model is often beside it: an adapter, or the notes its quants were made with.
+        let mut kinds = kinds_of(&files);
+        kinds.retain(|kind| !kind[0].is_draft);
+        let fits = kinds
+            .iter()
+            .take(KINDS_TRIED)
+            .find_map(|kind| Some(fits_of(kind, Some(&self.shape_of(repo, kind)?), room, calibration)))
+            // Its makers may ask for an account before they show a file. Its size is known all the same.
+            .or_else(|| kinds.first().map(|kind| fits_of(kind, None, room, calibration)))
+            .unwrap_or_default();
+        Ok(RepoLook { files, fits })
+    }
+
+    /// Quants of one model have the same numbers, so its smallest file is asked.
+    fn shape_of(&self, repo: &str, kind: &[&HfFile]) -> Option<GgufMetadata> {
+        self.fetch_header(repo, &kind[0].path).ok().flatten()
     }
 
     fn fetch_header(&self, repo: &str, file: &str) -> Result<Option<GgufMetadata>, String> {
         let url = resolve_url(&self.api_origin, repo, "main", file);
-        let bytes = self.get_range(&url, HEADER_BYTES)?;
-        let header = parse_gguf_header(&bytes, ParseOptions { tensors: false, allow_truncated: true })?;
-        Ok(metadata_from_remote(file, &header))
+        let read = |bytes: u64| -> Result<_, String> {
+            let start = self.get_range(&url, bytes)?;
+            let header = parse_gguf_header(&start, ParseOptions { tensors: false, allow_truncated: true })?;
+            // The words of a model come after its numbers, so none of those were cut off.
+            let past = header.kv.keys().chain(header.array_lengths.keys()).any(|key| key.starts_with("tokenizer."));
+            Ok((metadata_from_remote(file, &header), past || (start.len() as u64) < bytes))
+        };
+        match read(HEADER_BYTES)? {
+            (shape, true) => Ok(shape),
+            _ => Ok(read(LONG_HEADER_BYTES)?.0),
+        }
     }
 
     fn get_json<T: for<'de> Deserialize<'de>>(&self, url: &str) -> Result<T, String> {
@@ -1221,9 +1199,100 @@ fn verdict_for(offloaded: i64, total: i64, placement: &str) -> &'static str {
     match placement {
         "wont-load" => "cpu",
         "hybrid-moe" => "hybrid",
+        // No graphics card does the work, and the memory holds it.
+        "cpu" => "memory",
         _ if total > 0 && offloaded >= total => "full",
         _ if offloaded > 0 => "partial",
         _ => "cpu",
+    }
+}
+
+/// The files of one model together, smallest first, and the model with the
+/// most files first: that is the one a repository is about.
+fn kinds_of(files: &[HfFile]) -> Vec<Vec<&HfFile>> {
+    let mut kinds: HashMap<String, Vec<&HfFile>> = HashMap::new();
+    for file in files.iter().filter(|file| !file.is_projector) {
+        kinds.entry(base_model_name(&file.path)).or_default().push(file);
+    }
+    let mut kinds: Vec<Vec<&HfFile>> = kinds.into_values().collect();
+    for kind in &mut kinds {
+        kind.sort_by(|a, b| a.size.cmp(&b.size).then(a.path.cmp(&b.path)));
+    }
+    kinds.sort_by(|a, b| b.len().cmp(&a.len()).then(b[0].size.cmp(&a[0].size)).then(a[0].path.cmp(&b[0].path)));
+    kinds
+}
+
+fn fits_of(files: &[&HfFile], shape: Option<&GgufMetadata>, room: Option<Room>, calibration: Option<&Value>) -> Vec<RemoteFit> {
+    files
+        .iter()
+        .map(|file| match (shape, room) {
+            (Some(shape), Some(room)) => fit_of(file, shape, room, calibration),
+            _ => unknown_fit(&file.path),
+        })
+        .collect()
+}
+
+fn fit_of(file: &HfFile, shape: &GgufMetadata, room: Room, calibration: Option<&Value>) -> RemoteFit {
+    let meta = GgufMetadata {
+        path: file.path.clone(),
+        file_name: file.path.rsplit('/').next().unwrap_or(&file.path).to_string(),
+        file_size: file.size,
+        ..shape.clone()
+    };
+    let plan = plan_vram(
+        &PlanInput {
+            meta: meta.clone(),
+            gpu_layers: 999,
+            context_size: CONTEXT_FOR_ESTIMATE,
+            cache_type_k: "f16".into(),
+            cache_type_v: "f16".into(),
+            ubatch: 512,
+            parallel: 1,
+            compute_profile: room.profile,
+            has_gpu_backend: room.vram_mib.is_some(),
+            cpu_moe_layers: 0,
+            speculative: None,
+            projector_bytes: None,
+        },
+        room.vram_mib,
+    );
+    let offloaded = if plan.fits == Some(true) {
+        plan.total_layers
+    } else {
+        plan.max_gpu_layers.unwrap_or(0)
+    };
+    let (size, mib) = (file.size as f64, 1024.0 * 1024.0);
+    let vram_mib = room.vram_mib.unwrap_or(0.0);
+    // Speed is a separate question from fit: a mixture of experts that
+    // does not fit in VRAM can still be usable, so the verdict follows
+    // the placement, which needs no measured speed.
+    let moe = active_parameters(&meta).is_some_and(|params| params.moe);
+    let ram = room.ram_bytes * RAM_FOR_A_MODEL;
+    let placement = match room.vram_mib {
+        None if plan.total_mi_b * mib > ram => "wont-load",
+        _ => placement_of(moe, size, room.vram_mib.is_some(), vram_mib * mib, ram),
+    };
+    let speed = MachineProfile::from_calibration(calibration, vram_mib, room.ram_bytes)
+        .filter(|_| placement != "wont-load")
+        .map(|machine| estimate_speed(&meta, &machine, size));
+    let short_context = shape
+        .context_length
+        .filter(|n| *n > 0 && *n < CONTEXT_FOR_ESTIMATE)
+        .map(|n| format!("trained for {n} tokens"));
+    let kv = (placement == "hybrid-moe").then(|| hybrid_kv_note(&meta, vram_mib)).flatten();
+    let note = [short_context, kv].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    let tokens_per_second = speed.as_ref().and_then(|s| s.tokens_per_second);
+    RemoteFit {
+        file: file.path.clone(),
+        verdict: verdict_for(offloaded, plan.total_layers, placement).into(),
+        total_mi_b: Some(plan.total_mi_b.round()),
+        max_gpu_layers: plan.max_gpu_layers,
+        note: (!note.is_empty()).then_some(note),
+        tokens_per_second,
+        comfort: comfort_of(tokens_per_second).into(),
+        moe,
+        placement: placement.into(),
+        speed_notes: speed.map(|s| s.notes).unwrap_or_default(),
     }
 }
 

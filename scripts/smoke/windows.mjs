@@ -334,6 +334,7 @@ class Session extends shared.Session {
       LOWERBEAM_DATA_DIR: session.data,
       LOWERBEAM_UPDATE_URL: `${web.url}/feed`,
       LOWERBEAM_PROFILES_URL: `${web.url}/profiles`,
+      LOWERBEAM_HUGGING_FACE_URL: web.url,
       LOWERBEAM_TEST_MICROPHONE: join(session.root, 'said.raw'),
       FAKE_LOAD_MS: '200'
     }

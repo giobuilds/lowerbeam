@@ -633,15 +633,25 @@ pub async fn downloads_fit(state: State<'_, AppState>, repo: String) -> Result<V
     let runtime = runtime(&state)?;
     let _hold = state.network.hold(crate::network::NetReason::Models)?;
     let offline = runtime.offline.clone();
-    let binary = runtime.supervisor.binary_info();
     let calibration = state.settings.current().get("calibration").cloned();
     Ok(from_result(
         off_runtime(move || {
             let client = crate::hf::HfClient::production(offline);
             let files = client.list_files(&repo)?;
-            client.estimate_fit(&repo, &files, &binary, calibration.as_ref())
+            client.estimate_fit(&repo, &files, runtime.room(), calibration.as_ref())
         })
         .await,
+    ))
+}
+
+#[tauri::command(async)]
+pub async fn downloads_look(state: State<'_, AppState>, repo: String) -> Result<Value, String> {
+    let runtime = runtime(&state)?;
+    let _hold = state.network.hold(crate::network::NetReason::Models)?;
+    let offline = runtime.offline.clone();
+    let calibration = state.settings.current().get("calibration").cloned();
+    Ok(from_result(
+        off_runtime(move || crate::hf::HfClient::production(offline).look(&repo, runtime.room(), calibration.as_ref())).await,
     ))
 }
 

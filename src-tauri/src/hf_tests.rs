@@ -447,3 +447,82 @@ fn a_cancelled_download_keeps_what_arrived_and_is_saved() {
     gate.store(true, Ordering::SeqCst);
     assert_eq!(bench.wait(&running.id).state, "cancelled");
 }
+
+/// The start of a model file, with a text of this length before its numbers.
+fn model_file(text: usize) -> Vec<u8> {
+    use crate::gguf::{fixture_gguf, FixtureKv};
+    let text: &'static str = Box::leak("x".repeat(text).into_boxed_str());
+    let kv = [
+        ("general.architecture", FixtureKv::Str("qwen3")),
+        ("general.license", FixtureKv::Str(text)),
+        ("qwen3.block_count", FixtureKv::U32(36)),
+        ("qwen3.context_length", FixtureKv::U32(40960)),
+        ("qwen3.embedding_length", FixtureKv::U32(2560)),
+        ("qwen3.attention.head_count", FixtureKv::U32(20)),
+    ];
+    fixture_gguf(&kv, &[]).0
+}
+
+fn room(vram_mib: Option<f64>, ram_gb: f64) -> Option<Room> {
+    Some(Room { vram_mib, ram_bytes: ram_gb * 1e9, profile: ComputeProfile::Modern })
+}
+
+#[test]
+fn a_look_reads_the_start_of_one_file_of_the_model_a_repository_is_about() {
+    let (small, large) = (model_file(10), model_file(900));
+    let bench = Bench::new(&[
+        ("org/m/imatrix.gguf", b"not a model"),
+        ("org/m/mmproj-m-F16.gguf", b"eyes"),
+        ("org/m/m-Q4_K_M.gguf", &small),
+        ("org/m/m-Q8_0.gguf", &large),
+        ("org/m/m-Q8_0-mtp.gguf", b"draft"),
+    ]);
+    let client = HfClient { api_origin: bench.manager.client.lock().unwrap().api_origin.clone(), allow_private: true, offline: Arc::new(AtomicBool::new(false)) };
+    let look = client.look("org/m", room(Some(8000.0), 16.0), None).unwrap();
+    assert_eq!(look.files.len(), 5);
+    let fits: Vec<(&str, &str)> = look.fits.iter().map(|fit| (fit.file.as_str(), fit.verdict.as_str())).collect();
+    assert_eq!(fits, [("m-Q4_K_M.gguf", "full"), ("m-Q8_0.gguf", "full")]);
+    assert_eq!(bench.hub.lock().unwrap().asked, ["bytes=0-65535"]);
+    // Without a llama.cpp nothing is claimed, and the size is still known.
+    let blind = client.look("org/m", None, None).unwrap();
+    assert!(blind.fits.iter().all(|fit| fit.verdict == "unknown") && blind.files.iter().any(|file| file.size > 0));
+}
+
+#[test]
+fn a_look_goes_past_files_that_are_no_model_and_past_a_long_text() {
+    let long = model_file(70_000);
+    let bench = Bench::new(&[("org/a/adapter-of-mine.gguf", b"GGUF, but not one"), ("org/b/b.gguf", &long)]);
+    let client = HfClient { api_origin: bench.manager.client.lock().unwrap().api_origin.clone(), allow_private: true, offline: Arc::new(AtomicBool::new(false)) };
+    let other = client.look("org/a", room(Some(8000.0), 16.0), None).unwrap().fits;
+    assert_eq!((other.len(), other[0].verdict.as_str()), (1, "unknown"));
+    bench.hub(|hub| hub.asked.clear());
+    assert_eq!(client.look("org/b", room(Some(8000.0), 16.0), None).unwrap().fits[0].verdict, "full");
+    assert_eq!(bench.hub.lock().unwrap().asked, ["bytes=0-65535", "bytes=0-1048575"]);
+}
+
+#[test]
+fn what_fits_is_said_without_a_measured_speed_and_without_a_graphics_card() {
+    let dense = GgufMetadata {
+        block_count: Some(36),
+        embedding_length: Some(2560),
+        head_count: Some(20),
+        context_length: Some(40960),
+        feed_forward_length: Some(9728),
+        ..Default::default()
+    };
+    let experts = GgufMetadata { expert_count: Some(128), expert_used_count: Some(8), expert_feed_forward_length: Some(768), ..dense.clone() };
+    let fit = |shape: &GgufMetadata, gb: f64, room: Option<Room>| {
+        let file = HfFile { path: "m-Q4_K_M.gguf".into(), size: (gb * 1e9) as u64, shard: false, is_projector: false, is_draft: false, parts: Vec::new() };
+        let fit = fit_of(&file, shape, room.unwrap(), None);
+        assert_eq!(fit.tokens_per_second, None);
+        (fit.verdict, fit.placement)
+    };
+    let says = |verdict: &str, placement: &str| (verdict.to_string(), placement.to_string());
+    let card = || room(Some(8000.0), 32.0);
+    assert_eq!(fit(&dense, 5.0, card()), says("full", "gpu"));
+    assert_eq!(fit(&dense, 18.0, card()), says("partial", "partial"));
+    assert_eq!(fit(&experts, 18.0, card()), says("hybrid", "hybrid-moe"));
+    assert_eq!(fit(&experts, 60.0, card()), says("cpu", "wont-load"));
+    assert_eq!(fit(&dense, 5.0, room(None, 16.0)), says("memory", "cpu"));
+    assert_eq!(fit(&dense, 12.0, room(None, 16.0)), says("cpu", "wont-load"));
+}
