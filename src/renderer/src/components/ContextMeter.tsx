@@ -1,6 +1,6 @@
 import { activeConversation, useChatStore } from '../state/chatStore.js'
 import { useServerStore } from '../state/serverStore.js'
-import { COMPACT_AT, projectedPromptTokens } from '@context/compact.js'
+import { COMPACT_AT, KEEP_RECENT_TURNS, projectedPromptTokens } from '@context/compact.js'
 import { compactTokens } from '@shared/codingContext.js'
 import { servedModel } from '@shared/served.js'
 import { CompactLine, ContextRing } from './ContextRing.js'
@@ -33,7 +33,7 @@ export function ContextMeter(): React.JSX.Element | null {
         </div>
         <CompactLine
           says={conversation.autoCompact ? `At ${COMPACT_AT * 100}%` : ''}
-          disabled={compacting || conversation.messages.length <= 4}
+          disabled={compacting || conversation.messages.length <= KEEP_RECENT_TURNS}
           title="Replace the earlier messages with a summary"
           onCompact={() => void compact()}
         />

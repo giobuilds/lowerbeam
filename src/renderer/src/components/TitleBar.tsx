@@ -51,7 +51,7 @@ export function TitleBar({ frame, setup, tab, back, column, onColumn, onOpen, on
   )
   // Windows moves the window by itself, and nothing of it comes here. WebKitGTK does not.
   const onMouseDown = (event: React.MouseEvent): void => {
-    if (event.button !== 0 || (event.target as Element).closest('button, [role=menu]')) return
+    if (event.button !== 0 || (event.target as Element).closest('button, [role=menu], [role=dialog]')) return
     event.preventDefault()
     onAct(event.detail === 2 ? 'window:maximize' : 'window:drag')
   }
@@ -96,7 +96,7 @@ export function TitleBar({ frame, setup, tab, back, column, onColumn, onOpen, on
         </>
       )}
       <div className="ml-auto flex items-center gap-1.5 [app-region:no-drag]">
-        {!setup && <NetworkBadge />}
+        {!setup && <NetworkBadge below="right" />}
         <AppMenu below="right" icon={gnome || look === 'kde' ? 'menu' : 'more'} onAct={onAct} />
         <div className={look === 'windows' ? 'flex' : 'flex gap-1.5'}>
           {/* GNOME has only the one. A double click on the bar fills the screen. */}

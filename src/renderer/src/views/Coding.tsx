@@ -14,6 +14,7 @@ import { LINK, PRIMARY, Problem, TAG } from '../components/page.js'
 import { DiffPanel } from '../components/RunChanges.js'
 import { useAutoSize } from '../components/useAutoSize.js'
 import { useDictation } from '../components/useDictation.js'
+import { WorkMenu } from '../components/WorkMenu.js'
 import { WorkRun } from '../components/WorkRun.js'
 import { useCodingStore } from '../state/codingStore.js'
 import { useDictationStore } from '../state/dictationStore.js'
@@ -70,7 +71,7 @@ export function Coding({ onOpenLog, onOpenModels }: { onOpenLog: () => void; onO
   return (
     <div className="relative flex h-full min-h-0">
       <section className="flex min-w-0 flex-1 flex-col">
-        <header className={`flex h-11 shrink-0 items-center gap-2 px-4 ${active ? 'border-b border-edge' : ''}`}>
+        <header className={`relative flex h-11 shrink-0 items-center gap-2 px-4 ${active ? 'border-b border-edge' : ''}`}>
           {project && (
             <>
               <Icon name="folder" className="size-4 text-muted" />
@@ -80,6 +81,7 @@ export function Coding({ onOpenLog, onOpenModels }: { onOpenLog: () => void; onO
               </h2>
               {/* Edit and Build change a copy. The project itself waits for Apply. */}
               {mode !== 'inspect' && <span title="Changes stay in a copy until you apply them" className={TAG}><Icon name="copy" className="size-3.5" />Copy of project</span>}
+              {active && <WorkMenu key={active.id} task={active} />}
             </>
           )}
         </header>

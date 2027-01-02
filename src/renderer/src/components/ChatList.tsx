@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { ConversationSearchHitView, ConversationSummaryView } from '@shared/types.js'
 import { useChatStore } from '../state/chatStore.js'
+import { ColumnTop } from './ColumnTop.js'
 import { Icon } from './Icon.js'
-import { ICON_BUTTON, LABEL, ROW, row } from './sidebarRow.js'
+import { LABEL, row } from './sidebarRow.js'
 
 const when = (ts: number): string => new Date(ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -17,7 +18,6 @@ export function ChatList(): React.JSX.Element {
   const open = useChatStore((s) => s.open)
   const create = useChatStore((s) => s.create)
   const remove = useChatStore((s) => s.remove)
-  const [searching, setSearching] = useState(false)
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<ConversationSearchHitView[] | null>(null)
 
@@ -33,36 +33,11 @@ export function ChatList(): React.JSX.Element {
     return () => clearTimeout(timer)
   }, [query])
 
-  const search = (on: boolean): void => {
-    setSearching(on)
-    setQuery('')
-  }
   const shown: Array<ConversationSummaryView & Partial<Pick<ConversationSearchHitView, 'where' | 'snippet'>>> = hits ?? conversations
 
   return (
     <>
-      <div className="flex items-center">
-        <button type="button" onClick={() => void create()} className={`${ROW} font-semibold hover:bg-hover`}>
-          <Icon name="pen" />
-          New chat
-        </button>
-        <button type="button" onClick={() => search(!searching)} aria-label="Search chats" aria-expanded={searching} title="Search chats" className={ICON_BUTTON}>
-          <Icon name="search" />
-        </button>
-      </div>
-      {searching && (
-        <input
-          autoFocus
-          aria-label="Search chats"
-          type="search"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Escape' && search(false)}
-          placeholder="Search chats"
-          spellCheck={false}
-          className="w-full rounded-md border border-field bg-ink px-2.5 py-1.5 text-xs outline-none focus:border-accent"
-        />
-      )}
+      <ColumnTop icon="pen" label="New chat" search="Search chats" query={query} onAct={() => void create()} onQuery={setQuery} />
       {shown.length > 0 && !hits && <p className={LABEL}>Recent</p>}
       {hits && hits.length === 0 && <p role="status" className={LABEL}>Nothing found</p>}
       <ul className="min-h-0 flex-1 overflow-y-auto">
@@ -76,7 +51,7 @@ export function ChatList(): React.JSX.Element {
               )}
               <span className="min-w-0 flex-1 truncate">{c.title}</span>
             </button>
-            {c.where === 'message' && c.snippet && <p className="line-clamp-2 pb-1.5 pl-9 pr-2.5 text-[11px] text-muted">{c.snippet}</p>}
+            {c.where === 'message' && c.snippet && <p className="mb-1.5 line-clamp-2 pl-9 pr-2.5 text-[11px] text-muted">{c.snippet}</p>}
             <button
               type="button"
               aria-label={`Delete chat: ${c.title}`}

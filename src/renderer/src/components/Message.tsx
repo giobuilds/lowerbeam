@@ -8,7 +8,9 @@ import { ToolCalls } from './ToolCalls.js'
 import { ReportAnswer } from './ReportAnswer.js'
 import { Icon, type IconName } from './Icon.js'
 import { ACTION, Action, CopyAction } from './MessageActions.js'
+import { BOX_TEXT, MessageBox } from './MessageBox.js'
 import { ITEM } from './ModelChip.js'
+import { BUTTON, PRIMARY } from './page.js'
 import { Popover } from './Popover.js'
 import { thoughtLabel } from '@shared/thought.js'
 import { FileCard, useSaveFile } from './FileCard.js'
@@ -102,38 +104,37 @@ export function Message({
 
   if (editing) {
     return (
-      <div className="group px-6 py-4">
-        <textarea
-          aria-label="Edit message"
-          ref={editRef}
-          autoFocus
-          rows={1}
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          className="w-full resize-y rounded-md border border-accent bg-ink p-3 text-sm outline-none"
-        />
-        <div className="mt-2 flex gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setEditing(false)
-              if (draft.trim() && draft !== message.content) onEdit(draft.trim())
-            }}
-            className="rounded bg-accent px-3 py-1 text-xs font-medium text-ink hover:brightness-110"
-          >
-            Save &amp; resend
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setDraft(message.content)
-              setEditing(false)
-            }}
-            className="rounded border border-edge px-3 py-1 text-xs hover:border-accent"
-          >
-            Cancel
-          </button>
-        </div>
+      <div className="px-6 pb-4 pt-2">
+        <MessageBox
+          left={null}
+          right={
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(message.content)
+                  setEditing(false)
+                }}
+                className={BUTTON}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                title="What came after this message goes"
+                onClick={() => {
+                  setEditing(false)
+                  if (draft.trim() && draft !== message.content) onEdit(draft.trim())
+                }}
+                className={PRIMARY}
+              >
+                Send
+              </button>
+            </>
+          }
+        >
+          <textarea aria-label="Edit message" ref={editRef} autoFocus rows={1} value={draft} onFocus={(e) => e.target.setSelectionRange(draft.length, draft.length)} onChange={(e) => setDraft(e.target.value)} className={BOX_TEXT} />
+        </MessageBox>
       </div>
     )
   }
