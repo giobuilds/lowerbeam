@@ -60,6 +60,7 @@ impl Drop for Running<'_> {
 
 pub struct Runtime {
     pub supervisor: Supervisor,
+    pub start_last: Arc<crate::start_last::StartLast>,
     pub discovered: Mutex<Vec<BinaryInfo>>,
     pub models: Mutex<Option<Vec<ModelEntryView>>>,
     pub fit_cache: Mutex<HashMap<String, Option<FitSuggestion>>>,
@@ -96,11 +97,14 @@ impl Runtime {
         let app_log = app.clone();
         // A launch is worth keeping once it reaches ready, not before.
         let recorder = crate::recorder::Recorder::new(profiles);
+        let start_last = Arc::new(crate::start_last::StartLast::new(settings.clone()));
+        let loads = start_last.clone();
         let supervisor = Supervisor::new(
             chosen,
             data_dir.join("server.json"),
             Arc::new(move |status| {
                 recorder.observe(&status);
+                loads.observe(&status.phase);
                 let _ = app_status.emit("server:status", &status);
             }),
             Arc::new(move || {
@@ -174,6 +178,7 @@ impl Runtime {
         }));
         let runtime = Self {
             supervisor,
+            start_last,
             discovered: Mutex::new(discovered),
             models: Mutex::new(None),
             fit_cache: Mutex::new(HashMap::new()),

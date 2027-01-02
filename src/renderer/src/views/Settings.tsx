@@ -82,11 +82,25 @@ function Chat(): React.JSX.Element {
   const error = useDictationStore((s) => s.error)
   const { load, download, cancelDownload, remove } = useDictationStore.getState()
   useEffect(() => void load(), [load])
+  const [startLast, setStartLast] = useState(true)
+  const [problem, setProblem] = useState('')
+  useEffect(() => void window.llama.settings.startLast().then(setStartLast).catch((err: unknown) => setProblem(said(err))), [])
+  const chooseStart = (next: boolean): void => {
+    setStartLast(next)
+    setProblem('')
+    void window.llama.settings.setStartLast(next).then(setStartLast).catch((err: unknown) => {
+      setStartLast(!next)
+      setProblem(said(err))
+    })
+  }
   const [label, act] = view?.downloading ? ['Cancel', cancelDownload] : view?.ready ? ['Delete', () => void remove()] : ['Download', () => void download()]
   const state = view && (view.ready ? `${view.model} · ${gb(view.size)}` : view.downloading ? `${gb(view.received)} of ${gb(view.size)}` : `Talk instead of typing · ${gb(view.size)}`)
   return (
     <Section title="Chat">
       <div className={ROWS}>
+        <Row label="Start last model on launch" hint={problem && <span role="alert" className="text-rose-300">{problem}</span>}>
+          <Toggle on={startLast} label="Start last model on launch" onChange={chooseStart} />
+        </Row>
         <Row label="Dictation" hint={error ? <span role="alert" className="text-rose-300">{error}</span> : state ?? 'Talk instead of typing'}>
           {view && <button type="button" onClick={act} className={BUTTON}>{label}<span className="sr-only"> the speech model</span></button>}
         </Row>

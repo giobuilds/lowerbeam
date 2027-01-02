@@ -91,6 +91,16 @@ pub fn settings_set_theme(app: AppHandle, state: State<AppState>, theme: Value) 
 }
 
 #[tauri::command(async)]
+pub fn settings_start_last(state: State<AppState>) -> Value {
+    ok(state.settings.current()[crate::start_last::CHOICE] == true)
+}
+
+#[tauri::command(async)]
+pub fn settings_set_start_last(state: State<AppState>, on: bool) -> Value {
+    from_result(state.settings.patch(&json!({ crate::start_last::CHOICE: on })).map(|_| on))
+}
+
+#[tauri::command(async)]
 pub fn network_get(state: State<AppState>) -> Value {
     ok(state.network.view())
 }
@@ -216,6 +226,12 @@ fn from_result<T: Serialize>(result: Result<T, String>) -> Value {
 #[tauri::command(async)]
 pub fn server_status(state: State<AppState>) -> Value {
     from_result(runtime(&state).map(|runtime| runtime.supervisor.status()))
+}
+
+/// Whether to start the model used last, now that the app has opened. True once.
+#[tauri::command(async)]
+pub fn server_last_due(state: State<AppState>) -> Value {
+    from_result(runtime(&state).map(|runtime| runtime.start_last.take()))
 }
 
 #[tauri::command(async)]

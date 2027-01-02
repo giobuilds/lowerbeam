@@ -135,6 +135,8 @@ pub fn defaults() -> Value {
         "modelDirs": [],
         "downloadHistory": [],
         "setupDone": false,
+        "startLastModel": true,
+        "modelLoading": false,
         "userNote": "",
         "memoryNote": ""
     })
@@ -213,6 +215,9 @@ pub fn normalize_settings(value: &Value) -> Result<Value, String> {
         "setupDone".into(),
         Value::Bool(bool_or(input.get("setupDone"), false, "setupDone")?),
     );
+    for (name, default) in [(crate::start_last::CHOICE, true), (crate::start_last::LOADING, false)] {
+        out.insert(name.into(), Value::Bool(bool_or(input.get(name), default, name)?));
+    }
     out.insert(
         "userNote".into(),
         Value::String(crate::memory_note::note_from(
@@ -941,6 +946,8 @@ mod tests {
             "modelDirs": ["/models"],
             "downloadHistory": [],
             "setupDone": false,
+            "startLastModel": true,
+            "modelLoading": false,
             "userNote": "",
             "memoryNote": ""
         });

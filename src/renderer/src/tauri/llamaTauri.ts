@@ -90,6 +90,7 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       startRouter: (launch) => cmd('server', 'startRouter', { launch }),
       ensureModel: (id) => cmd('server', 'ensureModel', { id }),
       stop: () => cmd('server', 'stop', {}),
+      lastDue: () => cmd('server', 'lastDue', {}),
       onStatus: (cb) => on('server', 'onStatus', cb)
     },
     logs: {
@@ -342,7 +343,9 @@ export function createTauriLlama(options: TauriLlamaOptions = {}): LlamaGuiApi {
       theme: () => cmd('settings', 'theme', {}),
       setTheme: (theme) => cmd('settings', 'setTheme', { theme }),
       memory: () => cmd('settings', 'memory', {}),
-      setMemory: (notes) => cmd('settings', 'setMemory', { notes })
+      setMemory: (notes) => cmd('settings', 'setMemory', { notes }),
+      startLast: () => cmd('settings', 'startLast', {}),
+      setStartLast: (on) => cmd('settings', 'setStartLast', { on })
     },
     network: {
       get: () => cmd('network', 'get', {}),

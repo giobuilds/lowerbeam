@@ -1296,7 +1296,8 @@ async function deleteEverything(session, check) {
 }
 
 /** From a model on this computer to a chat with it, on one whose graphics are part of its processor. */
-async function setUpAgain({ page, opened, root }, check) {
+async function setUpAgain(session, check) {
+  const { page, opened, root } = session
   const picked = (name) => waitFor(`${name} in the list`, () => page.run((wanted) => {
     const label = [...document.querySelectorAll('label')].find((one) => one.textContent.includes(wanted))
     label?.querySelector('input').click()
@@ -1380,6 +1381,33 @@ async function setUpAgain({ page, opened, root }, check) {
     must(!form.get('profile').includes(root), `a folder is in it: ${url}`)
   })
   await page.call('server.stop')
+  /** Long enough for it to have started one. */
+  const startsNone = async (again) => {
+    await delay(1500)
+    must((await again.call('server.status')).phase === 'stopped', 'it was started')
+  }
+  await check('starts the last model as it was, when the app opens', async () => {
+    await session.close()
+    const again = await session.start()
+    await session.serverReady()
+    const { config } = await again.call('server.status')
+    must(config.parallel === 2 && config.cacheTypeK === 'q8_0' && config.contextSize === 512, JSON.stringify(config))
+    must(!(await again.call('server.lastDue')), 'it would start once more when the page loads again')
+  })
+  await check('leaves it alone once when loading it never ended the last time', async () => {
+    const file = join(session.data, 'settings.json')
+    await session.close()
+    await writeFile(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), modelLoading: true }))
+    await startsNone(await session.start())
+    must(JSON.parse(readFileSync(file, 'utf8')).modelLoading === false, 'it would never start again')
+  })
+  await check('does not start it when that is switched off', async () => {
+    await session.page.goTo('Settings')
+    await session.page.click('Start last model on launch')
+    await waitFor('the choice', async () => !(await session.page.call('settings.startLast')))
+    await session.close()
+    await startsNone(await session.start())
+  })
 }
 
 /** Everything, in a data folder each. `moreChat` is what one system alone checks with a chat open. */
